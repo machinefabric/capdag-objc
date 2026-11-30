@@ -9,7 +9,7 @@ import Ops
 let dieCap = "cap:in=media:;test-die;out=media:"
 
 let manifest = """
-{"name":"dier","version":"1.0.0","channel":"release","description":"A cartridge that dies","cap_groups":[{"name":"default","caps":[{"urn":"cap:effect=none","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},{"urn":"\(dieCap)","title":"Die","aliases":["die"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"Nothing: it dies"}]}]}]}
+{"name":"dier","version":"1.0.0","channel":"release","registry_url":null,"description":"A cartridge that dies","cap_groups":[{"name":"default","caps":[{"urn":"cap:effect=none","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},{"urn":"\(dieCap)","title":"Die","aliases":["die"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"Nothing: it dies"}]}]}]}
 """
 
 final class DieOp: Op, @unchecked Sendable {
