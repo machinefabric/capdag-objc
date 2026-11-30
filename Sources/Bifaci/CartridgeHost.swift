@@ -713,6 +713,28 @@ private class ManagedCartridge {
         stderrTailLock.unlock()
         return tail
     }
+
+    /// Signalled once by the stderr drain when it has read the stream to its
+    /// end. Set for each process the cartridge is started as.
+    var stderrDrained: DispatchSemaphore?
+
+    /// How long a stopped cartridge's drain is given to read the last lines
+    /// it wrote.
+    static let stderrDrainGrace: DispatchTimeInterval = .milliseconds(500)
+
+    /// The end of what the cartridge's process, now ended, wrote on stderr,
+    /// taken: the process's end ends the stream, and the drain is given
+    /// `stderrDrainGrace` to read to its last line. A descendant still holding
+    /// the pipe keeps it open; what was read by then is what is taken.
+    func stoppedStderrTail() -> String {
+        if let drained = stderrDrained, drained.wait(timeout: .now() + Self.stderrDrainGrace) == .success {
+            // Signalled once: put it back for any later reader.
+            drained.signal()
+        }
+        var tail = takeStderrTail()
+        while tail.hasSuffix("\n") { tail.removeLast() }
+        return tail
+    }
     var pendingHeartbeats: [MessageId: Date]
     /// Last death error message (includes stderr if available). Used for ERR frames
     /// sent when attempting to write to a dead cartridge.
@@ -2870,10 +2892,11 @@ public final class CartridgeHost: @unchecked Sendable {
         cartridge.readerThread = nil
 
         // The stderr drain thread has been reading all along; its tail is
-        // the death report. No `readToEnd` here: it would block for as long
-        // as ANY holder of the pipe's write end lives (a grandchild the
+        // the death report, once it has read to the last line (at most
+        // `stderrDrainGrace`). No `readToEnd` here: it would block for as
+        // long as ANY holder of the pipe's write end lives (a grandchild the
         // cartridge spawned, say), under the host lock.
-        let stderrContent = cartridge.takeStderrTail()
+        let stderrContent = cartridge.stoppedStderrTail()
         if let stderrHandle = cartridge.stderrHandle {
             try? stderrHandle.close()
             cartridge.stderrHandle = nil
@@ -3092,11 +3115,31 @@ public final class CartridgeHost: @unchecked Sendable {
     }
 
     /// Drain a cartridge's stderr for its whole life, line by line, into the
-    /// cartridge's bounded tail and the host log. Ends at EOF (the process
+    /// cartridge's bounded tail and the host log, at debug: a cartridge logs
+    /// through LOG frames and writes nothing here itself, so what comes is a
+    /// native library's print or a crash message. Ends at EOF (the process
     /// closed stderr — normally at death) or when the handle is closed by the
-    /// death path. Mirrors the reference host's stderr forwarding task.
+    /// death path, and then signals `stderrDrained`. Mirrors the reference
+    /// host's stderr drain.
+    /// What a failed start quotes of a cartridge's stderr: ". stderr:\n<tail>",
+    /// or nothing when it wrote nothing.
+    static func stderrSaid(_ tail: String) -> String {
+        tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : ". stderr:\n\(tail)"
+    }
+
+    /// The level this host listens at: what it starts each cartridge with, so
+    /// a cartridge sends what the host would log and no more. Always one of
+    /// `cartridgeLogLevelEnv`'s words.
+    static var hostLogLevel: CartridgeLogLevel {
+        if log.isEnabled(type: .debug) { return .debug }
+        if log.isEnabled(type: .info) { return .info }
+        return .warn
+    }
+
     private func startCartridgeStderrThread(cartridgeIdx: Int, cartridge: ManagedCartridge, handle: FileHandle) {
         let name = (cartridge.path as NSString).lastPathComponent
+        let drained = DispatchSemaphore(value: 0)
+        cartridge.stderrDrained = drained
         let thread = Thread {
             var pending = Data()
             while true {
@@ -3111,15 +3154,16 @@ public final class CartridgeHost: @unchecked Sendable {
                     let line = String(decoding: lineData, as: UTF8.self)
                     if !line.isEmpty {
                         cartridge.appendStderr(line)
-                        os_log(.info, log: Self.log, "[cartridge stderr] %{public}@: %{public}@", name, line)
+                        os_log(.debug, log: Self.log, "[cartridge stderr] %{public}@: %{public}@", name, line)
                     }
                 }
             }
             if !pending.isEmpty {
                 let line = String(decoding: pending, as: UTF8.self)
                 cartridge.appendStderr(line)
-                os_log(.info, log: Self.log, "[cartridge stderr] %{public}@: %{public}@", name, line)
+                os_log(.debug, log: Self.log, "[cartridge stderr] %{public}@: %{public}@", name, line)
             }
+            drained.signal()
         }
         thread.name = "CartridgeHost.cartridge[\(cartridgeIdx)].stderr"
         stateLock.lock()
@@ -3538,8 +3582,16 @@ public final class CartridgeHost: @unchecked Sendable {
         defer { posix_spawnattr_destroy(&spawnAttr) }
         posix_spawnattr_setflags(&spawnAttr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
 
+        // The environment: this process's, with the level this host listens
+        // at, which the cartridge sends its log at as LOG frames
+        // (CartridgeLog.swift).
+        var environment = ProcessInfo.processInfo.environment
+        environment[cartridgeLogLevelEnv] = Self.hostLogLevel.word
+        let envp: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { envp.compactMap { $0 }.forEach { free($0) } }
+
         // Spawn
-        let spawnResult = posix_spawn(&pid, path, &fileActions, &spawnAttr, argv, nil)
+        let spawnResult = posix_spawn(&pid, path, &fileActions, &spawnAttr, argv, envp)
         guard spawnResult == 0 else {
             let desc = String(cString: strerror(spawnResult))
             let msg = "posix_spawn failed for \(path): \(desc)"
@@ -3560,6 +3612,14 @@ public final class CartridgeHost: @unchecked Sendable {
         let stdoutHandle = outputPipe.fileHandleForReading
         let stderrHandle = errorPipe.fileHandleForReading
 
+        // Drained from the start, so a start that fails can say what the
+        // cartridge wrote on stderr, and a full pipe never blocks it.
+        stateLock.lock()
+        let starting = cartridges[idx]
+        stateLock.unlock()
+        _ = starting.takeStderrTail()
+        startCartridgeStderrThread(cartridgeIdx: idx, cartridge: starting, handle: stderrHandle)
+
         // HELLO handshake (blocking — stateLock NOT held).
         // From this point on, `writer` owns `stdinHandle`'s lifetime.
         // All teardown paths must go through `writer.close()`, never
@@ -3578,9 +3638,10 @@ public final class CartridgeHost: @unchecked Sendable {
             _ = waitpid(pid, nil, 0)
             writer.close()
             stdoutHandle.closeFile()
+            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
             stderrHandle.closeFile()
 
-            let msg = "HELLO failed for \(path): \(error.localizedDescription)"
+            let msg = "HELLO failed for \(path): \(error.localizedDescription)\(stderrSaid)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: .handshakeFailed, message: msg)
             capTable.removeAll { $0.1 == idx }
@@ -3600,6 +3661,7 @@ public final class CartridgeHost: @unchecked Sendable {
             _ = waitpid(pid, nil, 0)
             writer.close()
             stdoutHandle.closeFile()
+            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
             stderrHandle.closeFile()
 
             // Classify by extract-error variant — keep parity with Rust:
@@ -3607,7 +3669,7 @@ public final class CartridgeHost: @unchecked Sendable {
             // (e.g. missing CAP_IDENTITY) is `.incompatible`.
             let kind = extractErr.attachmentKind
             let label = kind == .manifestInvalid ? "manifest invalid" : "manifest incompatible"
-            let msg = "Cartridge \(label) for \(path): \(extractErr)"
+            let msg = "Cartridge \(label) for \(path): \(extractErr)\(stderrSaid)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: kind, message: msg)
             capTable.removeAll { $0.1 == idx }
@@ -3627,9 +3689,10 @@ public final class CartridgeHost: @unchecked Sendable {
             _ = waitpid(pid, nil, 0)
             writer.close()
             stdoutHandle.closeFile()
+            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
             stderrHandle.closeFile()
 
-            let msg = "Identity verification failed for \(path): \(error.localizedDescription)"
+            let msg = "Identity verification failed for \(path): \(error.localizedDescription)\(stderrSaid)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: .identityRejected, message: msg)
             capTable.removeAll { $0.1 == idx }
@@ -3684,7 +3747,6 @@ public final class CartridgeHost: @unchecked Sendable {
 
         // Start reader thread
         startCartridgeReaderThread(cartridgeIdx: idx, generation: generation, reader: reader)
-        startCartridgeStderrThread(cartridgeIdx: idx, cartridge: cartridge, handle: stderrHandle)
 
         // Notify lifecycle observer (XPC reverse-callback bridge, etc.).
         // No-op when no observer is registered.

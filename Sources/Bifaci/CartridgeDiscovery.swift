@@ -282,15 +282,19 @@ public func probeCartridgeCapGroups(path: String) throws -> [CapGroup] {
 
     let stdinPipe = Pipe()
     let stdoutPipe = Pipe()
+    // Its stderr is never this process's: whoever ran it owns that stream.
+    // It is drained, and its end quoted if the probe fails.
+    let stderrPipe = Pipe()
     process.standardInput = stdinPipe
     process.standardOutput = stdoutPipe
-    // Inherit stderr (matches the reference's Stdio::inherit).
+    process.standardError = stderrPipe
 
     do {
         try process.run()
     } catch {
         throw CartridgeDiscoveryError.readDirFailed(path: path, underlying: "Failed to spawn cartridge \(path): \(error)")
     }
+    let stderr = ProbeStderr(stderrPipe.fileHandleForReading)
 
     let reader = FrameReader(handle: stdoutPipe.fileHandleForReading)
     let writer = FrameWriter(handle: stdinPipe.fileHandleForWriting)
@@ -301,11 +305,21 @@ public func probeCartridgeCapGroups(path: String) throws -> [CapGroup] {
         }
     }
 
+    // A failure is said once the process has ended, with what it wrote on
+    // stderr by then.
+    func failed(_ message: String) -> CartridgeDiscoveryError {
+        if process.isRunning {
+            process.terminate()
+        }
+        process.waitUntilExit()
+        return CartridgeDiscoveryError.readDirFailed(path: path, underlying: stderr.quote(message))
+    }
+
     let result: HandshakeResult
     do {
         result = try performHandshakeWithManifest(reader: reader, writer: writer)
     } catch {
-        throw CartridgeDiscoveryError.readDirFailed(path: path, underlying: "cartridge \(path) HELLO failed: \(error)")
+        throw failed("cartridge \(path) HELLO failed: \(error)")
     }
 
     let manifestData = result.manifest
@@ -315,7 +329,55 @@ public func probeCartridgeCapGroups(path: String) throws -> [CapGroup] {
         return manifest.capGroups
     } catch {
         let preview = String(data: manifestData.prefix(500), encoding: .utf8) ?? "<non-utf8>"
-        throw CartridgeDiscoveryError.readDirFailed(path: path, underlying: "cartridge \(path) invalid manifest (\(error)): \(preview)")
+        throw failed("cartridge \(path) invalid manifest (\(error)): \(preview)")
+    }
+}
+
+/// What a probed cartridge writes on stderr: drained on a thread of its own
+/// for the probe's whole life, its end kept (`limit` bytes) to quote when the
+/// probe fails.
+final class ProbeStderr: @unchecked Sendable {
+    static let limit = 4096
+    /// How long the drain is given to read the last lines a stopped cartridge
+    /// wrote.
+    static let grace: DispatchTimeInterval = .milliseconds(500)
+
+    private let lock = NSLock()
+    private var tail = Data()
+    private let drained = DispatchSemaphore(value: 0)
+
+    init(_ handle: FileHandle) {
+        let thread = Thread { [self] in
+            while true {
+                let chunk: Data = autoreleasepool { (try? handle.read(upToCount: 65_536)) ?? Data() }
+                if chunk.isEmpty { break }
+                lock.lock()
+                tail.append(chunk)
+                if tail.count > Self.limit {
+                    tail = tail.suffix(Self.limit)
+                }
+                lock.unlock()
+            }
+            drained.signal()
+        }
+        thread.name = "probeCartridgeCapGroups.stderr"
+        thread.start()
+    }
+
+    /// `message`, followed by what the cartridge wrote on stderr when it
+    /// wrote anything. Call it once the process has ended.
+    func quote(_ message: String) -> String {
+        _ = drained.wait(timeout: .now() + Self.grace)
+        lock.lock()
+        let text = String(decoding: tail, as: UTF8.self)
+        let count = tail.count
+        lock.unlock()
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return message
+        }
+        var trimmed = text
+        while let last = trimmed.last, last.isWhitespace { trimmed.removeLast() }
+        return "\(message)\n--- cartridge stderr (last \(count) bytes) ---\n\(trimmed)"
     }
 }
 
