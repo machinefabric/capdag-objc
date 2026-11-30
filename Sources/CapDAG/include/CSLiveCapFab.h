@@ -153,10 +153,15 @@ typedef NS_ENUM(NSInteger, CSLiveMachinePlanEdgeType) {
              completion:(void (^)(void))completion;
 
 /// The graph of the whole fabric: every cap the registry's pinned manifest
-/// names (-[CSFabricRegistry getManifestCaps:]), and every media definition
-/// the manifest publishes that is a bookend (-[CSFabricRegistry
-/// manifestBookends:]), each node marked with the bookends it ends on: for
-/// each shape it may have, the bookend that shape is, read complete.
+/// names (-[CSFabricRegistry getManifestCaps:]), each node marked with the
+/// bookends it ends on: for each shape it may have, the bookend that shape
+/// is, read complete.
+///
+/// Its bookends are the media definitions the manifest publishes that list
+/// file extensions (CSStoredMediaDefIsBookend), whatever their URNs' tags:
+/// each one a shape of a node is, and each of the fabric's file types
+/// (-[CSFabricRegistry fileTypeBookends:]), so a plan may begin on any type a
+/// file is detected as, and on any file type a cap takes or gives.
 ///
 /// Nothing comes from what the cache happens to hold: the caps and the media
 /// definitions not cached are fetched. A cap or a definition that cannot be

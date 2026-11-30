@@ -841,6 +841,56 @@ static CSMediaUrn *mediaOf(NSString *text) {
     [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:recordFile target:mediaOf(@"media:enc=utf8;fmt=json;!list;record;!ext") maxDepth:4 maxPaths:10 isSequence:NO error:e]; }];
 }
 
+// TEST7283: the graph of the whole fabric takes a file type to be what its media definition says, never what its URN's tags say: a word list that lists the extension `words` and carries no `ext` tag is a file type, which a text file reaches and a plan may begin on; a log whose URN carries `ext=log` and whose definition lists no extensions is none, and neither is a market quote
+- (void)test7283_theFabricsFileTypesAreTheDefinitionsThatListExtensions {
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    NSArray<NSArray *> *definitions = @[
+        @[@"media:enc=utf8;ext=txt", @[@"txt"]],
+        @[@"media:enc=utf8", @[]],
+        @[@"media:enc=utf8;word-list", @[@"words"]],
+        @[@"media:enc=utf8;ext=log", @[]],
+        @[@"media:enc=utf8;fmt=json;market-quote;record", @[]],
+    ];
+    for (NSArray *definition in definitions) {
+        [registry addMediaDef:@{@"urn": definition[0], @"media_type": @"text/plain", @"title": definition[0],
+                                @"version": @1, @"extensions": definition[1]}];
+    }
+    [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8", @"media:enc=utf8;word-list", @"split-words", @"Split Words")];
+    [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8", @"media:enc=utf8;ext=log", @"log-text", @"Log Text")];
+    [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8;fmt=json;market-quote;record", @"media:enc=utf8;word-list",
+                                                 @"quote-words", @"Quote Words")];
+
+    XCTestExpectation *built = [self expectationWithDescription:@"the graph of the fabric"];
+    __block CSLiveCapFab *graph = nil;
+    [CSLiveCapFab fromFabric:registry completion:^(CSLiveCapFab *fab, NSError *error) {
+        XCTAssertNotNil(fab, @"the fabric is read: %@", error);
+        graph = fab;
+        [built fulfill];
+    }];
+    [self waitForExpectations:@[built] timeout:10.0];
+    if (!graph) return;
+
+    CSMediaUrn *textFile = mediaOf(@"media:enc=utf8;ext=txt");
+    CSMediaUrn *wordList = mediaOf(@"media:enc=utf8;word-list");
+    NSArray<CSReachableTargetInfo *> *reached = [self admitted:^NSArray *(NSError **e) {
+        return [graph getReachableTargetsFromSource:textFile maxDepth:4 isSequence:NO error:e];
+    }];
+    NSMutableArray<NSString *> *targets = [NSMutableArray array];
+    for (CSReachableTargetInfo *target in reached) {
+        [targets addObject:[mediaOf(target.mediaUrn) toString]];
+    }
+    XCTAssertEqualObjects(targets, @[[wordList toString]], @"a text file becomes a word list, and no log");
+    NSError *error = nil;
+    XCTAssertTrue([graph admitsSource:wordList error:&error], @"a word list lists the extension `words`: %@", error);
+    for (NSString *refused in @[@"media:enc=utf8;ext=log", @"media:enc=utf8;fmt=json;market-quote;record"]) {
+        error = nil;
+        XCTAssertFalse([graph admitsSource:mediaOf(refused) error:&error], @"%@ lists no extensions", refused);
+        XCTAssertEqual(error.code, CSLiveCapFabErrorSourceNotAFileType);
+        XCTAssertTrue([error.localizedDescription hasPrefix:[NSString stringWithFormat:@"'%@' is not a file type", [mediaOf(refused) toString]]],
+                      @"%@", error.localizedDescription);
+    }
+}
+
 // TEST7277: A patch cap's edge gives what it was sent with its change, not its declared output: JSON to YAML sent a JSON list of records file gives a YAML list of records, no file, which the save of a YAML list of records takes
 - (void)test7277_aPatchEdgeGivesWhatItWasSentWithItsChange {
     CSMediaUrn *source = mediaOf(@"media:enc=utf8;ext=json;fmt=json;list;record");

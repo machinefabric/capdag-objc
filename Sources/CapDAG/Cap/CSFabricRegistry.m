@@ -1627,7 +1627,7 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     }];
 }
 
-- (void)manifestBookends:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion {
+- (void)fileTypeBookends:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion {
     [self loadFileMediaIndex:^(NSDictionary<NSString *, NSArray<NSDictionary *> *> *index, NSError *error) {
         if (!index) {
             completion(nil, error);
