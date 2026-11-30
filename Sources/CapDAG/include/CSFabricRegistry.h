@@ -311,6 +311,27 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// the entry. Mirrors Rust `manifest_media_urns`.
 - (nullable NSArray<CSMediaUrn *> *)manifestMediaUrns:(NSError *_Nullable *_Nullable)error;
 
+/// The fabric's file types that are bookends: every media definition the
+/// pinned manifest publishes with an `ext` tag that lists file extensions
+/// (CSStoredMediaDefIsBookend), the types a file is detected as. In structural
+/// order. They are loaded as fileMediaForExtension:completion: loads them, so
+/// a definition that cannot be had fails the call, naming each one and why. A
+/// definition that lists extensions and carries no `ext` tag is a bookend too,
+/// and is not among them. Mirrors Rust `file_type_bookends`.
+- (void)fileTypeBookends:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion;
+
+/// Every live-source definition the pinned manifest declares: media
+/// definitions in the live reference family (CSMediaUrnIsLiveFeed) with the
+/// content they pair with their feed (`metadata.content`), what a resolved
+/// feed delivers and what a plan begins on as a sequence. Read from the
+/// manifest's media listing, never the cache alone: no cap names a live
+/// reference, so nothing else loads them. Each definition is had through
+/// getMediaDef:completion:. `@[reference_urn, content_urn, title]` triples,
+/// sorted by reference. A definition that cannot be had completes with its
+/// error; a live definition without a content pairing is a fabric defect and
+/// a CSFabricRegistryErrorCache error. Mirrors Rust `live_source_defs`.
+- (void)liveSourceDefs:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion;
+
 /// Snapshot of every bookend-eligible media URN currently in the in-memory
 /// cache: each cached definition that is a bookend (CSStoredMediaDefIsBookend),
 /// in no particular order. A cached definition whose `extensions` is not a

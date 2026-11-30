@@ -28,6 +28,7 @@
 #import "CSCap.h"
 #import "CSCapUrn.h"
 #import "CSMediaUrn.h"
+#import "CSMediaDef.h"
 #import "CSDim.h"
 #import <CommonCrypto/CommonDigest.h>
 #include <errno.h>
@@ -1625,6 +1626,99 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         }
         completion(index[key] ?: @[], nil);
     }];
+}
+
+- (void)fileTypeBookends:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion {
+    [self loadFileMediaIndex:^(NSDictionary<NSString *, NSArray<NSDictionary *> *> *index, NSError *error) {
+        if (!index) {
+            completion(nil, error);
+            return;
+        }
+        NSMutableArray<CSMediaUrn *> *bookends = [NSMutableArray array];
+        for (NSArray<NSDictionary *> *definitions in index.allValues) {
+            for (NSDictionary *definition in definitions) {
+                NSError *parseError = nil;
+                CSMediaUrn *urn = [CSMediaUrn fromString:definition[@"urn"] error:&parseError];
+                if (!urn) {
+                    completion(nil, parseError);
+                    return;
+                }
+                [bookends addObject:urn];
+            }
+        }
+        NSArray<CSMediaUrn *> *sorted = [bookends sortedArrayUsingComparator:^NSComparisonResult(CSMediaUrn *a, CSMediaUrn *b) {
+            return [a compareStructurally:b];
+        }];
+        NSMutableArray<CSMediaUrn *> *distinct = [NSMutableArray arrayWithCapacity:sorted.count];
+        for (CSMediaUrn *urn in sorted) {
+            if (distinct.lastObject == nil || [distinct.lastObject compareStructurally:urn] != NSOrderedSame) {
+                [distinct addObject:urn];
+            }
+        }
+        completion(distinct, nil);
+    }];
+}
+
+- (void)liveSourceDefs:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion {
+    // The manifest's live-family URNs, snapshot under the lock: no cap names
+    // a live reference, so the manifest is the one place they are listed.
+    [self.cacheLock lock];
+    NSArray<NSString *> *published = [self.manifestMedia allKeys];
+    [self.cacheLock unlock];
+    NSMutableArray<NSString *> *live = [NSMutableArray array];
+    for (NSString *urn in published) {
+        if (CSMediaUrnIsLiveFeed(urn)) [live addObject:urn];
+    }
+    [live sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) { return CSCompareCodePoints(a, b); }];
+    NSMutableDictionary<NSString *, NSDictionary *> *specs = [NSMutableDictionary dictionaryWithCapacity:live.count];
+    NSMutableDictionary<NSString *, NSError *> *failures = [NSMutableDictionary dictionary];
+    dispatch_group_t group = dispatch_group_create();
+    for (NSString *urn in live) {
+        dispatch_group_enter(group);
+        [self getMediaDef:urn completion:^(NSDictionary *spec, NSError *error) {
+            @synchronized (specs) {
+                if (spec) {
+                    specs[urn] = spec;
+                } else {
+                    failures[urn] = error;
+                }
+            }
+            dispatch_group_leave(group);
+        }];
+    }
+    dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        NSMutableArray<NSArray<NSString *> *> *defs = [NSMutableArray arrayWithCapacity:live.count];
+        for (NSString *urn in live) {
+            if (failures[urn] != nil) {
+                completion(nil, failures[urn]);
+                return;
+            }
+            NSDictionary *spec = specs[urn];
+            NSString *reference = spec[@"urn"];
+            id metadata = spec[@"metadata"];
+            id content = [metadata isKindOfClass:[NSDictionary class]] ? metadata[@"content"] : nil;
+            if (![content isKindOfClass:[NSString class]]) {
+                completion(nil, CSCacheError([NSString stringWithFormat:
+                    @"live media def '%@' declares no metadata.content pairing — a live reference is unusable "
+                    @"as a machine source without the content urn its feed delivers; fix the fabric definition",
+                    reference], nil));
+                return;
+            }
+            NSError *parseError = nil;
+            if (![CSMediaUrn fromString:content error:&parseError]) {
+                completion(nil, CSCacheError([NSString stringWithFormat:
+                    @"live media def '%@' has an unparseable metadata.content '%@': %@",
+                    reference, content, parseError.localizedDescription], parseError));
+                return;
+            }
+            NSString *title = [spec[@"title"] isKindOfClass:[NSString class]] ? spec[@"title"] : @"";
+            [defs addObject:@[reference, content, title]];
+        }
+        [defs sortUsingComparator:^NSComparisonResult(NSArray<NSString *> *a, NSArray<NSString *> *b) {
+            return CSCompareCodePoints(a[0], b[0]);
+        }];
+        completion(defs, nil);
+    });
 }
 
 // The file media index, loaded when first asked: which of the manifest's media

@@ -24,6 +24,17 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// The domain of the planner's refusals.
+extern NSErrorDomain const CSLiveCapFabErrorDomain;
+
+typedef NS_ERROR_ENUM(CSLiveCapFabErrorDomain, CSLiveCapFabErrorCode) {
+    /// A plan was asked to begin on content that is neither a file type, a
+    /// media definition that lists file extensions, nor a live feed's content.
+    /// The description names the source. Mirrors Rust
+    /// `PlanError::SourceNotAFileType`.
+    CSLiveCapFabErrorSourceNotAFileType = 1,
+};
+
 // MARK: - Edge Type
 
 /// Type of edge in the live capability graph
@@ -144,14 +155,21 @@ typedef NS_ENUM(NSInteger, CSLiveMachinePlanEdgeType) {
 
 /// The graph of the whole fabric: every cap the registry's pinned manifest
 /// names (-[CSFabricRegistry getManifestCaps:]), each node marked with the
-/// bookends it ends on: for each shape it may have, the media definition the
-/// manifest publishes for that shape, read complete, when that definition is a
-/// bookend (CSStoredMediaDefIsBookend).
+/// bookends it ends on: for each shape it may have, the bookend that shape
+/// is, read complete.
 ///
-/// Nothing comes from what the cache happens to hold: the caps not cached are
-/// fetched, and so is every definition a node's shape is. A cap or a
-/// definition that cannot be had completes with the error naming it, never a
-/// graph with a part of the fabric missing.
+/// Its bookends are the media definitions the manifest publishes that list
+/// file extensions (CSStoredMediaDefIsBookend), whatever their URNs' tags:
+/// each one a shape of a node is, and each of the fabric's file types
+/// (-[CSFabricRegistry fileTypeBookends:]), so a plan may begin on any type a
+/// file is detected as, and on any file type a cap takes or gives. It knows
+/// the content each of the fabric's live feeds delivers (-[CSFabricRegistry
+/// liveSourceDefs:]), which a plan begins on as a sequence.
+///
+/// Nothing comes from what the cache happens to hold: the caps and the media
+/// definitions not cached are fetched. A cap or a definition that cannot be
+/// had completes with the error naming it, never a graph with a part of the
+/// fabric missing.
 /// Mirrors Rust: LiveCapFab::from_fabric
 + (void)fromFabric:(CSFabricRegistry *)registry
         completion:(void (^)(CSLiveCapFab *_Nullable fab, NSError *_Nullable error))completion;
@@ -170,20 +188,53 @@ typedef NS_ENUM(NSInteger, CSLiveMachinePlanEdgeType) {
 /// The targets are the bookends the reached nodes end on (endsOn:), one target
 /// for each bookend: its shortest route, and the routes to every node that
 /// ends on it counted together.
-/// Returns targets sorted by (min_path_length, display_name).
-- (NSArray<CSReachableTargetInfo *> *)getReachableTargetsFromSource:(CSMediaUrn *)source
-                                                          maxDepth:(NSUInteger)maxDepth
-                                                        isSequence:(BOOL)isSequence;
+/// Returns targets sorted by (min_path_length, display_name). A source a plan
+/// may not begin on is refused, and a live feed's content is planned as a
+/// sequence (admitsSource:isSequence:error:): refused, nil with the error.
+- (nullable NSArray<CSReachableTargetInfo *> *)getReachableTargetsFromSource:(CSMediaUrn *)source
+                                                                   maxDepth:(NSUInteger)maxDepth
+                                                                 isSequence:(BOOL)isSequence
+                                                                      error:(NSError *_Nullable *_Nullable)error;
 
 /// DFS: find all paths to exact target. A path ends at a node that is the
 /// target (isEquivalentTo:) or ends on bookends one of which is.
 /// isSequence indicates whether the source data is a sequence (multiple items) or scalar.
 /// Returns paths sorted by (cap_step_count, specificity desc, urn lex).
-- (NSArray<CSStrand *> *)findPathsToExactTarget:(CSMediaUrn *)source
-                                                   target:(CSMediaUrn *)target
-                                                 maxDepth:(NSUInteger)maxDepth
-                                                 maxPaths:(NSUInteger)maxPaths
-                                               isSequence:(BOOL)isSequence;
+/// A source a plan may not begin on is refused, and a live feed's content is
+/// planned as a sequence (admitsSource:isSequence:error:): refused, nil with
+/// the error.
+- (nullable NSArray<CSStrand *> *)findPathsToExactTarget:(CSMediaUrn *)source
+                                                  target:(CSMediaUrn *)target
+                                                maxDepth:(NSUInteger)maxDepth
+                                                maxPaths:(NSUInteger)maxPaths
+                                              isSequence:(BOOL)isSequence
+                                                   error:(NSError *_Nullable *_Nullable)error;
+
+/// The content each live feed of the fabric delivers: a live media
+/// definition's `metadata.content` (-[CSFabricRegistry liveSourceDefs:]). A
+/// plan begins on one of them as a sequence. A graph knows none until it is
+/// told. Mirrors Rust: LiveCapFab::set_live_contents
+- (void)setLiveContents:(NSArray<CSMediaUrn *> *)contents;
+
+/// Whether a plan may begin on `source`, and how: `*isSequence` is the
+/// cardinality the caller asks for, and is set to the one to plan with. The one
+/// place a source is admitted: every search asks it before anything is
+/// searched. Mirrors Rust: LiveCapFab::admits_source
+///
+/// - A file type is planned as asked: what `source` is labelled ends on
+///   bookends, each shape it may have, read complete, a media definition that
+///   lists file extensions (-[CSMediaUrn endsOn:]).
+/// - A live feed's content, equivalent to what a live media definition pairs
+///   with its feed (setLiveContents:), is planned as a sequence, what a feed
+///   delivers, whatever was asked.
+/// - Any other source, content no live feed delivers, is a step on the way
+///   that a plan never begins on: it becomes a file only through a save cap.
+///   Refused, NO with a CSLiveCapFabErrorSourceNotAFileType error naming it.
+///
+/// A plan ends only on a bookend, whatever it begins on.
+- (BOOL)admitsSource:(CSMediaUrn *)source
+          isSequence:(BOOL *)isSequence
+               error:(NSError *_Nullable *_Nullable)error;
 
 @end
 
