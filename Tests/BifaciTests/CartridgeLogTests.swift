@@ -169,4 +169,67 @@ final class CartridgeLogTests: XCTestCase {
         engineToHost.fileHandleForWriting.closeFile()
         try? await hostTask.value
     }
+
+    /// Where SwiftPM put this package's built products: beside the test
+    /// bundle.
+    private var productsDirectory: URL {
+        for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
+            return bundle.bundleURL.deletingLastPathComponent()
+        }
+        return Bundle.main.bundleURL
+    }
+
+    // TEST8086: a cartridge that dies while it handles a request is reported
+    // with what it wrote on stderr as it went: here one that ends its process
+    // as a native library's abort would (Tests/DyingCartridge).
+    func test8086_aCartridgesDeathQuotesItsStderr() async throws {
+        let dier = productsDirectory.appendingPathComponent("capdag-dying-cartridge")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: dier.path), "the test cartridge is built: \(dier.path)")
+
+        let fm = FileManager.default
+        let cartridgeDir = fm.temporaryDirectory.appendingPathComponent("test8086-\(UUID().uuidString)")
+        try fm.createDirectory(at: cartridgeDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: cartridgeDir) }
+        try Data(#"{"name":"dier","version":"1.0.0","channel":"release","registry_url":null,"entry":"bin","installed_at":"2026-01-01T00:00:00Z","installed_from":"dev"}"#.utf8)
+            .write(to: cartridgeDir.appendingPathComponent("cartridge.json"))
+        let entryPoint = cartridgeDir.appendingPathComponent("bin")
+        try Data("#!/bin/sh\nexec '\(dier.path)'\n".utf8).write(to: entryPoint)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entryPoint.path)
+
+        let dieCap = "cap:in=media:;test-die;out=media:"
+        let engineToHost = Pipe()
+        let hostToEngine = Pipe()
+        let host = CartridgeHost.withFullPolicy()
+        host.registerCartridge(path: entryPoint.path, cartridgeDir: cartridgeDir.path, capGroups: capGroupsFromUrns([dieCap]), bundleSHA256: nil)
+        let hostTask = Task.detached { @Sendable in
+            try host.run(
+                relayRead: engineToHost.fileHandleForReading,
+                relayWrite: hostToEngine.fileHandleForWriting
+            ) { Data() }
+        }
+        let engineWriter = FrameWriter(handle: engineToHost.fileHandleForWriting)
+        let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
+        let requestId = MessageId.newUUID()
+        let xid = MessageId.newUUID()
+        try RuntimeTests.writeWithXid(
+            engineWriter,
+            Frame.req(id: requestId, capUrn: dieCap, payload: Data(), contentType: "application/cbor"),
+            xid: xid
+        )
+        try RuntimeTests.writeWithXid(engineWriter, Frame.end(id: requestId, finalPayload: nil), xid: xid)
+
+        var died: Frame?
+        while let frame = try RuntimeTests.readProtocolFrame(engineReader) {
+            if frame.frameType == .err {
+                died = frame
+                break
+            }
+        }
+        XCTAssertEqual(died?.errorCode, "CARTRIDGE_DIED")
+        let message = died?.errorMessage ?? ""
+        XCTAssertTrue(message.contains("the native library aborted"), "the death quotes the cartridge's stderr: \(message)")
+
+        engineToHost.fileHandleForWriting.closeFile()
+        try? await hostTask.value
+    }
 }
