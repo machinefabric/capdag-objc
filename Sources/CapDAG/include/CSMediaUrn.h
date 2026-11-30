@@ -10,7 +10,6 @@
 
 @class CSTaggedUrn;
 @class CSTagConstraint;
-@class CSTaggedUrnCoordinateDelta;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -99,6 +98,13 @@ FOUNDATION_EXPORT NSComparisonResult CSCompareCodePoints(NSString *a, NSString *
 /// Whether a value whose media this is COULD satisfy `pattern`.
 - (BOOL)maySatisfy:(CSMediaUrn *)pattern;
 
+/// Whether this media URN, read complete, lies inside `output` read complete: both sides say
+/// everything they hold, so a tag `output` does not mention is one it does not give. A label
+/// stated for an output other than a cap's main one is held to this:
+/// `media:enc=utf8;fmt=json;record` is not inside `media:enc=utf8;fmt=json`, and is inside
+/// `media:enc=utf8;fmt=json;?record`. Decided by the proved model (CapDAG.Exec.withinComplete).
+- (BOOL)withinComplete:(CSMediaUrn *)output;
+
 /// Check if two media URNs have the exact same tag set (order-independent).
 /// Equivalent to `self.accepts(other) && other.accepts(self)`.
 /// Mirrors Rust: pub fn is_equivalent(&self, other: &MediaUrn) -> bool
@@ -116,12 +122,6 @@ FOUNDATION_EXPORT NSComparisonResult CSCompareCodePoints(NSString *a, NSString *
 /// which differs wherever one key is the beginning of another (`a` and `a-x`).
 /// Mirrors Rust: impl Ord for MediaUrn
 - (NSComparisonResult)compareStructurally:(CSMediaUrn *)other;
-
-/// Compute the directional coordinate delta from `base` to `self`.
-- (nullable CSTaggedUrnCoordinateDelta *)deltaFrom:(CSMediaUrn *)base error:(NSError **)error;
-
-/// Apply a coordinate delta to this media URN.
-- (nullable CSMediaUrn *)applyDelta:(CSTaggedUrnCoordinateDelta *)delta error:(NSError **)error;
 
 // MARK: - Builders (mirror Rust MediaUrn builders)
 

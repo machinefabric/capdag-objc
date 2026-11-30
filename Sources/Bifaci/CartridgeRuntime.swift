@@ -804,7 +804,9 @@ enum LabelRule: Sendable {
     /// (`CSCapUrn.declaredOutputHolds`).
     case declared(capUrn: String)
     /// An output other than the main one, `output` its media URN: a stated
-    /// label is inside it (`CSMediaUrn.satisfies`).
+    /// label, read complete, is inside it read complete
+    /// (`CSMediaUrn.withinComplete`). An output does not give what it does
+    /// not mention.
     case within(output: String)
 
     /// The rule for the main output of `cap`. `?effect` says nothing of what
@@ -843,7 +845,7 @@ enum LabelRule: Sendable {
             } catch {
                 throw refused("its output '\(output)' is not a media URN: \(error.localizedDescription)")
             }
-            if !stated.satisfies(declared) {
+            if !stated.withinComplete(declared) {
                 throw refused("it is not inside the output '\(output)'")
             }
         }
@@ -3233,15 +3235,24 @@ struct ResponseOutputPlan: Sendable {
         let rule: LabelRule
         /// The output it names: nil for the main output.
         let names: String?
-        /// An output the handler never wrote to is sent as an empty value when
-        /// the handler returns; an optional one is not sent — it did not fire.
+        /// What a failure names the output by: its declared name, or its
+        /// media URN for a cap served without a definition.
+        let name: String
+        /// Whether the cap requires this output. When the handler returns
+        /// without writing to it, a required sequence is sent empty (a
+        /// sequence of no items); a required single value fails the request,
+        /// since an empty value is not known to be of the output's type; an
+        /// optional output is not sent — it did not fire.
         let required: Bool
-        /// The declared cardinality, which an empty stream opened by the
-        /// runtime states in the handler's place.
+        /// The declared cardinality: whether a required output never written
+        /// is an empty sequence or a missing value.
         let isSequence: Bool
     }
 
     let capUrn: String
+    /// What a failure names the cartridge serving the cap by: its manifest's
+    /// name.
+    let implementation: String
     let main: Output
     let others: [Output]
 
@@ -3284,6 +3295,7 @@ struct ResponseOutputPlan: Sendable {
             label: try deriveResponseMedia(capUrn: capUrn),
             rule: LabelRule.forMainOutput(cap),
             names: nil,
+            name: declaredMain?.name ?? mainUrn,
             // A cap whose `out=` is void has no output: its stream exists for
             // progress and logs, and is never opened on the handler's behalf.
             required: !outIsVoid && !(declaredMain?.optional ?? false),
@@ -3300,11 +3312,12 @@ struct ResponseOutputPlan: Sendable {
                 label: carriesInput ? cap.getInSpec() : output.mediaUrn,
                 rule: carriesInput ? .fixed : .within(output: output.mediaUrn),
                 names: output.mediaUrn,
+                name: output.name,
                 required: !output.optional,
                 isSequence: output.isSequence
             ))
         }
-        return ResponseOutputPlan(capUrn: capUrn, main: main, others: others)
+        return ResponseOutputPlan(capUrn: capUrn, implementation: manifest?.name ?? "the cartridge", main: main, others: others)
     }
 
     /// The outputs with a stream each: `open` builds one stream from the label
@@ -3317,12 +3330,13 @@ struct ResponseOutputPlan: Sendable {
             }
             return ResponseOutputs.Output(
                 urn: try! CSMediaUrn.fromString(output.urn),
+                name: output.name,
                 required: output.required,
                 isSequence: output.isSequence,
                 stream: stream
             )
         }
-        return ResponseOutputs(capUrn: capUrn, main: opened(main), others: others.map(opened))
+        return ResponseOutputs(capUrn: capUrn, implementation: implementation, main: opened(main), others: others.map(opened))
     }
 }
 
@@ -3331,12 +3345,14 @@ struct ResponseOutputPlan: Sendable {
 final class ResponseOutputs: @unchecked Sendable {
     final class Output: @unchecked Sendable {
         let urn: CSMediaUrn
+        let name: String
         let required: Bool
         let isSequence: Bool
         let stream: OutputStream
 
-        init(urn: CSMediaUrn, required: Bool, isSequence: Bool, stream: OutputStream) {
+        init(urn: CSMediaUrn, name: String, required: Bool, isSequence: Bool, stream: OutputStream) {
             self.urn = urn
+            self.name = name
             self.required = required
             self.isSequence = isSequence
             self.stream = stream
@@ -3344,11 +3360,14 @@ final class ResponseOutputs: @unchecked Sendable {
     }
 
     let capUrn: String
+    /// What a failure names the cartridge serving the cap by.
+    let implementation: String
     let main: Output
     let others: [Output]
 
-    init(capUrn: String, main: Output, others: [Output]) {
+    init(capUrn: String, implementation: String, main: Output, others: [Output]) {
         self.capUrn = capUrn
+        self.implementation = implementation
         self.main = main
         self.others = others
     }
@@ -3365,7 +3384,8 @@ final class ResponseOutputs: @unchecked Sendable {
     static func undeclared(_ stream: OutputStream) -> ResponseOutputs {
         ResponseOutputs(
             capUrn: "",
-            main: Output(urn: try! CSMediaUrn.fromString("media:"), required: false, isSequence: false, stream: stream),
+            implementation: "",
+            main: Output(urn: try! CSMediaUrn.fromString("media:"), name: "media:", required: false, isSequence: false, stream: stream),
             others: []
         )
     }
@@ -3380,16 +3400,22 @@ final class ResponseOutputs: @unchecked Sendable {
     }
 
     /// End every output once the handler has returned successfully: a stream
-    /// the handler wrote to is closed; a required output it never wrote to is
-    /// opened and closed empty, in its declared cardinality; an optional one
-    /// it never wrote to sends nothing.
-    func finish() {
+    /// the handler wrote to is closed; a required sequence it never wrote to
+    /// is opened and closed empty; an optional output it never wrote to sends
+    /// nothing. A required single value it never wrote to fails the request,
+    /// before any output is closed: an empty value is not known to be of the
+    /// output's type.
+    func finish() throws {
+        if let missing = ([main] + others).first(where: { $0.required && !$0.isSequence && !$0.stream.isStarted }) {
+            throw CartridgeRuntimeError.handlerError(
+                "\(implementation) did not give its output '\(missing.name)', which \(capUrn) requires as one value")
+        }
         for output in [main] + others {
             if !output.stream.isStarted {
                 if !output.required { continue }
-                guard (try? output.stream.start(isSequence: output.isSequence)) != nil else { continue }
+                try output.stream.start(isSequence: true)
             }
-            try? output.stream.blockingClose()
+            try output.stream.blockingClose()
         }
     }
 }
@@ -3513,8 +3539,9 @@ func dispatchOp(op: AnyOp<Void>, input: InputPackage, outputs: ResponseOutputs, 
         throw err
     }
     // End every output on success — each flushes any coalesced tail before
-    // its STREAM_END (blocking variant: dispatchOp is a sync bridge).
-    outputs.finish()
+    // its STREAM_END (blocking variant: dispatchOp is a sync bridge). A
+    // required single value the handler never wrote to fails the request.
+    try outputs.finish()
 }
 
 // MARK: - Internal: Pending Peer Request

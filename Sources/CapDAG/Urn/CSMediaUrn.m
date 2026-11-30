@@ -179,6 +179,17 @@ static BOOL CSMediaUrnDecided(BOOL result, NSError *error, NSString *comparison)
     return CSMediaUrnDecided(result, error, @"maySatisfy");
 }
 
+- (BOOL)withinComplete:(CSMediaUrn *)output {
+    lungo_value *answer = NULL;
+    lungo_error *error = NULL;
+    if (capdagFormal_within_complete(self.inner.formalValue, output.inner.formalValue, &answer, &error) != LUNGO_OK) {
+        CSMediaUrnModelFailed(@"decide whether a label lies inside an output read complete", error);
+    }
+    BOOL holds = lungo_value_get_bool(answer);
+    lungo_value_free(answer);
+    return holds;
+}
+
 - (BOOL)isEquivalentTo:(CSMediaUrn *)other {
     return [self accepts:other] && [other accepts:self];
 }
@@ -191,18 +202,6 @@ static BOOL CSMediaUrnDecided(BOOL result, NSError *error, NSString *comparison)
 
 - (NSComparisonResult)compareStructurally:(CSMediaUrn *)other {
     return [self.inner compare:other.inner];
-}
-
-- (nullable CSTaggedUrnCoordinateDelta *)deltaFrom:(CSMediaUrn *)base error:(NSError **)error {
-    return [self.inner deltaFrom:base.inner error:error];
-}
-
-- (nullable CSMediaUrn *)applyDelta:(CSTaggedUrnCoordinateDelta *)delta error:(NSError **)error {
-    CSTaggedUrn *applied = [self.inner applyDelta:delta error:error];
-    if (!applied) {
-        return nil;
-    }
-    return [CSMediaUrn fromTaggedUrn:applied error:error];
 }
 
 // MARK: - Builders

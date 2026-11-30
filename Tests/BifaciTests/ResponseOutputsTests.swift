@@ -108,6 +108,26 @@ private struct ResidualsOnlyOp: Op, Sendable {
     func metadata() -> OpMetadata { OpMetadata.builder("ResidualsOnlyOp").build() }
 }
 
+/// Writes one value on the main output and nothing else.
+private struct MainOnlyOp: Op, Sendable {
+    typealias Output = Void
+    func perform(dry: DryContext, wet: WetContext) async throws {
+        let req = try wet.getRequired(CborRequest.self, for: WET_KEY_REQUEST)
+        try req.output().start(isSequence: false)
+        try await req.output().emitCbor(.utf8String("{}"))
+    }
+    func metadata() -> OpMetadata { OpMetadata.builder("MainOnlyOp").build() }
+}
+
+/// The message of a handler error, failing the test for anything else.
+private func handlerMessage(_ error: Error) -> String {
+    guard case CartridgeRuntimeError.handlerError(let message) = error else {
+        XCTFail("expected a handler error, got \(error)")
+        return ""
+    }
+    return message
+}
+
 /// Writes nothing.
 private struct SilentOp: Op, Sendable {
     typealias Output = Void
@@ -133,7 +153,8 @@ private func iterate(_ frames: [Frame]) -> AnyIterator<Frame> {
 final class ResponseOutputsTests: XCTestCase {
 
     // TEST7273: a handler may state what an output gave, inside what the
-    // output declares, before its stream starts. A declared cap's main output
+    // output declares, before its stream starts (another output's read
+    // complete). A declared cap's main output
     // takes a label inside its declared out=, read complete, and its
     // STREAM_START carries it; another output takes one inside its own URN. A
     // label outside the output, one stated after the stream started, one on
@@ -189,18 +210,22 @@ final class ResponseOutputsTests: XCTestCase {
         let json = try CSMediaUrn.fromString("media:enc=utf8;fmt=json").toString()
         XCTAssertTrue(fixed.contains(listOfRecords.toString()) && fixed.contains(json), fixed)
 
-        // Another output: inside its own URN it is stated, an output that
-        // carries the input takes none.
+        // Another output: inside its own URN read complete it is stated, a
+        // tag the URN does not say is outside it, and an output that carries
+        // the input takes none.
         let cap = regressCap()
         (outputs, sender) = try recordedOutputs(cap.urn, manifest([cap]))
         let req = CborRequest(input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
+        let noteUrn = try CSMediaUrn.fromString("media:note;enc=utf8")
         let shortNote = try CSMediaUrn.fromString("media:enc=utf8;note;short")
         let note = try req.output(for: NOTE)
-        try note.label(shortNote)
+        let more = refusal(note, shortNote)
+        XCTAssertTrue(more.contains(NOTE) && more.contains(shortNote.toString()), more)
+        try note.label(noteUrn)
         try note.start(isSequence: false)
         let sent = starts(sender)
         XCTAssertEqual(sent[0].output, NOTE)
-        XCTAssertEqual(sent[0].label, shortNote.toString())
+        XCTAssertEqual(sent[0].label, noteUrn.toString())
         let outsideNote = refusal(try req.output(for: RESIDUALS), shortNote)
         XCTAssertTrue(outsideNote.contains(RESIDUALS) && outsideNote.contains(shortNote.toString()), outsideNote)
         XCTAssertTrue(refusal(try req.output(for: REJECTED), try CSMediaUrn.fromString(SERIES)).contains("fixed by its input"))
@@ -273,41 +298,111 @@ final class ResponseOutputsTests: XCTestCase {
         }
     }
 
+    // TEST7370: what the runtime does for an output the handler did not write
+    // to, once it has returned OK. A required single value fails the request,
+    // HANDLER_ERROR, class internal, naming the cartridge, the output and the
+    // cap; nothing is closed or made up for it. A required sequence is sent as
+    // an empty sequence: STREAM_START stating a sequence, then STREAM_END
+    // promising no chunks. An optional output is not sent: it did not fire.
+    func test7370_anUnwrittenRequiredValueFailsAndARequiredSequenceIsEmpty() throws {
+        let cap = regressCap()
+        let regressManifest = manifest([cap])
+
+        // The fit written, nothing else: the residuals are an empty sequence,
+        // the optional outputs are not sent.
+        var (outputs, sender) = try recordedOutputs(cap.urn, regressManifest)
+        try dispatchOp(op: AnyOp(MainOnlyOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
+        let sent = starts(sender)
+        XCTAssertEqual(sent.count, 2, "the fit and the empty residuals, nothing optional: \(sent)")
+        let residuals = try XCTUnwrap(sent.first { $0.output == RESIDUALS }, "the residuals are sent")
+        XCTAssertEqual(residuals.isSequence, true, "the residuals are declared a sequence")
+        let residualFrames = sender.snapshot().filter { $0.streamId == residuals.streamId }
+        XCTAssertEqual(residualFrames.map { $0.frameType }, [.streamStart, .streamEnd], "STREAM_START and STREAM_END only")
+        XCTAssertEqual(residualFrames.last?.chunkCount, 0)
+        XCTAssertEqual(sender.snapshot().filter { $0.frameType == .streamEnd }.count, 2)
+
+        // Nothing written: the fit is missing, and the request fails.
+        (outputs, sender) = try recordedOutputs(cap.urn, regressManifest)
+        XCTAssertThrowsError(try dispatchOp(op: AnyOp(SilentOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())) { error in
+            XCTAssertEqual(handlerMessage(error), "Regress did not give its output 'fit', which \(cap.urn) requires as one value")
+            let identity = classifyHandlerError(error)
+            XCTAssertEqual(identity.code, "HANDLER_ERROR")
+            XCTAssertEqual(identity.attributionClass, .internal)
+            XCTAssertNil(identity.argUrn)
+        }
+        XCTAssertTrue(sender.snapshot().isEmpty, "nothing is sent for a request that failed")
+    }
+
+    // TEST7371: a label a handler states for an output other than the main
+    // one is held to that output read complete: an output does not give what
+    // it does not mention. An output declared `media:enc=utf8;fmt=json`
+    // refuses `media:enc=utf8;fmt=json;record`, naming both, and takes
+    // `media:enc=utf8;fmt=json`; one declared `media:enc=utf8;fmt=json;?record`
+    // takes both.
+    func test7371_anotherOutputsStatedLabelIsInsideItReadComplete() throws {
+        let json = try CSMediaUrn.fromString("media:enc=utf8;fmt=json")
+        let record = try CSMediaUrn.fromString("media:enc=utf8;fmt=json;record")
+        func summarize(_ data: String) throws -> (ResponseOutputs, RecordingFrameSender) {
+            let cap = CapDefinition(
+                urn: "cap:in=\"media:enc=utf8\";summarize;out=\"media:enc=utf8;summary\"",
+                title: "Summarize",
+                aliases: ["summarize"],
+                args: [CapArg(mediaUrn: "media:enc=utf8", name: "input", required: true, sources: [.stdin("media:enc=utf8")])],
+                outputs: [
+                    CapOutput(mediaUrn: "media:enc=utf8;summary", name: "summary", outputDescription: "The summary"),
+                    CapOutput(mediaUrn: data, name: "data", outputDescription: "What it read"),
+                ]
+            )
+            return try recordedOutputs(cap.urn, manifest([cap]))
+        }
+
+        var (outputs, sender) = try summarize("media:enc=utf8;fmt=json")
+        var data = try outputs.stream(for: "media:enc=utf8;fmt=json")
+        XCTAssertThrowsError(try data.label(record)) { error in
+            let message = handlerMessage(error)
+            XCTAssertTrue(message.contains(record.toString()) && message.contains("\(json.toString())'"), message)
+        }
+        try data.label(json)
+        try data.start(isSequence: false)
+        XCTAssertEqual(starts(sender)[0].label, json.toString())
+
+        for stated in [record, json] {
+            (outputs, sender) = try summarize("media:enc=utf8;fmt=json;?record")
+            data = try outputs.stream(for: "media:enc=utf8;fmt=json;?record")
+            try data.label(stated)
+            try data.start(isSequence: false)
+            XCTAssertEqual(starts(sender)[0].label, stated.toString())
+        }
+    }
+
     // TEST12720: what the runtime sends for outputs the handler did not write
-    // to, once it has returned. A required output is sent empty in its declared
-    // cardinality, so its consumers get a value; an optional one is not sent —
-    // it did not fire. A handler that failed gets nothing sent on its behalf.
+    // to, once it has returned, beyond TEST7370. A handler that wrote a
+    // required sequence and not the required single value fails, and what it
+    // wrote is left open — the request ends with ERR. A handler that failed
+    // gets nothing sent on its behalf. A cap whose `out=` is void has no
+    // output; one served without a definition answers on the one output its
+    // URN states, a single value it must write; a main output declared a
+    // sequence is sent empty; one declared optional is not sent.
     func test12720_unwrittenOutputsWhenTheHandlerReturns() throws {
         let cap = regressCap()
         let regressManifest = manifest([cap])
 
+        // The residuals written, the fit not: the request fails naming the
+        // fit, and the residuals' stream is not closed for it.
         var (outputs, sender) = try recordedOutputs(cap.urn, regressManifest)
-        try dispatchOp(op: AnyOp(ResidualsOnlyOp(fail: false)), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
+        XCTAssertThrowsError(try dispatchOp(op: AnyOp(ResidualsOnlyOp(fail: false)), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())) { error in
+            XCTAssertTrue(handlerMessage(error).contains("'fit'"), "\(error)")
+        }
         var sent = starts(sender)
-        XCTAssertEqual(sent.count, 2, "the written output and the required unwritten one: \(sent)")
-        XCTAssertEqual(sent.compactMap { $0.output }, [RESIDUALS], "the residuals are named; optional outputs did not fire")
-        // The other stream is the main output's: it names none.
-        let fit = try XCTUnwrap(sent.first { $0.output == nil }, "the main output's stream")
-        XCTAssertEqual(fit.label, FIT)
-        XCTAssertEqual(fit.isSequence, false, "the fit is declared a single value")
-        // The empty stream is a whole stream: STREAM_END promising no chunks.
-        let fitFrames = sender.snapshot().filter { $0.streamId == fit.streamId }
-        XCTAssertEqual(fitFrames.map { $0.frameType }, [.streamStart, .streamEnd], "STREAM_START and STREAM_END only")
-        XCTAssertEqual(fitFrames.last?.chunkCount, 0)
-        // Every stream that was opened was closed.
-        XCTAssertEqual(sender.snapshot().filter { $0.frameType == .streamEnd }.count, 2)
-
-        // A required SEQUENCE output nobody wrote to is an empty sequence.
-        (outputs, sender) = try recordedOutputs(cap.urn, regressManifest)
-        try dispatchOp(op: AnyOp(SilentOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
-        sent = starts(sender)
-        XCTAssertEqual(sent.count, 2, "\(sent)")
-        XCTAssertEqual(sent.first { $0.output == RESIDUALS }?.isSequence, true, "the residuals are declared a sequence")
+        XCTAssertEqual(sent.map { $0.output }, [RESIDUALS], "\(sent)")
+        XCTAssertFalse(sender.snapshot().contains { $0.frameType == .streamEnd })
 
         // A failed handler: only what it wrote itself, and that left open — the
         // request ends with ERR, not with outputs made up for it.
         (outputs, sender) = try recordedOutputs(cap.urn, regressManifest)
-        XCTAssertThrowsError(try dispatchOp(op: AnyOp(ResidualsOnlyOp(fail: true)), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork()))
+        XCTAssertThrowsError(try dispatchOp(op: AnyOp(ResidualsOnlyOp(fail: true)), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())) { error in
+            XCTAssertEqual(handlerMessage(error), "no fit", "its own failure")
+        }
         sent = starts(sender)
         XCTAssertEqual(sent.map { $0.output }, [RESIDUALS], "\(sent)")
         XCTAssertFalse(sender.snapshot().contains { $0.frameType == .streamEnd })
@@ -322,20 +417,28 @@ final class ResponseOutputsTests: XCTestCase {
         // input's type and names no output.
         let pass = "cap:effect=none;in=\"media:enc=utf8;line\";out=\"media:enc=utf8\";pass"
         (outputs, sender) = try recordedOutputs(pass, nil)
-        try dispatchOp(op: AnyOp(SilentOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
+        try dispatchOp(op: AnyOp(MainOnlyOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
         sent = starts(sender)
         XCTAssertEqual(sent.count, 1)
         XCTAssertNil(sent.first?.output, "the main output's stream names no output")
         XCTAssertEqual(sent.first?.label, try deriveResponseMedia(capUrn: pass))
         XCTAssertNotEqual(sent.first?.label, "media:enc=utf8", "the label is the input's type")
 
-        // A cap served without a definition answers on the one output its URN states.
-        (outputs, sender) = try recordedOutputs("cap:in=\"media:enc=utf8\";count;out=\"media:integer\"", nil)
-        try dispatchOp(op: AnyOp(SilentOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
+        // A cap served without a definition answers on the one output its URN
+        // states: a single value, which a handler that wrote nothing did not
+        // give, named by its URN for want of a name.
+        let count = "cap:in=\"media:enc=utf8\";count;out=\"media:integer\""
+        (outputs, sender) = try recordedOutputs(count, nil)
+        try dispatchOp(op: AnyOp(MainOnlyOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
         sent = starts(sender)
         XCTAssertEqual(sent.count, 1)
         XCTAssertNil(sent.first?.output)
         XCTAssertEqual(sent.first?.label, "media:integer")
+        (outputs, sender) = try recordedOutputs(count, nil)
+        XCTAssertThrowsError(try dispatchOp(op: AnyOp(SilentOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())) { error in
+            XCTAssertTrue(handlerMessage(error).contains("'media:integer'"), "\(error)")
+        }
+        XCTAssertTrue(sender.snapshot().isEmpty)
 
         // A cap of one text input and the one output `declare` makes.
         func oneOutput(_ urn: String, _ name: String, _ declare: (String) -> CapOutput) throws -> (CapDefinition, Manifest) {
