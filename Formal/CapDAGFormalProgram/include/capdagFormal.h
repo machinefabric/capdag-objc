@@ -1044,6 +1044,10 @@ int32_t capdagFormal_specificity(const lungo_value *c, lungo_value **result, lun
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_splits(const lungo_value *u, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Exec.withinComplete : TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_within_complete(const lungo_value *stated, const lungo_value *output, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Run.Control.admits : CapDAG.Run.Control.RunPhase → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_admits(const lungo_value *a, lungo_value **result, lungo_error **error);
