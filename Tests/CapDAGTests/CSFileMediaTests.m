@@ -228,7 +228,8 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     NSDictionary<NSString *, NSDictionary *> *definitions = CSFileMediaDefinitions();
     for (NSString *urn in definitions) {
         if ([cached containsObject:urn]) {
-            [registry addMediaDef:definitions[urn]];
+            NSError *seedError = nil;
+            XCTAssertTrue([registry addMediaDef:definitions[urn] error:&seedError], @"%@", seedError);
         } else {
             [registry listMediaInManifestForTest:urn defver:[definitions[urn][@"version"] unsignedIntValue]];
         }
@@ -323,8 +324,9 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 // definition of the manifest declares
 - (void)test607_fileMediaForAnUnknownExtensionIsNone {
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
-    [registry addMediaDef:@{@"urn": @"media:document;ext=pdf", @"title": @"PDF Document",
-                            @"media_type": @"application/pdf", @"extensions": @[@"pdf"]}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:document;ext=pdf", @"title": @"PDF Document",
+                                           @"media_type": @"application/pdf", @"extensions": @[@"pdf"]} error:&seedError]), @"%@", seedError);
     NSError *error = nil;
     NSArray<NSDictionary *> *definitions = [self fileMediaOf:registry extension:@"zzzzunknown" error:&error];
     XCTAssertNotNil(definitions, @"%@", error);
@@ -335,8 +337,9 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 // the extension, whatever its case
 - (void)test608_fileMediaForExtensionListsTheDeclaringDefinitions {
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
-    [registry addMediaDef:@{@"urn": @"media:document;ext=pdf", @"title": @"PDF Document",
-                            @"media_type": @"application/pdf", @"extensions": @[@"pdf"]}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:document;ext=pdf", @"title": @"PDF Document",
+                                           @"media_type": @"application/pdf", @"extensions": @[@"pdf"]} error:&seedError]), @"%@", seedError);
     NSArray<NSString *> *lower = [self urnsOf:registry extension:@"pdf"];
     XCTAssertEqualObjects(lower, @[@"media:document;ext=pdf"]);
     XCTAssertEqualObjects([self urnsOf:registry extension:@"PDF"], lower);
@@ -347,10 +350,11 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 // extension, even when it is cached
 - (void)test609_contentTypesThatListAnExtensionAreNoFileTypes {
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
-    [registry addMediaDef:@{@"urn": @"media:download-result;enc=utf8;fmt=json;record", @"title": @"Model Download Result",
-                            @"media_type": @"application/json", @"extensions": @[@"json"]}];
-    [registry addMediaDef:@{@"urn": @"media:enc=utf8;ext=json;fmt=json", @"title": @"JSON File",
-                            @"media_type": @"application/json", @"extensions": @[@"json"]}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:download-result;enc=utf8;fmt=json;record", @"title": @"Model Download Result",
+                                           @"media_type": @"application/json", @"extensions": @[@"json"]} error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:enc=utf8;ext=json;fmt=json", @"title": @"JSON File",
+                                           @"media_type": @"application/json", @"extensions": @[@"json"]} error:&seedError]), @"%@", seedError);
     XCTAssertEqualObjects([self urnsOf:registry extension:@"json"], @[@"media:enc=utf8;ext=json;fmt=json"]);
 }
 
@@ -590,9 +594,10 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
                  @"extensions": @[@"txt"], @"validation": @{@"pattern": pattern}};
     };
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
-    [registry addMediaDef:@{@"urn": @"media:enc=utf8;ext=txt;plain-text", @"version": @1, @"media_type": @"text/plain",
-                            @"title": @"Plain Text", @"extensions": @[@"txt"]}];
-    [registry addMediaDef:script(@"media:enc=utf8;ext=txt;plain-text;shebang", @"^#!")];
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:enc=utf8;ext=txt;plain-text", @"version": @1, @"media_type": @"text/plain",
+                                           @"title": @"Plain Text", @"extensions": @[@"txt"]} error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:script(@"media:enc=utf8;ext=txt;plain-text;shebang", @"^#!") error:&seedError]), @"%@", seedError);
 
     NSError *error = nil;
     CSFileMedia *found = [self detectWithoutAdapters:[self write:@"run.txt" content:@"#!/bin/sh\n"] registry:registry error:&error];
@@ -601,7 +606,7 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     XCTAssertEqualObjects(found.media, @[@"media:enc=utf8;ext=txt;plain-text"], @"%@", error);
 
     CSFabricRegistry *broken = [[CSFabricRegistry alloc] initForTest];
-    [broken addMediaDef:script(@"media:broken;enc=utf8;ext=txt;plain-text", @"((")];
+    XCTAssertTrue(([broken addMediaDef:script(@"media:broken;enc=utf8;ext=txt;plain-text", @"((") error:&seedError]), @"%@", seedError);
     error = nil;
     XCTAssertNil([self detectWithoutAdapters:[self write:@"x.txt" content:@"x"] registry:broken error:&error]);
     XCTAssertEqual(error.code, CSInputResolverErrorInspectionFailed, @"%@", error);

@@ -89,8 +89,9 @@ static CSCap *buildExtractCap(void) {
 // TEST1887: the Manifest type round-trips an `aliases` map.
 - (void)test1887_ManifestRoundTripsAliases {
     CSFabricRegistry *reg = [[CSFabricRegistry alloc] initForTest];
-    [reg insertCachedAliasForTest:@{@"name": @"pdf2text", @"target": @"cap:effect=none", @"version": @3}];
-    [reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([reg insertCachedAliasForTest:@{@"name": @"pdf2text", @"target": @"cap:effect=none", @"version": @3} error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1} error:&seedError]), @"%@", seedError);
     NSDictionary *m = [reg manifestDictionary];
     NSDictionary *aliases = m[@"aliases"];
     XCTAssertEqualObjects(aliases[@"pdf2text"], @3);
@@ -100,7 +101,8 @@ static CSCap *buildExtractCap(void) {
 // TEST1888: resolve_alias returns the alias target untyped. Seeding a media alias and resolving it yields the media URN; a malformed alias name is rejected before any lookup.
 - (void)test1888_ResolveAliasReturnsTarget {
     CSFabricRegistry *reg = [[CSFabricRegistry alloc] initForTest];
-    [reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1} error:&seedError]), @"%@", seedError);
 
     XCTestExpectation *e1 = [self expectationWithDescription:@"lower"];
     [reg resolveAlias:@"jsondoc" completion:^(NSString *target, NSError *error) {
@@ -125,7 +127,8 @@ static CSCap *buildExtractCap(void) {
 // TEST1889: resolve alias typed enforces the expected kind.
 - (void)test1889_ResolveAliasTypedEnforcesKind {
     CSFabricRegistry *reg = [[CSFabricRegistry alloc] initForTest];
-    [reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1} error:&seedError]), @"%@", seedError);
 
     XCTestExpectation *ok = [self expectationWithDescription:@"media ok"];
     [reg resolveAliasTyped:@"jsondoc" expected:CSAliasTargetKindMedia completion:^(NSString *target, NSError *error) {
@@ -151,7 +154,8 @@ static CSCap *buildExtractCap(void) {
     CSCap *cap = buildExtractCap();
     NSString *canonical = [cap.capUrn toString];
     [reg insertCachedCapForTest:cap];
-    [reg insertCachedAliasForTest:@{@"name": @"pdf2text", @"target": canonical, @"version": @1}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([reg insertCachedAliasForTest:@{@"name": @"pdf2text", @"target": canonical, @"version": @1} error:&seedError]), @"%@", seedError);
 
     XCTestExpectation *ok = [self expectationWithDescription:@"cap alias"];
     [reg getCapWithUrn:@"pdf2text" completion:^(CSCap *got, NSError *error) {
@@ -160,7 +164,7 @@ static CSCap *buildExtractCap(void) {
         [ok fulfill];
     }];
 
-    [reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1}];
+    XCTAssertTrue(([reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1} error:&seedError]), @"%@", seedError);
     XCTestExpectation *bad = [self expectationWithDescription:@"media alias at getCap"];
     [reg getCapWithUrn:@"jsondoc" completion:^(CSCap *got, NSError *error) {
         XCTAssertNotNil(error, @"a media alias at getCap must fail hard");
@@ -172,8 +176,9 @@ static CSCap *buildExtractCap(void) {
 // TEST1891: get_media_def accepts a media alias and returns the aliased spec; a cap alias passed to get_media_def fails hard.
 - (void)test1891_GetMediaDefViaAliasAndTypeMismatch {
     CSFabricRegistry *reg = [[CSFabricRegistry alloc] initForTest];
-    [reg addMediaDef:@{@"urn": @"media:enc=utf8;fmt=json;record", @"media_type": @"application/json", @"title": @"JSON"}];
-    [reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([reg addMediaDef:@{@"urn": @"media:enc=utf8;fmt=json;record", @"media_type": @"application/json", @"title": @"JSON"} error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([reg insertCachedAliasForTest:@{@"name": @"jsondoc", @"target": @"media:enc=utf8;fmt=json;record", @"version": @1} error:&seedError]), @"%@", seedError);
 
     XCTestExpectation *ok = [self expectationWithDescription:@"media alias"];
     [reg getMediaDef:@"jsondoc" completion:^(NSDictionary *spec, NSError *error) {
@@ -182,9 +187,9 @@ static CSCap *buildExtractCap(void) {
         [ok fulfill];
     }];
 
-    [reg insertCachedAliasForTest:@{@"name": @"pdf2text",
-                                    @"target": @"cap:extract;in=\"media:document;ext=pdf\";out=\"media:enc=utf8\"",
-                                    @"version": @1}];
+    XCTAssertTrue(([reg insertCachedAliasForTest:@{@"name": @"pdf2text",
+                                                   @"target": @"cap:extract;in=\"media:document;ext=pdf\";out=\"media:enc=utf8\"",
+                                                   @"version": @1} error:&seedError]), @"%@", seedError);
     XCTestExpectation *bad = [self expectationWithDescription:@"cap alias at getMediaDef"];
     [reg getMediaDef:@"pdf2text" completion:^(NSDictionary *spec, NSError *error) {
         XCTAssertNotNil(error, @"a cap alias at getMediaDef must fail hard");

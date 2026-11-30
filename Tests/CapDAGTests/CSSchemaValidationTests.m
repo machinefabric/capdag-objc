@@ -21,7 +21,11 @@
 static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
     for (NSDictionary *spec in specs) {
-        [registry addMediaDef:spec];
+        NSError *seedError = nil;
+        if (![registry addMediaDef:spec error:&seedError]) {
+            [NSException raise:NSInternalInconsistencyException
+                        format:@"a test media def is cached: %@", seedError.localizedDescription];
+        }
     }
     return registry;
 }

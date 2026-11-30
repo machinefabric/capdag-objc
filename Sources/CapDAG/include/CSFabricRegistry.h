@@ -348,13 +348,16 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// the manifest at its declared version. Used for tests and for hydrating from
 /// local sources (e.g. cartridge manifests). The manifest is then no longer
 /// the file it was read from, so its file types are worked out from it in
-/// memory and not kept beside the cached manifest.
-- (void)addMediaDef:(NSDictionary *)spec;
+/// memory and not kept beside the cached manifest. The def is held under its
+/// URN's canonical text; a def without a 'urn' string, or whose URN does not
+/// parse, is refused with an error naming it, and nothing is cached. A def at
+/// version 0 is listed at the pinned manifest version.
+- (BOOL)addMediaDef:(NSDictionary *)spec error:(NSError *_Nullable *_Nullable)error;
 
 /// Name a media definition in the manifest at `defver` without caching it:
 /// the registry fetches it from its `definition` location when it is first
 /// needed. The manifest is then no longer the file it was read from (see
-/// addMediaDef:). Test helper; mirrors Rust `list_media_in_manifest_for_test`.
+/// addMediaDef:error:). Test helper; mirrors Rust `list_media_in_manifest_for_test`.
 - (void)listMediaInManifestForTest:(NSString *)urn defver:(uint32_t)defver;
 
 /// The file media types a file with this extension can be: every media
@@ -417,8 +420,12 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
                  error:(NSError *_Nullable *_Nullable)error;
 
 /// Insert an alias ({name,target,version}) directly into the in-memory cache
-/// and register its defver in the manifest (test helper).
-- (void)insertCachedAliasForTest:(NSDictionary *)alias;
+/// and register its defver in the manifest (test helper). The alias is held,
+/// and listed, under its normalized name (CSNormalizeAliasName), and its
+/// `name` is that name. An alias whose name is missing or no alias name, or
+/// whose version is not a number, is refused with an error naming it, and
+/// nothing is cached or listed.
+- (BOOL)insertCachedAliasForTest:(NSDictionary *)alias error:(NSError *_Nullable *_Nullable)error;
 
 // MARK: Dim surface
 
@@ -443,11 +450,14 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 
 /// Insert a dim directly into the in-memory cache and register its defver in
 /// the manifest, bypassing the network (test helper; mirrors
-/// insertCachedAliasForTest:).
-- (void)insertCachedDimForTest:(CSStoredDim *)dim;
+/// insertCachedAliasForTest:error:). A dim whose name is no dim name is
+/// refused (`CSFabricRegistryErrorInvalidDimName`, naming it), and nothing is
+/// cached or listed.
+- (BOOL)insertCachedDimForTest:(CSStoredDim *)dim error:(NSError *_Nullable *_Nullable)error;
 
 /// Insert a cap directly into the in-memory cap cache and register its defver
-/// in the manifest (test helper).
+/// in the manifest (test helper), both under its URN's canonical text. A cap
+/// at version 0 is listed at the pinned manifest version.
 - (void)insertCachedCapForTest:(CSCap *)cap;
 
 /// The registry-snapshot manifest as a dict ({version,previous,caps,media,

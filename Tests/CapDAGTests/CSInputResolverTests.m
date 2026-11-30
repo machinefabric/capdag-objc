@@ -15,24 +15,34 @@
 /// input-resolver tests reference (`pdf`, `txt`, `json`), each cached.
 static CSFabricRegistry *testFabricRegistry(void) {
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
-    [registry addMediaDef:@{
+    NSError *seedError = nil;
+    if (![registry addMediaDef:@{
         @"urn": @"media:document;ext=pdf",
         @"media_type": @"application/pdf",
         @"title": @"PDF",
         @"extensions": @[@"pdf"],
-    }];
-    [registry addMediaDef:@{
+    } error:&seedError]) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"a test media def is cached: %@", seedError.localizedDescription];
+    }
+    if (![registry addMediaDef:@{
         @"urn": @"media:enc=utf8;ext=json;fmt=json;record",
         @"media_type": @"application/json",
         @"title": @"JSON",
         @"extensions": @[@"json"],
-    }];
-    [registry addMediaDef:@{
+    } error:&seedError]) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"a test media def is cached: %@", seedError.localizedDescription];
+    }
+    if (![registry addMediaDef:@{
         @"urn": @"media:enc=utf8;ext=txt;list;plain-text",
         @"media_type": @"text/plain",
         @"title": @"Text",
         @"extensions": @[@"txt"],
-    }];
+    } error:&seedError]) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"a test media def is cached: %@", seedError.localizedDescription];
+    }
     return registry;
 }
 

@@ -924,7 +924,7 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 }
 
 /// Test constructor: an empty registry pinned at manifest v1, so test helpers
-/// (insertCachedCapForTest:/insertCachedAliasForTest:/addMediaDef:) flow into
+/// (insertCachedCapForTest:/insertCachedAliasForTest:error:/addMediaDef:error:) flow into
 /// the manifest at their declared version — mirrors Rust new_for_test, which
 /// builds Manifest::empty(1) and never touches the network.
 - (instancetype)initForTest {
@@ -1544,19 +1544,11 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 // manifest). Unlike the fetch path this REGISTERS the def in the manifest map at
 // its declared version (stamping a version-0 spec to the pinned manifest
 // version), so subsequent lookups resolve its defver without a network round
-// trip. Mirrors Rust insert_cached_media_def_for_test.
-- (void)addMediaDef:(NSDictionary *)spec {
-    NSString *rawUrn = spec[@"urn"];
-    if (![rawUrn isKindOfClass:[NSString class]] || rawUrn.length == 0) {
-        return;
-    }
-    NSError *normError = nil;
-    NSString *normalized = [self normalizeMediaUrn:rawUrn error:&normError];
-    if (!normalized) {
-        NSLog(@"[CSFabricRegistry] addMediaDef: skipping spec with malformed media URN '%@': %@",
-              rawUrn, normError.localizedDescription);
-        return;
-    }
+// trip. A def without a 'urn' string, or whose URN does not parse, is refused,
+// naming it, and nothing is cached. Mirrors Rust insert_cached_media_def_for_test.
+- (BOOL)addMediaDef:(NSDictionary *)spec error:(NSError *_Nullable *_Nullable)error {
+    NSString *normalized = [self cacheKeyOfMediaDef:spec error:error];
+    if (!normalized) return NO;
     uint32_t specVersion = 0;
     NSNumber *v = spec[@"version"];
     if ([v isKindOfClass:[NSNumber class]]) {
@@ -1568,12 +1560,13 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         stamped[@"version"] = @(specVersion);
         spec = [stamped copy];
     }
-    [self insertMediaDefInMemory:spec];
     [self.cacheLock lock];
+    self.cachedSpecs[normalized] = spec;
     self.manifestMedia[normalized] = @(specVersion);
     // The manifest is no longer the file it was read from.
     self.manifestFile = nil;
     [self.cacheLock unlock];
+    return YES;
 }
 
 - (void)listMediaInManifestForTest:(NSString *)urn defver:(uint32_t)defver {
@@ -2046,7 +2039,11 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
                 completion(nil, saveError);
                 return;
             }
-            [self insertMediaDefInMemory:spec];
+            NSError *insertError = nil;
+            if (![self insertMediaDefInMemory:spec error:&insertError]) {
+                completion(nil, insertError);
+                return;
+            }
             completion(spec, nil);
         }];
     }];
@@ -2107,22 +2104,28 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 // authoritative (loaded from R2 / seeded by the test helper) and the path this
 // spec was fetched from was already derived from it. Mirrors the cache-only
 // insert at the tail of Rust fetch_one_media_def. The test/local seeding path
-// (addMediaDef:) is the one that registers the manifest defver.
-- (void)insertMediaDefInMemory:(NSDictionary *)spec {
-    NSString *rawUrn = spec[@"urn"];
-    if (![rawUrn isKindOfClass:[NSString class]] || rawUrn.length == 0) {
-        return;
-    }
-    NSError *normError = nil;
-    NSString *normalized = [self normalizeMediaUrn:rawUrn error:&normError];
-    if (!normalized) {
-        NSLog(@"[CSFabricRegistry] insertMediaDefInMemory: skipping spec with malformed media URN '%@': %@",
-              rawUrn, normError.localizedDescription);
-        return;
-    }
+// (addMediaDef:error:) is the one that registers the manifest defver. A spec
+// without a 'urn' string, or whose URN does not parse, is refused, naming it.
+- (BOOL)insertMediaDefInMemory:(NSDictionary *)spec error:(NSError *_Nullable *_Nullable)error {
+    NSString *normalized = [self cacheKeyOfMediaDef:spec error:error];
+    if (!normalized) return NO;
     [self.cacheLock lock];
     self.cachedSpecs[normalized] = spec;
     [self.cacheLock unlock];
+    return YES;
+}
+
+// The key a media def is cached under: its URN's canonical text, or nil with
+// an error naming what it has for a URN when that is no media URN.
+- (nullable NSString *)cacheKeyOfMediaDef:(NSDictionary *)spec error:(NSError *_Nullable *_Nullable)error {
+    id rawUrn = spec[@"urn"];
+    if (![rawUrn isKindOfClass:[NSString class]]) {
+        if (error) *error = CSRegistryError(1031, rawUrn
+            ? [NSString stringWithFormat:@"a media def whose 'urn' is %@, not a string, cannot be cached", rawUrn]
+            : @"a media def without a 'urn' cannot be cached", nil);
+        return nil;
+    }
+    return [self normalizeMediaUrn:rawUrn error:error];
 }
 
 // MARK: - Disk cache I/O
@@ -2647,16 +2650,35 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     }];
 }
 
-- (void)insertCachedAliasForTest:(NSDictionary *)alias {
-    NSString *name = alias[@"name"];
-    NSNumber *version = alias[@"version"];
-    if (![name isKindOfClass:[NSString class]]) return;
-    [self.cacheLock lock];
-    self.cachedAliases[name] = alias;
-    if ([version isKindOfClass:[NSNumber class]]) {
-        self.manifestAliases[name] = version;
+- (BOOL)insertCachedAliasForTest:(NSDictionary *)alias error:(NSError *_Nullable *_Nullable)error {
+    id name = alias[@"name"];
+    if (![name isKindOfClass:[NSString class]]) {
+        if (error) *error = CSRegistryError(1020, name
+            ? [NSString stringWithFormat:@"invalid alias name: the alias's 'name' is %@, not a string", name]
+            : @"invalid alias name: the alias has no 'name'", nil);
+        return NO;
     }
+    NSError *nerr = nil;
+    NSString *normalized = CSNormalizeAliasName(name, &nerr);
+    if (!normalized) {
+        if (error) *error = CSRegistryError(1020, [NSString stringWithFormat:
+            @"invalid alias name: %@", nerr.localizedDescription], nerr);
+        return NO;
+    }
+    id version = alias[@"version"];
+    if (![version isKindOfClass:[NSNumber class]]) {
+        if (error) *error = CSRegistryError(1020, version
+            ? [NSString stringWithFormat:@"alias '%@' has %@ for its 'version', not a number", normalized, version]
+            : [NSString stringWithFormat:@"alias '%@' has no 'version'", normalized], nil);
+        return NO;
+    }
+    NSMutableDictionary *held = [alias mutableCopy];
+    held[@"name"] = normalized;
+    [self.cacheLock lock];
+    self.cachedAliases[normalized] = [held copy];
+    self.manifestAliases[normalized] = version;
     [self.cacheLock unlock];
+    return YES;
 }
 
 // MARK: - Dim surface
@@ -2704,11 +2726,17 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     return dim;
 }
 
-- (void)insertCachedDimForTest:(CSStoredDim *)dim {
+- (BOOL)insertCachedDimForTest:(CSStoredDim *)dim error:(NSError *_Nullable *_Nullable)error {
+    if (!CSIsDimName(dim.name)) {
+        if (error) *error = CSRegistryError(CSFabricRegistryErrorInvalidDimName,
+            [NSString stringWithFormat:@"'%@' is not a dim name", dim.name], nil);
+        return NO;
+    }
     [self.cacheLock lock];
     self.cachedDims[dim.name] = dim;
     self.manifestDims[dim.name] = @(dim.version);
     [self.cacheLock unlock];
+    return YES;
 }
 
 // The registry URL of a dim at a defver: `<base>/dims/<sha256-of-name>/<defver>.json`.
@@ -2863,15 +2891,10 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     if (cap.version == 0) {
         cap.version = self.manifestVersion;
     }
-    NSError *normError = nil;
-    NSString *normalized = [self normalizeCapUrn:[cap.capUrn toString] error:&normError];
-    if (!normalized) {
-        NSLog(@"[CSFabricRegistry] insertCachedCapForTest: skipping cap with malformed URN: %@", normError.localizedDescription);
-        return;
-    }
+    NSString *key = [cap.capUrn toString];
     [self.cacheLock lock];
-    self.cachedCaps[normalized] = cap;
-    self.manifestCaps[normalized] = @(cap.version);
+    self.cachedCaps[key] = cap;
+    self.manifestCaps[key] = @(cap.version);
     [self.cacheLock unlock];
 }
 

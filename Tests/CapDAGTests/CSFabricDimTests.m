@@ -146,7 +146,8 @@ static NSData *jsonData(id object) {
 // string that is no dim name is refused as such.
 - (void)test1967_GetDimResolvesThroughTheManifest {
     CSFabricRegistry *reg = [self unreachableRegistry:@"1967" version:1];
-    [reg insertCachedDimForTest:dim(@"language", 1, @[@"en", @"es"])];
+    NSError *seedError = nil;
+    XCTAssertTrue(([reg insertCachedDimForTest:dim(@"language", 1, @[@"en", @"es"]) error:&seedError]), @"%@", seedError);
 
     XCTestExpectation *held = [self expectationWithDescription:@"held dim"];
     [reg getDim:@"language" completion:^(CSStoredDim *got, NSError *error) {
@@ -364,7 +365,8 @@ static NSArray *dimsJSON(NSArray<NSArray<NSString *> *> *pairs) {
 // refused.
 - (void)test1972_ADefinitionNeedsEveryDimItNames {
     CSFabricRegistry *reg = [self unreachableRegistry:@"1972" version:1];
-    [reg insertCachedDimForTest:dim(@"language", 1, @[@"en"])];
+    NSError *seedError = nil;
+    XCTAssertTrue(([reg insertCachedDimForTest:dim(@"language", 1, @[@"en"]) error:&seedError]), @"%@", seedError);
     NSError *(^ensure)(NSArray<CSDimRef *> *) = ^NSError *(NSArray<CSDimRef *> *refs) {
         __block NSError *result = nil;
         XCTestExpectation *done = [self expectationWithDescription:@"ensure"];

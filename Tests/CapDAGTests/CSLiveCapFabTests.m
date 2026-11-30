@@ -965,12 +965,14 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
         @[@"media:enc=utf8;fmt=json;market-quote;record", @[]],
     ];
     for (NSArray *definition in definitions) {
-        [registry addMediaDef:@{@"urn": definition[0], @"media_type": @"text/plain", @"title": definition[0],
-                                @"version": @1, @"extensions": definition[1]}];
+        NSError *seedError = nil;
+        XCTAssertTrue(([registry addMediaDef:@{@"urn": definition[0], @"media_type": @"text/plain", @"title": definition[0],
+                                               @"version": @1, @"extensions": definition[1]} error:&seedError]), @"%@", seedError);
     }
-    [registry addMediaDef:@{@"urn": @"media:live;market-quotes", @"media_type": @"application/x-live-feed-reference",
-                            @"title": @"Market Quotes Feed", @"version": @1, @"extensions": @[],
-                            @"metadata": @{@"content": @"media:enc=utf8;fmt=json;market-quote;record"}}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:live;market-quotes", @"media_type": @"application/x-live-feed-reference",
+                                           @"title": @"Market Quotes Feed", @"version": @1, @"extensions": @[],
+                                           @"metadata": @{@"content": @"media:enc=utf8;fmt=json;market-quote;record"}} error:&seedError]), @"%@", seedError);
     [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8", @"media:enc=utf8;word-list", @"split-words", @"Split Words")];
     [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8", @"media:enc=utf8;ext=log", @"log-text", @"Log Text")];
     [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8;fmt=json;market-quote;record", @"media:enc=utf8;word-list",
@@ -1044,8 +1046,9 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
                                                    error:nil];
     }];
     [registry listMediaInManifestForTest:draftUrn defver:1];
-    [registry addMediaDef:@{@"urn": outputUrn, @"media_type": @"text/plain", @"title": @"Test Output",
-                            @"version": @1, @"extensions": @[@"txt"]}];
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": outputUrn, @"media_type": @"text/plain", @"title": @"Test Output",
+                                           @"version": @1, @"extensions": @[@"txt"]} error:&seedError]), @"%@", seedError);
     CSCap *render = makeTestCap(draftUrn, outputUrn, @"render-draft", @"Render Draft");
     [registry insertCachedCapForTest:render];
 

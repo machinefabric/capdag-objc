@@ -24,7 +24,11 @@
 static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
     for (NSDictionary *spec in specs) {
-        [registry addMediaDef:spec];
+        NSError *seedError = nil;
+        if (![registry addMediaDef:spec error:&seedError]) {
+            [NSException raise:NSInternalInconsistencyException
+                        format:@"a test media def is cached: %@", seedError.localizedDescription];
+        }
     }
     return registry;
 }
@@ -410,28 +414,29 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     NSError *error;
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
 
-    [registry addMediaDef:@{
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{
         @"urn": @"media:custom-output",
         @"media_type": @"application/json",
         @"profile_uri": @"https://example.com/schema/custom-output",
         @"schema": @{
-            @"type": @"object",
-            @"properties": @{
-                @"result": @{@"type": @"string"}
-            },
-            @"required": @[@"result"]
+                           @"type": @"object",
+                           @"properties": @{
+                               @"result": @{@"type": @"string"}
+                           },
+                           @"required": @[@"result"]
         }
-    }];
-    [registry addMediaDef:@{
+    } error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:@{
         @"urn": @"media:text-input",
         @"media_type": @"text/plain",
         @"profile_uri": @"https://example.com/schema/text-input"
-    }];
-    [registry addMediaDef:@{
+    } error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:@{
         @"urn": CSMediaString,
         @"media_type": @"text/plain",
         @"profile_uri": @"https://capdag.com/schema/string"
-    }];
+    } error:&seedError]), @"%@", seedError);
 
     // Custom spec
     CSMediaDef *resolved = CSResolveMediaUrn(@"media:custom-output", registry, &error);

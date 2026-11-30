@@ -12,6 +12,7 @@
 #import "CSFabricManifestVersion.h"
 #import "CSCap.h"
 #import "CSCapUrn.h"
+#import "CSDim.h"
 
 @interface CSFabricRegistryTests : XCTestCase
 
@@ -186,12 +187,13 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
 
     // 2. Manifest-driven defver: a media def seeded under a v >= 1 manifest
     // resolves to its pinned defver (versioned), never 0.
-    [registry addMediaDef:@{
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{
         @"urn": urn,
         @"title": @"Markdown",
         @"version": @1,
         @"extensions": @[@"md"],
-    }];
+    } error:&seedError]), @"%@", seedError);
     NSError *defverError = nil;
     uint32_t defver = 0;
     XCTAssertTrue([registry mediaDefverFor:urn defver:&defver error:&defverError],
@@ -370,6 +372,152 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
         [expectation fulfill];
     }];
     [self waitForExpectationsWithTimeout:5.0 handler:nil];
+}
+
+#pragma mark - What the registry's caches are seeded with (Rust registry.rs: TEST7301-TEST7304)
+
+// TEST7300 refuses a batch of aliases whole; this library seeds aliases one at
+// a time and has no batch to refuse.
+
+static NSDictionary *seededAlias(NSString *name) {
+    return @{@"name": name, @"target": @"media:enc=utf8;ext=txt", @"version": @3};
+}
+
+static CSStoredDim *seededDim(NSString *name) {
+    CSStoredDimValue *en = [CSStoredDimValue valueWithName:@"en"
+                                                     title:@"EN"
+                                                      tags:@[[CSDimTag tagWithKey:@"language" value:@"en"]]
+                                             documentation:nil
+                                                 mediaType:nil
+                                                extensions:@[]];
+    return [CSStoredDim dimWithName:name version:2 title:@"Language" documentation:@"## Language" values:@[en]];
+}
+
+// The alias the registry holds under `name`, or nil when it holds none.
+- (nullable NSDictionary *)heldAlias:(NSString *)name in:(CSFabricRegistry *)registry {
+    __block NSDictionary *held = nil;
+    XCTestExpectation *looked = [self expectationWithDescription:@"the held alias"];
+    [registry getAlias:name completion:^(NSDictionary *alias, NSError *error) {
+        held = alias;
+        [looked fulfill];
+    }];
+    [self waitForExpectationsWithTimeout:5.0 handler:nil];
+    return held;
+}
+
+// TEST7301: inserting one alias whose name is not an alias name is refused,
+// naming it, with nothing cached or listed; a valid name is held, and listed
+// in the manifest at its version, under its normalized name.
+- (void)test7301_InsertAliasRefusesAnInvalidNameAndKeysTheNormalizedName {
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    NSError *error = nil;
+    XCTAssertFalse([registry insertCachedAliasForTest:seededAlias(@"a:b") error:&error]);
+    XCTAssertTrue([error.localizedDescription containsString:@"'a:b'"], @"the error names the alias: %@", error);
+    XCTAssertEqual([[registry manifestDictionary][@"aliases"] count], 0u, @"nothing is listed in the manifest");
+    XCTAssertNil([self heldAlias:@"a" in:registry]);
+
+    error = nil;
+    XCTAssertTrue([registry insertCachedAliasForTest:seededAlias(@"Shout") error:&error], @"%@", error);
+    XCTAssertEqualObjects([registry manifestDictionary][@"aliases"], @{@"shout": @3});
+    XCTAssertEqual([registry aliasDefverFor:@"shout" error:&error], 3u, @"%@", error);
+    XCTAssertEqualObjects([self heldAlias:@"shout" in:registry][@"name"], @"shout",
+                          @"the alias is held under its normalized name");
+}
+
+// TEST7302: a cap added to the cache is held, and listed in the manifest at
+// the pinned version, under its URN's canonical text, however the URN was
+// written.
+- (void)test7302_ACapIsKeyedByItsUrnsCanonicalText {
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    NSString *written = @"cap:shout;out=\"media:enc=utf8\";in=\"media:enc=utf8\"";
+    NSError *error = nil;
+    CSCapUrn *urn = [CSCapUrn fromString:written error:&error];
+    XCTAssertNotNil(urn, @"%@", error);
+    NSString *canonical = [urn toString];
+    XCTAssertNotEqualObjects(canonical, written, @"the URN is written non-canonically");
+    [registry insertCachedCapForTest:[CSCap capWithUrn:urn title:@"Shout" aliases:@[@"shout"] description:nil
+                                        documentation:nil metadata:@{} args:@[] outputs:@[] metadataJSON:nil]];
+
+    XCTAssertEqualObjects([registry manifestDictionary][@"caps"][canonical], @(registry.manifestVersion),
+                          @"the cap is listed under its canonical text at the pinned version");
+    uint32_t defver = 0;
+    XCTAssertTrue([registry capDefverFor:written defver:&defver error:&error], @"%@", error);
+    XCTAssertEqual(defver, registry.manifestVersion);
+    XCTestExpectation *looked = [self expectationWithDescription:@"the held cap"];
+    [registry getCapWithUrn:written completion:^(CSCap *held, NSError *lookupError) {
+        XCTAssertEqualObjects([held.capUrn toString], canonical, @"the cap is held under its canonical text: %@", lookupError);
+        XCTAssertEqual(held.version, registry.manifestVersion);
+        [looked fulfill];
+    }];
+    [self waitForExpectationsWithTimeout:5.0 handler:nil];
+}
+
+// TEST7303: a media definition whose URN does not parse is refused, naming
+// it, and nothing is cached.
+- (void)test7303_InsertMediaDefRefusesAnUnparseableUrn {
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    NSUInteger listed = [[registry manifestDictionary][@"media"] count];
+    NSError *error = nil;
+    XCTAssertFalse(([registry addMediaDef:@{@"urn": @"not a urn", @"media_type": @"text/plain", @"title": @"Text"}
+                                    error:&error]));
+    XCTAssertTrue([error.localizedDescription containsString:@"'not a urn'"], @"the error names the URN: %@", error);
+    XCTAssertEqual([[registry manifestDictionary][@"media"] count], listed, @"nothing is listed in the manifest");
+
+    NSString *seeded = @"media:enc=utf8;ext=txt;seeded";
+    error = nil;
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": seeded, @"media_type": @"text/plain", @"title": @"Text"}
+                                   error:&error]), @"%@", error);
+    NSDictionary *held = [registry getCachedMediaDef:seeded error:&error];
+    XCTAssertNotNil(held, @"%@", error);
+    XCTAssertEqualObjects(held[@"version"], @(registry.manifestVersion));
+}
+
+// TEST7304: a dim whose name is not a dim name is refused, naming it, and
+// nothing is cached or listed.
+- (void)test7304_InsertDimRefusesAnInvalidName {
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    for (NSString *bad in @[@"Language", @"lang uage", @"1language"]) {
+        NSError *error = nil;
+        XCTAssertFalse([registry insertCachedDimForTest:seededDim(bad) error:&error], @"'%@' is refused", bad);
+        XCTAssertEqual(error.code, CSFabricRegistryErrorInvalidDimName, @"%@", error);
+        NSString *named = [NSString stringWithFormat:@"'%@'", bad];
+        XCTAssertTrue([error.localizedDescription containsString:named], @"the error names the dim: %@", error);
+        XCTAssertNil([registry getCachedDim:bad]);
+        XCTAssertNil([registry manifestDictionary][@"dims"][bad]);
+    }
+    NSError *error = nil;
+    XCTAssertTrue([registry insertCachedDimForTest:seededDim(@"language") error:&error], @"%@", error);
+    XCTAssertEqual([registry getCachedDim:@"language"].version, 2u);
+    XCTAssertEqual([registry dimDefverFor:@"language" error:&error], 2u, @"%@", error);
+}
+
+// TEST8437: a seeded definition that does not say what a definition must is
+// refused, naming what it lacks, and nothing is cached or listed: a media def
+// with no 'urn' string, an alias with no 'name' string, an alias whose
+// 'version' is no number.
+- (void)test8437_ASeededDefinitionMissingWhatItMustSayIsRefused {
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    NSUInteger listed = [[registry manifestDictionary][@"media"] count];
+    NSError *error = nil;
+    XCTAssertFalse(([registry addMediaDef:@{@"media_type": @"text/plain", @"title": @"Text"} error:&error]));
+    XCTAssertTrue([error.localizedDescription containsString:@"without a 'urn'"], @"%@", error);
+    error = nil;
+    XCTAssertFalse(([registry addMediaDef:@{@"urn": @7, @"media_type": @"text/plain", @"title": @"Text"} error:&error]));
+    XCTAssertTrue([error.localizedDescription containsString:@"'urn' is 7"], @"%@", error);
+    XCTAssertEqual([[registry manifestDictionary][@"media"] count], listed);
+
+    error = nil;
+    XCTAssertFalse(([registry insertCachedAliasForTest:@{@"target": @"media:enc=utf8;ext=txt", @"version": @3} error:&error]));
+    XCTAssertTrue([error.localizedDescription containsString:@"has no 'name'"], @"%@", error);
+    error = nil;
+    XCTAssertFalse(([registry insertCachedAliasForTest:@{@"name": @"shout", @"target": @"media:enc=utf8;ext=txt"} error:&error]));
+    XCTAssertTrue([error.localizedDescription containsString:@"alias 'shout' has no 'version'"], @"%@", error);
+    error = nil;
+    XCTAssertFalse(([registry insertCachedAliasForTest:@{@"name": @"Shout", @"target": @"media:enc=utf8;ext=txt", @"version": @"3"}
+                                                 error:&error]));
+    XCTAssertTrue([error.localizedDescription containsString:@"alias 'shout' has 3 for its 'version', not a number"], @"%@", error);
+    XCTAssertEqual([[registry manifestDictionary][@"aliases"] count], 0u);
+    XCTAssertNil([self heldAlias:@"shout" in:registry]);
 }
 
 // Note: These tests would make actual HTTP requests to capdag.com
