@@ -1627,6 +1627,37 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     }];
 }
 
+- (void)manifestBookends:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion {
+    [self loadFileMediaIndex:^(NSDictionary<NSString *, NSArray<NSDictionary *> *> *index, NSError *error) {
+        if (!index) {
+            completion(nil, error);
+            return;
+        }
+        NSMutableArray<CSMediaUrn *> *bookends = [NSMutableArray array];
+        for (NSArray<NSDictionary *> *definitions in index.allValues) {
+            for (NSDictionary *definition in definitions) {
+                NSError *parseError = nil;
+                CSMediaUrn *urn = [CSMediaUrn fromString:definition[@"urn"] error:&parseError];
+                if (!urn) {
+                    completion(nil, parseError);
+                    return;
+                }
+                [bookends addObject:urn];
+            }
+        }
+        NSArray<CSMediaUrn *> *sorted = [bookends sortedArrayUsingComparator:^NSComparisonResult(CSMediaUrn *a, CSMediaUrn *b) {
+            return [a compareStructurally:b];
+        }];
+        NSMutableArray<CSMediaUrn *> *distinct = [NSMutableArray arrayWithCapacity:sorted.count];
+        for (CSMediaUrn *urn in sorted) {
+            if (distinct.lastObject == nil || [distinct.lastObject compareStructurally:urn] != NSOrderedSame) {
+                [distinct addObject:urn];
+            }
+        }
+        completion(distinct, nil);
+    }];
+}
+
 // The file media index, loaded when first asked: which of the manifest's media
 // definitions are file types (fileTypesInCacheFolder:...), each from the cache
 // or fetched, CSFileMediaFetchesAtOnce at a time. A caller arriving while it

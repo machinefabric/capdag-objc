@@ -311,6 +311,14 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// the entry. Mirrors Rust `manifest_media_urns`.
 - (nullable NSArray<CSMediaUrn *> *)manifestMediaUrns:(NSError *_Nullable *_Nullable)error;
 
+/// Every media definition the pinned manifest publishes that is a bookend
+/// (CSStoredMediaDefIsBookend): it lists file extensions, so a value of it can
+/// be read from a file or saved as one. In structural order. They are the
+/// fabric's file media types, loaded as fileMediaForExtension:completion:
+/// loads them, so a definition that cannot be had fails the call, naming each
+/// one and why. Mirrors Rust `manifest_bookends`.
+- (void)manifestBookends:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion;
+
 /// Snapshot of every bookend-eligible media URN currently in the in-memory
 /// cache: each cached definition that is a bookend (CSStoredMediaDefIsBookend),
 /// in no particular order. A cached definition whose `extensions` is not a

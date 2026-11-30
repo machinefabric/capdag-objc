@@ -65,6 +65,14 @@ static NSArray<NSString *> *sortedMediaTexts(NSArray<CSMediaUrn *> *urns) {
 
 @implementation CSLiveCapFabTests
 
+/// What a search gave, failing the test when the search refused its source.
+- (NSArray *)admitted:(NSArray *_Nullable (^)(NSError **error))search {
+    NSError *error = nil;
+    NSArray *result = search(&error);
+    XCTAssertNotNil(result, @"the search refused its source: %@", error.localizedDescription);
+    return result ?: @[];
+}
+
 // MARK: - Basic Tests (unnumbered, match Rust unnumbered tests)
 
 - (void)test1150_AddCapAndBasicTraversal {
@@ -81,7 +89,7 @@ static NSArray<NSString *> *sortedMediaTexts(NSArray<CSMediaUrn *> *urns) {
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:document;ext=pdf" error:&error];
     XCTAssertNotNil(source);
 
-    NSArray<CSReachableTargetInfo *> *targets = [graph getReachableTargetsFromSource:source maxDepth:5 isSequence:NO];
+    NSArray<CSReachableTargetInfo *> *targets = [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:source maxDepth:5 isSequence:NO error:e]; }];
     XCTAssertEqual(targets.count, 1u);
     XCTAssertEqual(targets[0].minDepth, 1u);
 }
@@ -94,7 +102,6 @@ static NSArray<NSString *> *sortedMediaTexts(NSArray<CSMediaUrn *> *urns) {
     CSCap *cap = makeTestCap(@"media:enc=utf8;fmt=json;record;!list", @"media:enc=utf8;fmt=yaml;record",
                              @"record-to-yaml", @"Record To YAML");
     [graph addCap:cap];
-    [graph setBookends:allBookends(@[cap])];
 
     NSError *error = nil;
     CSMediaUrn *yaml = [CSMediaUrn fromString:@"media:enc=utf8;fmt=yaml;record" error:&error];
@@ -102,14 +109,15 @@ static NSArray<NSString *> *sortedMediaTexts(NSArray<CSMediaUrn *> *urns) {
     CSMediaUrn *noList = [CSMediaUrn fromString:@"media:enc=utf8;fmt=json;record;!list" error:&error];
     CSMediaUrn *list = [CSMediaUrn fromString:@"media:enc=utf8;ext=json;fmt=json;list;record" error:&error];
     XCTAssertFalse([record conformsTo:noList], @"as a type the file may be a list");
+    [graph setBookends:[allBookends(@[cap]) arrayByAddingObjectsFromArray:@[record, list]]];
 
-    NSArray<CSReachableTargetInfo *> *targets = [graph getReachableTargetsFromSource:record maxDepth:5 isSequence:NO];
+    NSArray<CSReachableTargetInfo *> *targets = [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:record maxDepth:5 isSequence:NO error:e]; }];
     XCTAssertEqual(targets.count, 1u, @"the record file takes the edge to YAML");
     XCTAssertEqualObjects(targets[0].mediaUrn, [yaml toString]);
     XCTAssertEqual(targets[0].minDepth, 1u);
-    XCTAssertEqual([graph findPathsToExactTarget:record target:yaml maxDepth:5 maxPaths:10 isSequence:NO].count, 1u);
+    XCTAssertEqual([self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:record target:yaml maxDepth:5 maxPaths:10 isSequence:NO error:e]; }].count, 1u);
 
-    XCTAssertEqual([graph getReachableTargetsFromSource:list maxDepth:5 isSequence:NO].count, 0u,
+    XCTAssertEqual([self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:list maxDepth:5 isSequence:NO error:e]; }].count, 0u,
                    @"a list does not take an edge that refuses lists");
 }
 
@@ -137,7 +145,8 @@ static NSArray<NSString *> *sortedMediaTexts(NSArray<CSMediaUrn *> *urns) {
     NSError *error = nil;
     CSMediaUrn *start = [CSMediaUrn fromString:@"media:start" error:&error];
     CSMediaUrn *finish = [CSMediaUrn fromString:@"media:finish" error:&error];
-    NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:start target:finish maxDepth:8 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[start]];
+    NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:start target:finish maxDepth:8 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(paths.count, 1u, @"the one route is found");
     XCTAssertEqual(paths[0].capStepCount, 6);
 }
@@ -164,14 +173,15 @@ static NSArray<NSString *> *sortedMediaTexts(NSArray<CSMediaUrn *> *urns) {
     // The singular target, read open, holds the list as well: both routes reach it, the
     // one giving exactly what was asked first.
     CSMediaUrn *targetSingular = [CSMediaUrn fromString:@"media:analysis-result" error:&error];
-    NSArray<CSStrand *> *pathsSingular = [graph findPathsToExactTarget:source target:targetSingular maxDepth:5 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[source]];
+    NSArray<CSStrand *> *pathsSingular = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:targetSingular maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(pathsSingular.count, 2u, @"both routes reach the singular target");
     XCTAssertEqualObjects(pathsSingular[0].steps[0].capUrn, [cap1.capUrn toString], @"the nearest route first");
     XCTAssertEqualObjects(pathsSingular[1].steps[0].capUrn, [cap2.capUrn toString]);
 
     // The list target does not hold a result that is no list: only the list route reaches it.
     CSMediaUrn *targetPlural = [CSMediaUrn fromString:@"media:analysis-result;list" error:&error];
-    NSArray<CSStrand *> *pathsPlural = [graph findPathsToExactTarget:source target:targetPlural maxDepth:5 maxPaths:10 isSequence:NO];
+    NSArray<CSStrand *> *pathsPlural = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:targetPlural maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(pathsPlural.count, 1u, @"only the route giving a list");
     XCTAssertEqualObjects(pathsPlural[0].steps[0].capUrn, [cap2.capUrn toString]);
 }
@@ -189,7 +199,9 @@ static NSArray<NSString *> *sortedMediaTexts(NSArray<CSMediaUrn *> *urns) {
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:document;ext=pdf" error:&error];
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:summary-text" error:&error];
 
-    NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[source]];
+
+    NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
 
     XCTAssertEqual(paths.count, 1u);
     XCTAssertEqual(paths[0].totalSteps, 2);
@@ -211,8 +223,9 @@ static NSArray<NSString *> *sortedMediaTexts(NSArray<CSMediaUrn *> *urns) {
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:digitized" error:&error];
 
     // Run twice — same order
-    NSArray *paths1 = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
-    NSArray *paths2 = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[source]];
+    NSArray *paths1 = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
+    NSArray *paths2 = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
 
     XCTAssertEqual(paths1.count, paths2.count);
     for (NSUInteger i = 0; i < paths1.count; i++) {
@@ -253,7 +266,8 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
         for (CSCap *cap in caps) {
             [graph addCap:cap];
         }
-        NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+        [graph setBookends:@[source]];
+        NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
         XCTAssertEqual(paths.count, 2u, @"one path through each cap");
         CSCapUrn *first = [CSCapUrn fromString:paths[0].steps[0].capUrn error:&error];
         XCTAssertTrue([first isEquivalent:specific.capUrn],
@@ -279,7 +293,8 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
         for (CSCap *cap in caps) {
             [graph addCap:cap];
         }
-        NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+        [graph setBookends:@[source]];
+        NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
         XCTAssertEqual(paths.count, 2u, @"one path through each cap");
         CSCapUrn *first = [CSCapUrn fromString:paths[0].steps[0].capUrn error:&error];
         CSCapUrn *second = [CSCapUrn fromString:paths[1].steps[0].capUrn error:&error];
@@ -328,7 +343,9 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:a" error:&error];
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:c" error:&error];
 
-    NSArray *paths = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[source]];
+
+    NSArray *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
 
     XCTAssertEqual(paths.count, 1u, @"Should find one path through intermediate");
     CSStrand *path = paths[0];
@@ -348,7 +365,9 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:a" error:&error];
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:c" error:&error];
 
-    NSArray *paths = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[source]];
+
+    NSArray *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
 
     XCTAssertEqual(paths.count, 0u, @"Should find no paths when target unreachable");
 }
@@ -366,7 +385,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     NSError *error = nil;
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:a" error:&error];
 
-    NSArray<CSReachableTargetInfo *> *targets = [graph getReachableTargetsFromSource:source maxDepth:5 isSequence:NO];
+    NSArray<CSReachableTargetInfo *> *targets = [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:source maxDepth:5 isSequence:NO error:e]; }];
 
     XCTAssertEqual(targets.count, 2u, @"Should find 2 reachable targets");
     NSMutableSet *targetMediaUrns = [NSMutableSet set];
@@ -388,7 +407,9 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:ext=png;image" error:&error];
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:enc=utf8" error:&error];
 
-    NSArray *paths = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[source]];
+
+    NSArray *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(paths.count, 0u, @"Should NOT find path from PNG via PDF cap");
 }
 
@@ -403,7 +424,9 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:document;ext=pdf" error:&error];
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:thumbnail" error:&error];
 
-    NSArray *paths = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[source]];
+
+    NSArray *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(paths.count, 0u, @"Should NOT find path from PDF via PNG cap");
 }
 
@@ -420,13 +443,13 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     NSError *error = nil;
     // PNG should only reach thumbnail
     CSMediaUrn *pngSource = [CSMediaUrn fromString:@"media:ext=png;image" error:&error];
-    NSArray *pngTargets = [graph getReachableTargetsFromSource:pngSource maxDepth:5 isSequence:NO];
+    NSArray *pngTargets = [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:pngSource maxDepth:5 isSequence:NO error:e]; }];
     XCTAssertEqual(pngTargets.count, 1u, @"PNG should reach 1 target");
     XCTAssertEqualObjects(((CSReachableTargetInfo *)pngTargets[0]).mediaUrn, @"media:thumbnail");
 
     // PDF should only reach text (media:enc=utf8)
     CSMediaUrn *pdfSource = [CSMediaUrn fromString:@"media:document;ext=pdf" error:&error];
-    NSArray *pdfTargets = [graph getReachableTargetsFromSource:pdfSource maxDepth:5 isSequence:NO];
+    NSArray *pdfTargets = [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:pdfSource maxDepth:5 isSequence:NO error:e]; }];
     XCTAssertEqual(pdfTargets.count, 1u, @"PDF should reach 1 target");
     XCTAssertEqualObjects(((CSReachableTargetInfo *)pdfTargets[0]).mediaUrn, @"media:enc=utf8");
 }
@@ -444,13 +467,14 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     // PNG should find 2-step path
     CSMediaUrn *pngSource = [CSMediaUrn fromString:@"media:ext=png;image" error:&error];
     CSMediaUrn *thumbTarget = [CSMediaUrn fromString:@"media:thumbnail" error:&error];
-    NSArray *pngPaths = [graph findPathsToExactTarget:pngSource target:thumbTarget maxDepth:5 maxPaths:10 isSequence:NO];
+    CSMediaUrn *pdfSource = [CSMediaUrn fromString:@"media:document;ext=pdf" error:&error];
+    [graph setBookends:@[pngSource, pdfSource]];
+    NSArray *pngPaths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:pngSource target:thumbTarget maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(pngPaths.count, 1u, @"PNG should find 1 path to thumbnail");
     XCTAssertEqual(((CSStrand *)pngPaths[0]).steps.count, 2u, @"Path should have 2 steps");
 
     // PDF should find no path
-    CSMediaUrn *pdfSource = [CSMediaUrn fromString:@"media:document;ext=pdf" error:&error];
-    NSArray *pdfPaths = [graph findPathsToExactTarget:pdfSource target:thumbTarget maxDepth:5 maxPaths:10 isSequence:NO];
+    NSArray *pdfPaths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:pdfSource target:thumbTarget maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(pdfPaths.count, 0u, @"PDF should find no path to thumbnail");
 }
 
@@ -469,7 +493,9 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:format-a" error:&error];
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:format-c" error:&error];
 
-    NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO];
+    [graph setBookends:@[source]];
+
+    NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:5 maxPaths:10 isSequence:NO error:e]; }];
 
     XCTAssertGreaterThanOrEqual(paths.count, 2u, @"Should find at least 2 paths");
     XCTAssertEqual(paths[0].steps.count, 1u, @"Shortest path should be first (1 step)");
@@ -491,7 +517,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:decision;bool" error:&error];
 
     // With isSequence:NO (single PDF), should find direct path: disbind → choose (no ForEach)
-    NSArray<CSStrand *> *scalarPaths = [graph findPathsToExactTarget:source target:target maxDepth:10 maxPaths:20 isSequence:NO];
+    NSArray<CSStrand *> *scalarPaths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:10 maxPaths:20 isSequence:NO error:e]; }];
     BOOL hasForEachScalar = NO;
     for (CSStrand *path in scalarPaths) {
         for (CSStrandStep *step in path.steps) {
@@ -504,7 +530,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     XCTAssertFalse(hasForEachScalar, @"Scalar input should NOT produce ForEach step");
 
     // With isSequence:YES (multiple PDFs), should find path with ForEach
-    NSArray<CSStrand *> *seqPaths = [graph findPathsToExactTarget:source target:target maxDepth:10 maxPaths:20 isSequence:YES];
+    NSArray<CSStrand *> *seqPaths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:10 maxPaths:20 isSequence:YES error:e]; }];
     BOOL hasForEachSeq = NO;
     for (CSStrand *path in seqPaths) {
         for (CSStrandStep *step in path.steps) {
@@ -546,11 +572,12 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
 
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:enc=utf8;page" error:&error];
     CSMediaUrn *target = [CSMediaUrn fromString:@"media:enc=utf8;ext=txt;plain-text" error:&error];
-    NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:source
+    [graph setBookends:@[source]];
+    NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source
                                                         target:target
                                                       maxDepth:4
                                                       maxPaths:20
-                                                    isSequence:YES];
+                                                    isSequence:YES error:e]; }];
 
     XCTAssertGreaterThan(paths.count, 0u);
 
@@ -622,7 +649,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSMediaUrn *(^media)(NSString *) = ^CSMediaUrn *(NSString *text) { return [CSMediaUrn fromString:text error:nil]; };
     CSMediaUrn *text = media(@"media:enc=utf8;ext=txt;plain-text");
     CSStrandStep *(^onlyStep)(NSString *) = ^CSStrandStep *(NSString *target) {
-        NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:text target:media(target) maxDepth:3 maxPaths:10 isSequence:NO];
+        NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:text target:media(target) maxDepth:3 maxPaths:10 isSequence:NO error:e]; }];
         XCTAssertEqual(paths.count, 1u, @"one path to %@", target);
         XCTAssertEqual(paths.firstObject.steps.count, 1u);
         return paths.firstObject.steps.firstObject;
@@ -638,11 +665,11 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
 
     XCTAssertTrue(onlyStep(@"media:enc=utf8;part").outputIsSequence, @"the output's own cardinality");
 
-    XCTAssertEqual([graph findPathsToExactTarget:text target:media(@"media:enc=utf8;same") maxDepth:3 maxPaths:10 isSequence:NO].count, 0u,
+    XCTAssertEqual([self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:text target:media(@"media:enc=utf8;same") maxDepth:3 maxPaths:10 isSequence:NO error:e]; }].count, 0u,
                    @"a carried output is reached by no edge");
 
     // Through another output and on.
-    NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:text target:media(@"media:integer;numeric") maxDepth:3 maxPaths:10 isSequence:NO];
+    NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:text target:media(@"media:integer;numeric") maxDepth:3 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(paths.count, 1u);
     NSArray<CSStrandStep *> *steps = paths.firstObject.steps;
     XCTAssertEqual(steps.count, 2u);
@@ -679,32 +706,34 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSMediaUrn *source = media(@"media:enc=utf8;fmt=json;list;record");
     CSMediaUrn *recordFile = media(@"media:enc=utf8;ext=json;fmt=json;record");
 
-    [graph setBookends:files];
+    // The JSON list of records the save is planned from is a file type of
+    // this fabric.
+    [graph setBookends:[files arrayByAddingObject:source]];
     XCTAssertTrue([graph isBookend:media(saved)]);
     XCTAssertEqualObjects(mediaTexts([graph endsOn:media(saved)]), sortedMediaTexts(files),
                           @"one bookend for each shape");
 
     NSMutableArray<CSMediaUrn *> *targets = [NSMutableArray array];
-    for (CSReachableTargetInfo *target in [graph getReachableTargetsFromSource:source maxDepth:3 isSequence:NO]) {
+    for (CSReachableTargetInfo *target in [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:source maxDepth:3 isSequence:NO error:e]; }]) {
         XCTAssertEqual(target.minDepth, 1u, @"%@ is one save away", target.mediaUrn);
         [targets addObject:media(target.mediaUrn)];
     }
     XCTAssertEqualObjects(sortedMediaTexts(targets), sortedMediaTexts(files),
                           @"every file type the save may give is a target");
 
-    NSArray<CSStrand *> *paths = [graph findPathsToExactTarget:source target:files[0] maxDepth:3 maxPaths:10 isSequence:NO];
+    NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:files[0] maxDepth:3 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(paths.count, 1u, @"the route through the save");
     XCTAssertEqual(paths.firstObject.capStepCount, 1);
     XCTAssertTrue([media(paths.firstObject.targetMediaUrn) isEquivalentTo:media(saved)],
                   @"the route gives what the save may be");
-    XCTAssertEqual([graph findPathsToExactTarget:source target:recordFile maxDepth:3 maxPaths:10 isSequence:NO].count, 0u);
+    XCTAssertEqual([self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:recordFile maxDepth:3 maxPaths:10 isSequence:NO error:e]; }].count, 0u);
 
     // Without a file type for JSON that is neither a list nor a record, one of the
     // save's shapes is no file: the node ends on nothing.
-    [graph setBookends:[files subarrayWithRange:NSMakeRange(1, files.count - 1)]];
+    [graph setBookends:[[files subarrayWithRange:NSMakeRange(1, files.count - 1)] arrayByAddingObject:source]];
     XCTAssertFalse([graph isBookend:media(saved)]);
     XCTAssertEqual([graph endsOn:media(saved)].count, 0u);
-    XCTAssertEqual([graph getReachableTargetsFromSource:source maxDepth:3 isSequence:NO].count, 0u);
+    XCTAssertEqual([self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:source maxDepth:3 isSequence:NO error:e]; }].count, 0u);
 }
 
 // The graph a YAML record is planned to a JSON file in, as the fabric declares its
@@ -782,6 +811,36 @@ static CSMediaUrn *mediaOf(NSString *text) {
     return urn;
 }
 
+// TEST7281: a plan begins on a file type. From a market quote record, a media
+// definition that lists no extensions, reachable targets and the path search
+// are refused, naming it; from a JSON record file they plan as before.
+- (void)test7281_aSourceThatIsNoFileTypeIsRefused {
+    CSMediaUrn *recordFile = mediaOf(@"media:enc=utf8;ext=json;fmt=json;record");
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph syncFromCaps:@[
+        capOfUrn(@"cap:in=\"media:enc=utf8;ext=json;fmt=json;record\";out=\"media:enc=utf8;fmt=json;!list;record;!ext\";read-json", @"Read JSON Record", NO),
+        capOfUrn(@"cap:in=\"media:enc=utf8;fmt=json;!list;record;!ext\";out=\"media:enc=utf8;ext=json;fmt=json;record\";save-as-json", @"Save as JSON Record", NO),
+    ] bookendUrns:@[recordFile]];
+
+    CSMediaUrn *quote = mediaOf(@"media:enc=utf8;fmt=json;market-quote;record");
+    XCTAssertTrue([quote satisfies:mediaOf(@"media:enc=utf8;fmt=json;!list;record;!ext")],
+                  @"the quote takes the save's edge, were it planned from");
+    NSString *said = @"'media:enc=utf8;fmt=json;market-quote;record' is not a file type: "
+                     @"a plan begins on a media type that lists file extensions";
+    NSError *error = nil;
+    XCTAssertNil([graph getReachableTargetsFromSource:quote maxDepth:4 isSequence:NO error:&error]);
+    XCTAssertEqualObjects(error.domain, CSLiveCapFabErrorDomain);
+    XCTAssertEqual(error.code, CSLiveCapFabErrorSourceNotAFileType);
+    XCTAssertEqualObjects(error.localizedDescription, said);
+    error = nil;
+    XCTAssertNil([graph findPathsToExactTarget:quote target:recordFile maxDepth:4 maxPaths:10 isSequence:NO error:&error]);
+    XCTAssertEqual(error.code, CSLiveCapFabErrorSourceNotAFileType);
+    XCTAssertEqualObjects(error.localizedDescription, said);
+
+    [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:recordFile maxDepth:4 isSequence:NO error:e]; }];
+    [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:recordFile target:mediaOf(@"media:enc=utf8;fmt=json;!list;record;!ext") maxDepth:4 maxPaths:10 isSequence:NO error:e]; }];
+}
+
 // TEST7277: A patch cap's edge gives what it was sent with its change, not its declared output: JSON to YAML sent a JSON list of records file gives a YAML list of records, no file, which the save of a YAML list of records takes
 - (void)test7277_aPatchEdgeGivesWhatItWasSentWithItsChange {
     CSMediaUrn *source = mediaOf(@"media:enc=utf8;ext=json;fmt=json;list;record");
@@ -792,7 +851,7 @@ static CSMediaUrn *mediaOf(NSString *text) {
         capOfUrn(@"cap:in=\"media:enc=utf8;fmt=yaml;list;record;!ext\";out=\"media:enc=utf8;ext=yaml;fmt=yaml;list;record\";save-as-yaml", @"Save as YAML List of Records", NO),
     ] bookendUrns:@[source, target]];
 
-    NSArray<CSStrand *> *routes = [graph findPathsToExactTarget:source target:target maxDepth:4 maxPaths:10 isSequence:NO];
+    NSArray<CSStrand *> *routes = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:4 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(routes.count, 1u, @"JSON to YAML, then the save");
     XCTAssertEqual(routes.firstObject.capStepCount, 2);
     NSString *converted = routes.firstObject.steps.firstObject.toSpec;
@@ -806,7 +865,7 @@ static CSMediaUrn *mediaOf(NSString *text) {
     CSMediaUrn *source = mediaOf(@"media:enc=utf8;ext=yaml;fmt=yaml;record");
     CSMediaUrn *target = mediaOf(@"media:enc=utf8;ext=json;fmt=json");
 
-    NSArray<CSStrand *> *routes = [graph findPathsToExactTarget:source target:target maxDepth:4 maxPaths:50 isSequence:NO];
+    NSArray<CSStrand *> *routes = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:target maxDepth:4 maxPaths:50 isSequence:NO error:e]; }];
     NSArray<NSString *> *caps = lastCaps(routes);
     NSUInteger generic = indexOfCap(caps, kSaveAsJson);
     NSUInteger record = indexOfCap(caps, kSaveAsJsonRecord);
@@ -829,12 +888,12 @@ static CSMediaUrn *mediaOf(NSString *text) {
     CSMediaUrn *source = mediaOf(@"media:enc=utf8;ext=yaml;fmt=yaml;record");
 
     CSMediaUrn *plain = mediaOf(@"media:enc=utf8;ext=json;fmt=json;!list;!record");
-    NSArray<NSString *> *plainCaps = lastCaps([graph findPathsToExactTarget:source target:plain maxDepth:4 maxPaths:50 isSequence:NO]);
+    NSArray<NSString *> *plainCaps = lastCaps([self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:plain maxDepth:4 maxPaths:50 isSequence:NO error:e]; }]);
     XCTAssertEqual(plainCaps.count, 0u,
                    @"no save of a YAML record's content gives JSON that is surely neither a list nor a record: %@", plainCaps);
 
     CSMediaUrn *recordFile = mediaOf(@"media:enc=utf8;ext=json;fmt=json;record");
-    NSArray<NSString *> *caps = lastCaps([graph findPathsToExactTarget:source target:recordFile maxDepth:4 maxPaths:50 isSequence:NO]);
+    NSArray<NSString *> *caps = lastCaps([self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:recordFile maxDepth:4 maxPaths:50 isSequence:NO error:e]; }]);
     XCTAssertNotEqual(indexOfCap(caps, kSaveAsJsonRecord), NSNotFound, @"%@", caps);
     XCTAssertEqual(indexOfCap(caps, kSaveAsJson), NSNotFound,
                    @"the generic save may write a list or a value, so it does not reach a JSON record file: %@", caps);
