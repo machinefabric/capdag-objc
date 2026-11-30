@@ -34,7 +34,12 @@
            bootstrapFromNetwork:(BOOL)bootstrapFromNetwork;
 - (BOOL)ingestManifestDictionary:(NSDictionary *)manifest error:(NSError *_Nullable *_Nullable)error;
 - (nullable NSArray<NSString *> *)collectReferencedMediaUrnsForCap:(CSCap *)cap
+                                                         references:(NSDictionary<NSString *, NSString *> *_Nullable *_Nullable)references
                                                               error:(NSError *_Nullable *_Nullable)error;
+- (BOOL)manifestHoldsShapes:(NSArray<NSString *> *)shapes
+                 references:(NSDictionary<NSString *, NSString *> *)references
+                  forCapUrn:(NSString *)capUrn
+                      error:(NSError *_Nullable *_Nullable)error;
 @end
 
 // The per-cap URL at defver 1, from the charter's `definition` location of a
@@ -112,7 +117,7 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
         XCTAssertNotNil(normalized, @"%@", error);
         [expected addObject:normalized];
     }
-    NSArray<NSString *> *got = [registry collectReferencedMediaUrnsForCap:cap error:&error];
+    NSArray<NSString *> *got = [registry collectReferencedMediaUrnsForCap:cap references:NULL error:&error];
     XCTAssertNotNil(got, @"%@", error);
     XCTAssertEqual(got.count, expected.count, @"each once, the universal type included: %@", got);
     XCTAssertEqualObjects([NSSet setWithArray:got], [NSSet setWithArray:expected],
@@ -121,7 +126,7 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
     // A URN that does not parse fails the footprint rather than being left out of it.
     [cap addOutput:[CSCapOutput outputWithMediaUrn:@"not a urn" name:@"broken" outputDescription:@"broken"]];
     error = nil;
-    XCTAssertNil([registry collectReferencedMediaUrnsForCap:cap error:&error]);
+    XCTAssertNil([registry collectReferencedMediaUrnsForCap:cap references:NULL error:&error]);
     XCTAssertNotNil(error);
 }
 
@@ -146,10 +151,83 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
     XCTAssertEqualObjects(json, [[CSMediaUrn fromString:@"media:enc=utf8;fmt=json" error:nil] toString]);
     XCTAssertEqualObjects([registry normalizeMediaUrn:content error:&error], json);
     XCTAssertEqualObjects([registry normalizeMediaUrn:anyShape error:&error], json);
-    NSArray<NSString *> *got = [registry collectReferencedMediaUrnsForCap:cap error:&error];
+    NSArray<NSString *> *got = [registry collectReferencedMediaUrnsForCap:cap references:NULL error:&error];
     XCTAssertEqualObjects(got, @[json], @"%@", error);
     XCTAssertEqualObjects([cap.capUrn inSpec], [[CSMediaUrn fromString:content error:nil] toString]);
     XCTAssertEqualObjects([cap.capUrn outSpec], [[CSMediaUrn fromString:anyShape error:nil] toString]);
+}
+
+/// A registry pinned to manifest 12 that names the media definitions `listed`,
+/// and a cap taking prose or pip requirements content and giving JSON.
+- (CSFabricRegistry *)setProbeRegistryListing:(NSArray<NSString *> *)listed cap:(CSCap *_Nullable *_Nonnull)outCap {
+    NSString *unique = [[NSUUID UUID].UUIDString lowercaseString];
+    NSString *slug = [NSString stringWithFormat:@"registry-tests-7350-%@", unique];
+    CSCharter *charter = [CSFabricRegistry
+        publisherLayoutCharterForAnchor:[NSString stringWithFormat:@"https://127.0.0.1:9/%@", slug]
+                                   slug:slug];
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc]
+        initWithCharter:charter
+                 config:[CSFabricRegistryConfig configWithAnchor:charter.anchor]
+        manifestVersion:12
+   bootstrapFromNetwork:NO];
+    NSMutableDictionary *media = [NSMutableDictionary dictionary];
+    for (NSString *each in listed) media[[[CSMediaUrn fromString:each error:nil] toString]] = @1;
+    NSError *error = nil;
+    XCTAssertTrue(([registry ingestManifestDictionary:@{@"version": @12, @"previous": @11, @"caps": @{},
+                                                        @"media": media, @"aliases": @{}, @"dims": @{}}
+                                                error:&error]), @"%@", error);
+    NSString *content = @"media:enc=utf8;text=prose|pip-requirements;!ext";
+    CSCapUrn *urn = [CSCapUrn fromString:[NSString stringWithFormat:
+        @"cap:in=\"%@\";out=\"media:enc=utf8;fmt=json\";set-probe", content] error:&error];
+    XCTAssertNotNil(urn, @"%@", error);
+    CSCap *cap = [CSCap capWithUrn:urn title:@"Set probe" aliases:@[@"set-probe"]];
+    [cap addArg:[CSCapArg argWithMediaUrn:content name:@"input" required:YES
+                                  sources:@[[CSArgSource stdinSourceWithMediaUrn:content]]]];
+    [cap addOutput:[CSCapOutput outputWithMediaUrn:@"media:enc=utf8;fmt=json" name:@"output" outputDescription:@"out"]];
+    *outCap = cap;
+    return registry;
+}
+
+// TEST7350: a cap naming a set of values (prose or pip requirements content)
+// is held with the definition of each shape of its base: its media footprint
+// is the prose and the pip requirements definitions, and a manifest holding
+// both holds every shape.
+- (void)test7350_ACapNamingASetOfValuesIsHeldWithEachShape {
+    CSCap *cap = nil;
+    CSFabricRegistry *registry = [self setProbeRegistryListing:@[@"media:enc=utf8;text=prose",
+                                                                 @"media:enc=utf8;text=pip-requirements",
+                                                                 @"media:enc=utf8;fmt=json"]
+                                                           cap:&cap];
+    NSError *error = nil;
+    NSDictionary<NSString *, NSString *> *references = nil;
+    NSArray<NSString *> *shapes = [registry collectReferencedMediaUrnsForCap:cap references:&references error:&error];
+    XCTAssertNotNil(shapes, @"%@", error);
+    XCTAssertEqualObjects([NSSet setWithArray:shapes],
+        ([NSSet setWithArray:@[@"media:enc=utf8;text=pip-requirements", @"media:enc=utf8;text=prose",
+                               @"media:enc=utf8;fmt=json"]]));
+    XCTAssertEqual(shapes.count, 3u, @"each once: %@", shapes);
+    NSString *content = [[CSMediaUrn fromString:@"media:enc=utf8;text=prose|pip-requirements;!ext" error:nil] toString];
+    XCTAssertEqualObjects(references[@"media:enc=utf8;text=prose"], content);
+    XCTAssertEqualObjects(references[@"media:enc=utf8;text=pip-requirements"], content);
+    XCTAssertTrue([registry manifestHoldsShapes:shapes references:references forCapUrn:@"cap:set-probe" error:&error],
+        @"%@", error);
+}
+
+// TEST7351: a manifest holding the prose definition and not the pip
+// requirements one refuses a cap naming both, naming the shape it lacks.
+- (void)test7351_AShapeTheManifestLacksIsRefusedByName {
+    CSCap *cap = nil;
+    CSFabricRegistry *registry = [self setProbeRegistryListing:@[@"media:enc=utf8;text=prose", @"media:enc=utf8;fmt=json"]
+                                                           cap:&cap];
+    NSError *error = nil;
+    NSDictionary<NSString *, NSString *> *references = nil;
+    NSArray<NSString *> *shapes = [registry collectReferencedMediaUrnsForCap:cap references:&references error:&error];
+    XCTAssertNotNil(shapes, @"%@", error);
+    XCTAssertFalse([registry manifestHoldsShapes:shapes references:references forCapUrn:@"cap:set-probe" error:&error]);
+    NSString *content = [[CSMediaUrn fromString:@"media:enc=utf8;text=prose|pip-requirements;!ext" error:nil] toString];
+    XCTAssertEqualObjects(error.localizedDescription, ([NSString stringWithFormat:
+        @"cap 'cap:set-probe' references media URN '%@', whose shape 'media:enc=utf8;text=pip-requirements' is not in manifest v12",
+        content]));
 }
 
 // TEST1899: a media def resolves to the charter's `definition` location at the
@@ -172,7 +250,7 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
     XCTAssertGreaterThanOrEqual(registry.manifestVersion, 1u,
         @"the production registry must be pinned at manifest v >= 1, never the legacy v0 flat-path mode");
 
-    NSString *urn = @"media:enc=utf8;ext=md;plain-text";
+    NSString *urn = @"media:enc=utf8;ext=md;text=prose";
     NSString *digest = [registry sha256HexForString:urn];
     // Assert against the registry's OWN anchor, not a hardcoded host: under a
     // workspace test run against staging the process env points the default

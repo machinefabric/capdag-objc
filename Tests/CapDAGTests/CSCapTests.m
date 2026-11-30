@@ -1456,8 +1456,8 @@ static NSDictionary *capJSON(NSString *json) {
 // declares two is an error naming it. A body that still carries a stored
 // `default_model_spec` is read, and the stored value is not used.
 - (void)test1983_TheDefaultModelIsTheModelSpecArgumentsDefault {
-    NSDictionary *prompt = @{@"media_urn": @"media:enc=utf8;plain-text", @"name": @"prompt", @"required": @YES,
-                             @"sources": @[@{@"stdin": @"media:enc=utf8;plain-text"}]};
+    NSDictionary *prompt = @{@"media_urn": @"media:enc=utf8;text=prose", @"name": @"prompt", @"required": @YES,
+                             @"sources": @[@{@"stdin": @"media:enc=utf8;text=prose"}]};
     NSDictionary *(^model)(NSString *, NSString *) = ^NSDictionary *(NSString *name, NSString *defaultValue) {
         NSMutableDictionary *arg = [@{@"media_urn": @"media:candle;enc=utf8;llm;model-spec", @"name": name, @"required": @NO,
                                       @"sources": @[@{@"cli_flag": [@"--" stringByAppendingString:name]}]} mutableCopy];
@@ -1465,7 +1465,7 @@ static NSDictionary *capJSON(NSString *json) {
         return arg;
     };
     CSCap *(^cap)(NSArray *, NSDictionary *) = ^CSCap *(NSArray *args, NSDictionary *extra) {
-        NSMutableDictionary *dict = [@{@"urn": @"cap:in=\"media:enc=utf8;plain-text\";generate;out=\"media:enc=utf8;ext=txt;plain-text\"",
+        NSMutableDictionary *dict = [@{@"urn": @"cap:in=\"media:enc=utf8;text=prose\";generate;out=\"media:enc=utf8;ext=txt;text=prose\"",
                                        @"title": @"Generate", @"aliases": @[@"generate"], @"args": args} mutableCopy];
         [dict addEntriesFromDictionary:extra];
         NSError *error = nil;

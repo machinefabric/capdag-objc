@@ -1913,36 +1913,86 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 
 // MARK: - Atomic cap fetch
 
-/// Walk every media URN a cap definition references (in_spec, out_spec,
-/// each arg.media_urn, each stdin source, output.media_urn), the universal
-/// type `media:` among them: the fabric defines it like any other media URN.
-/// Order is deterministic and de-duplicated. Each is the key of the published
-/// definition the reference resolves to (`normalizeMediaUrn:error:`). A URN
-/// that does not parse means the definition is corrupt: nil, with the error,
-/// never a URN quietly left out.
+/// Every published media definition a cap definition is held with, each once:
+/// the shapes of the media URNs it references (in_spec, out_spec, each
+/// arg.media_urn and what it accepts, each output.media_urn), the universal
+/// type `media:` among them, since the fabric defines it like any other media
+/// URN. Order is deterministic.
+///
+/// A reference resolves to the definition of each shape of its
+/// `referenceBase`, cut by `splits`: `media:enc=utf8;fmt=json;!ext` refines the
+/// published `media:enc=utf8;fmt=json` by an absence, and
+/// `media:enc=utf8;text=prose|pip-requirements;!ext` names one kind for each
+/// value, the prose definition and the pip requirements definition. Each shape
+/// is the canonical key the manifest pins its definition under; `references`,
+/// when given, maps each shape to the reference that named it first, in
+/// canonical form. A URN that does not parse means the definition is corrupt:
+/// nil, with the error, never a URN quietly left out.
 - (nullable NSArray<NSString *> *)collectReferencedMediaUrnsForCap:(CSCap *)cap
+                                                         references:(NSDictionary<NSString *, NSString *> *_Nullable *_Nullable)references
                                                               error:(NSError *_Nullable *_Nullable)error {
-    NSMutableArray<NSString *> *references = [NSMutableArray array];
-    [references addObject:[cap.capUrn inSpec]];
-    [references addObject:[cap.capUrn outSpec]];
+    NSMutableArray<NSString *> *named = [NSMutableArray array];
+    [named addObject:[cap.capUrn inSpec]];
+    [named addObject:[cap.capUrn outSpec]];
     for (CSCapArg *arg in cap.args) {
-        [references addObject:arg.mediaUrn];
+        [named addObject:arg.mediaUrn];
         // What the arg accepts: its stdin source's URN, or its `accepts`.
-        [references addObject:[arg acceptedUrn]];
+        [named addObject:[arg acceptedUrn]];
     }
     for (CSCapOutput *output in cap.outputs) {
-        [references addObject:output.mediaUrn];
+        [named addObject:output.mediaUrn];
     }
 
     NSMutableArray<NSString *> *seen = [NSMutableArray array];
-    for (NSString *urn in references) {
-        NSString *normalized = [self normalizeMediaUrn:urn error:error];
-        if (!normalized) return nil;
-        if (![seen containsObject:normalized]) {
-            [seen addObject:normalized];
+    NSMutableDictionary<NSString *, NSString *> *referenceOf = [NSMutableDictionary dictionary];
+    for (NSString *urn in named) {
+        NSError *parseError = nil;
+        CSMediaUrn *parsed = [CSMediaUrn fromString:urn error:&parseError];
+        if (!parsed) {
+            if (error) {
+                *error = [NSError errorWithDomain:@"CSFabricRegistryError" code:1031
+                    userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:
+                        @"malformed media URN '%@': %@", urn, parseError.localizedDescription ?: @"parse failed"]}];
+            }
+            return nil;
+        }
+        for (CSMediaUrn *shape in [[parsed referenceBase] splits]) {
+            NSString *key = [shape toString];
+            if (![seen containsObject:key]) {
+                [seen addObject:key];
+                referenceOf[key] = [parsed toString];
+            }
         }
     }
+    if (references) *references = [referenceOf copy];
     return seen;
+}
+
+/// Every shape a cap is held with that is not yet cached is one the manifest
+/// pins: a shape it does not hold refuses the cap, naming the reference and
+/// the shape.
+- (BOOL)manifestHoldsShapes:(NSArray<NSString *> *)shapes
+                 references:(NSDictionary<NSString *, NSString *> *)references
+                  forCapUrn:(NSString *)capUrn
+                      error:(NSError *_Nullable *_Nullable)error {
+    [self.cacheLock lock];
+    uint32_t mv = self.manifestVersion;
+    NSString *unlisted = nil;
+    for (NSString *shape in shapes) {
+        if (self.cachedSpecs[shape] == nil && self.manifestMedia[shape] == nil) {
+            unlisted = shape;
+            break;
+        }
+    }
+    [self.cacheLock unlock];
+    if (!unlisted) return YES;
+    if (error) {
+        *error = [NSError errorWithDomain:@"CSFabricRegistryError" code:1041
+            userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:
+                @"cap '%@' references media URN '%@', whose shape '%@' is not in manifest v%u",
+                capUrn, references[unlisted], unlisted, mv]}];
+    }
+    return NO;
 }
 
 - (void)fetchCapAtomic:(NSString *)urn
@@ -1954,8 +2004,20 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         }
 
         NSError *referenceError = nil;
-        NSArray<NSString *> *referenced = [self collectReferencedMediaUrnsForCap:cap error:&referenceError];
+        NSDictionary<NSString *, NSString *> *references = nil;
+        NSArray<NSString *> *referenced = [self collectReferencedMediaUrnsForCap:cap
+                                                                      references:&references
+                                                                           error:&referenceError];
         if (!referenced) {
+            completion(nil, referenceError);
+            return;
+        }
+        NSString *capKey = [self normalizeCapUrn:[cap.capUrn toString] error:&referenceError];
+        if (!capKey) {
+            completion(nil, referenceError);
+            return;
+        }
+        if (![self manifestHoldsShapes:referenced references:references forCapUrn:capKey error:&referenceError]) {
             completion(nil, referenceError);
             return;
         }

@@ -74,15 +74,15 @@ FOUNDATION_EXPORT NSString * const CSMediaMov;          // media:ext=mov;video
 FOUNDATION_EXPORT NSString * const CSMediaWebm;         // media:ext=webm;video
 FOUNDATION_EXPORT NSString * const CSMediaMkv;          // media:ext=mkv;video
 // Semantic AI input types
-FOUNDATION_EXPORT NSString * const CSMediaTextablePage;          // media:enc=utf8;ext=txt;page;plain-text
+FOUNDATION_EXPORT NSString * const CSMediaTextablePage;          // media:enc=utf8;page;text=prose
 // Document types (PRIMARY naming - type IS the format)
 FOUNDATION_EXPORT NSString * const CSMediaPdf;          // media:document;ext=pdf
 FOUNDATION_EXPORT NSString * const CSMediaEpub;         // media:document;ext=epub
 // Text format types (PRIMARY naming - type IS the format)
-FOUNDATION_EXPORT NSString * const CSMediaMd;           // media:enc=utf8;ext=md;plain-text
-FOUNDATION_EXPORT NSString * const CSMediaTxt;          // media:enc=utf8;ext=txt;plain-text
-FOUNDATION_EXPORT NSString * const CSMediaRst;          // media:enc=utf8;ext=rst;plain-text
-FOUNDATION_EXPORT NSString * const CSMediaLog;          // media:enc=utf8;ext=log;plain-text
+FOUNDATION_EXPORT NSString * const CSMediaMd;           // media:enc=utf8;ext=md;text=prose
+FOUNDATION_EXPORT NSString * const CSMediaTxt;          // media:enc=utf8;ext=txt;text=prose
+FOUNDATION_EXPORT NSString * const CSMediaRst;          // media:enc=utf8;ext=rst;text=prose
+FOUNDATION_EXPORT NSString * const CSMediaLog;          // media:enc=utf8;ext=log;text=prose
 FOUNDATION_EXPORT NSString * const CSMediaHtml;         // media:enc=utf8;ext=html
 FOUNDATION_EXPORT NSString * const CSMediaXml;          // media:enc=utf8;ext=xml
 FOUNDATION_EXPORT NSString * const CSMediaJson;         // media:enc=utf8;fmt=json;record
@@ -119,7 +119,7 @@ FOUNDATION_EXPORT NSString * const CSMediaFilePath;     // media:enc=utf8;file-p
 // Semantic input types (continued)
 FOUNDATION_EXPORT NSString * const CSMediaMlxModelPath;    // media:enc=utf8;mlx-model-path
 // Semantic output types
-FOUNDATION_EXPORT NSString * const CSMediaImageDescription;   // media:enc=utf8;ext=txt;image-description;plain-text
+FOUNDATION_EXPORT NSString * const CSMediaImageDescription;   // media:enc=utf8;text=prose;text-kind=image-description
 FOUNDATION_EXPORT NSString * const CSMediaModelDim;        // media:integer;model-dim;numeric
 FOUNDATION_EXPORT NSString * const CSMediaDownloadOutput;  // media:download-result;enc=utf8;fmt=json;record
 FOUNDATION_EXPORT NSString * const CSMediaListOutput;      // media:enc=utf8;fmt=json;model-list;record
@@ -133,7 +133,7 @@ FOUNDATION_EXPORT NSString * const CSMediaCaptionOutput;   // media:enc=utf8;ima
 // language (summarizing, classifying, embedding, prompting a model) takes;
 // every prose file type, document page, digitized text and image description
 // conforms to it, and source code, markup and serialized data do not.
-FOUNDATION_EXPORT NSString * const CSMediaPlainText;       // media:enc=utf8;plain-text
+FOUNDATION_EXPORT NSString * const CSMediaPlainText;       // media:enc=utf8;text=prose
 FOUNDATION_EXPORT NSString * const CSMediaTranscriptOutput; // media:enc=utf8;fmt=json;record;transcript
 FOUNDATION_EXPORT NSString * const CSMediaDecision;        // media:decision;enc=utf8;fmt=json;record
 FOUNDATION_EXPORT NSString * const CSMediaAdapterSelection; // media:adapter-selection;enc=utf8;fmt=json;record

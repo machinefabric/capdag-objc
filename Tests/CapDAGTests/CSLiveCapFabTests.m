@@ -602,7 +602,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     CSLiveCapFab *graph = [CSLiveCapFab graph];
     NSError *error = nil;
     CSCap *concat = [CSCap capWithDictionary:@{
-        @"urn": @"cap:concat;in=\"media:enc=utf8\";out=\"media:enc=utf8;ext=txt;plain-text\"",
+        @"urn": @"cap:concat;in=\"media:enc=utf8\";out=\"media:enc=utf8;ext=txt;text=prose\"",
         @"title": @"Concat Text",
         @"aliases": @[@"concat"],
         @"args": @[@{
@@ -612,7 +612,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
             @"is_sequence": @YES,
             @"sources": @[@{@"stdin": @"media:enc=utf8"}],
         }],
-        @"outputs": @[@{@"media_urn": @"media:enc=utf8;ext=txt;plain-text", @"name": @"text", @"output_description": @"The text"}],
+        @"outputs": @[@{@"media_urn": @"media:enc=utf8;ext=txt;text=prose", @"name": @"text", @"output_description": @"The text"}],
     } error:&error];
     XCTAssertNotNil(concat, @"%@", error);
     [graph addCap:concat];
@@ -622,7 +622,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
                               @"Summarize Text")];
 
     CSMediaUrn *source = [CSMediaUrn fromString:@"media:enc=utf8;page" error:&error];
-    CSMediaUrn *target = [CSMediaUrn fromString:@"media:enc=utf8;ext=txt;plain-text" error:&error];
+    CSMediaUrn *target = [CSMediaUrn fromString:@"media:enc=utf8;ext=txt;text=prose" error:&error];
     [graph setBookends:@[source]];
     NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source
                                                         target:target
@@ -683,7 +683,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
 // with that output's cardinality. An output that carries the input has no
 // type of its own and no edge; the main output's edge is the cap's.
 - (void)test12847_aCapsOtherOutputsAreReachableByPlanning {
-    CSCap *split = makeTestCap(@"media:enc=utf8;ext=txt;plain-text", @"media:enc=utf8;head", @"split", @"Split");
+    CSCap *split = makeTestCap(@"media:enc=utf8;ext=txt;text=prose", @"media:enc=utf8;head", @"split", @"Split");
     [split setOutputs:@[
         [CSCapOutput outputWithMediaUrn:@"media:enc=utf8;head" name:@"head" outputDescription:@"the head"],
         [CSCapOutput outputWithMediaUrn:@"media:enc=utf8;rest" name:@"rest" outputDescription:@"the rest"],
@@ -698,7 +698,7 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     XCTAssertEqual([graph edgeCount], 4u, @"split: head, rest, parts; count: one");
 
     CSMediaUrn *(^media)(NSString *) = ^CSMediaUrn *(NSString *text) { return [CSMediaUrn fromString:text error:nil]; };
-    CSMediaUrn *text = media(@"media:enc=utf8;ext=txt;plain-text");
+    CSMediaUrn *text = media(@"media:enc=utf8;ext=txt;text=prose");
     CSStrandStep *(^onlyStep)(NSString *) = ^CSStrandStep *(NSString *target) {
         NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:text target:media(target) maxDepth:3 maxPaths:10 isSequence:NO error:e]; }];
         XCTAssertEqual(paths.count, 1u, @"one path to %@", target);
@@ -1022,7 +1022,7 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
 // TEST7286: a graph synced from the caps cartridges advertise takes its bookends from the registry, not from what the media cache holds: a file type the manifest publishes and nothing has fetched yet is admitted as a source, its definition fetched, and the cap from it reaches the file type it gives
 - (void)test7286_aSyncedGraphPlansFromAFileTypeTheCacheDoesNotHold {
     NSString *draftUrn = [mediaOf(@"media:enc=utf8;ext=tdraft;test-draft") toString];
-    NSString *outputUrn = @"media:enc=utf8;ext=txt;plain-text;test-output";
+    NSString *outputUrn = @"media:enc=utf8;ext=txt;test-output;text=prose";
     NSDictionary *draftDef = @{@"urn": draftUrn, @"media_type": @"text/plain", @"title": @"Test Draft",
                                @"version": @1, @"extensions": @[@"tdraft"]};
     @synchronized ([CSDraftRegistryProtocol class]) {

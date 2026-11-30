@@ -262,8 +262,8 @@ static NSArray<NSString *> *CSMediaTexts(NSArray<CSMediaUrn *> *urns) {
     XCTAssertNotNil(plain);
     XCTAssertNotNil(string);
     for (NSString *urn in @[CSMediaTxt, CSMediaMd, CSMediaRst, CSMediaLog, CSMediaTextablePage,
-                            @"media:digitized;enc=utf8;ext=txt;plain-text",
-                            @"media:enc=utf8;ext=txt;image-description;plain-text"]) {
+                            @"media:enc=utf8;text=prose;text-kind=digitized",
+                            @"media:enc=utf8;text=prose;text-kind=image-description"]) {
         XCTAssertTrue([[CSMediaUrn fromString:urn error:&e] conformsTo:plain], @"%@ is plain text", urn);
     }
     for (NSString *urn in @[CSMediaString, CSMediaHtml, CSMediaJson, CSMediaYaml, CSMediaCsv, @"media:code;enc=utf8;python"]) {
@@ -469,9 +469,9 @@ static NSArray<NSString *> *CSMediaTexts(NSArray<CSMediaUrn *> *urns) {
     CSMediaUrn *pdfReq = [CSMediaUrn fromString:@"media:document;ext=pdf" error:&e];
     XCTAssertTrue([pdfListing conformsTo:pdfReq]);
 
-    // CSMediaMd is now "media:enc=utf8;ext=md;plain-text" — request with just ext=md tag.
+    // CSMediaMd is now "media:enc=utf8;ext=md;text=prose" — request with just ext=md tag.
     CSMediaUrn *mdListing = [CSMediaUrn fromString:CSMediaMd error:&e];
-    CSMediaUrn *mdReq = [CSMediaUrn fromString:@"media:ext=md;plain-text" error:&e];
+    CSMediaUrn *mdReq = [CSMediaUrn fromString:@"media:ext=md;text=prose" error:&e];
     XCTAssertTrue([mdListing conformsTo:mdReq]);
 
     CSMediaUrn *strUrn = [CSMediaUrn fromString:CSMediaString error:&e];
@@ -524,7 +524,7 @@ static NSArray<NSString *> *CSMediaTexts(NSArray<CSMediaUrn *> *urns) {
     XCTAssertNotNil(urn);
     XCTAssertEqualObjects([urn exactValue:@"fmt"], @"json", @"model-availability is a JSON record");
     XCTAssertEqualObjects([urn exactValue:@"enc"], @"utf8", @"a JSON record is UTF-8");
-    XCTAssertNil([urn getTag:@"plain-text"], @"a JSON record is not plain text");
+    XCTAssertNil([urn getTag:@"text"], @"a JSON record is not a text");
     XCTAssertTrue([urn isRecord], @"model-availability must have record marker");
     CSMediaUrn *reparsed = [CSMediaUrn fromString:[urn toString] error:&e];
     XCTAssertTrue([urn conformsTo:reparsed], @"roundtrip must conform to original");
@@ -537,7 +537,7 @@ static NSArray<NSString *> *CSMediaTexts(NSArray<CSMediaUrn *> *urns) {
     XCTAssertNotNil(urn);
     XCTAssertEqualObjects([urn exactValue:@"fmt"], @"json", @"model-path is a JSON record");
     XCTAssertEqualObjects([urn exactValue:@"enc"], @"utf8", @"a JSON record is UTF-8");
-    XCTAssertNil([urn getTag:@"plain-text"], @"a JSON record is not plain text");
+    XCTAssertNil([urn getTag:@"text"], @"a JSON record is not a text");
     XCTAssertTrue([urn isRecord], @"model-path must have record marker");
     CSMediaUrn *reparsed = [CSMediaUrn fromString:[urn toString] error:&e];
     XCTAssertTrue([urn conformsTo:reparsed], @"roundtrip must conform to original");

@@ -11,10 +11,10 @@ import XCTest
 import CapDAG
 import Foundation
 
-private let extractCap = #"cap:in="media:document;ext=pdf";extract;out="media:enc=utf8;ext=txt;plain-text""#
-private let summarizeCap = #"cap:in="media:enc=utf8;ext=txt;plain-text";summarize;out="media:enc=utf8;summary""#
+private let extractCap = #"cap:in="media:document;ext=pdf";extract;out="media:enc=utf8;ext=txt;text=prose""#
+private let summarizeCap = #"cap:in="media:enc=utf8;ext=txt;text=prose";summarize;out="media:enc=utf8;summary""#
 private let concatCap = #"cap:in="media:enc=utf8";concat;out="media:enc=utf8;joined""#
-private let splitCap = #"cap:in="media:enc=utf8;ext=txt;plain-text";split;out="media:enc=utf8;head""#
+private let splitCap = #"cap:in="media:enc=utf8;ext=txt;text=prose";split;out="media:enc=utf8;head""#
 private let nowCap = #"cap:in="media:void";now;out="media:stamp""#
 private let contextUrn = "media:context;enc=utf8"
 private let restUrn = "media:enc=utf8;rest"
@@ -123,10 +123,10 @@ final class OrchestratorTests: XCTestCase {
         let extract = try stepOf(graph, "extract")
         XCTAssertEqual(extract.inputs, [StepInput(streamUrn: "media:document;ext=pdf", source: .node("doc"))])
         XCTAssertEqual(extract.outputs, [])
-        XCTAssertEqual(extract.outMedia, "media:enc=utf8;ext=txt;plain-text")
+        XCTAssertEqual(extract.outMedia, "media:enc=utf8;ext=txt;text=prose")
 
         XCTAssertEqual(try stepOf(graph, "summarize").inputs, [
-            StepInput(streamUrn: "media:enc=utf8;ext=txt;plain-text", source: .node("extract")),
+            StepInput(streamUrn: "media:enc=utf8;ext=txt;text=prose", source: .node("extract")),
             StepInput(streamUrn: contextUrn, source: .node("now")),
         ])
 
@@ -154,7 +154,7 @@ final class OrchestratorTests: XCTestCase {
         XCTAssertEqual(alone.nodes, [
             "split": "media:enc=utf8;head",
             "split.rest": restUrn,
-            "extract": "media:enc=utf8;ext=txt;plain-text",
+            "extract": "media:enc=utf8;ext=txt;text=prose",
         ])
 
         // And a step that reads a step's other output from outside the graph
@@ -215,7 +215,7 @@ final class OrchestratorTests: XCTestCase {
             XCTAssertTrue(message.contains(expect), "\(message) does not say \(expect)", line: line)
         }
         await refused({ $0.addEdge(CSMachinePlanEdge.direct(from: "now", to: "summarize")) },
-                      "step 'summarize' is wired twice on input stream 'media:enc=utf8;ext=txt;plain-text'")
+                      "step 'summarize' is wired twice on input stream 'media:enc=utf8;ext=txt;text=prose'")
         // The same arg, its tags in another order.
         await refused({ $0.addEdge(CSMachinePlanEdge.arg(from: "doc", to: "summarize", argUrn: "media:enc=utf8;context")) },
                       "step 'summarize' is wired twice on input stream")

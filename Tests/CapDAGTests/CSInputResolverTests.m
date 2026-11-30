@@ -35,7 +35,7 @@ static CSFabricRegistry *testFabricRegistry(void) {
                     format:@"a test media def is cached: %@", seedError.localizedDescription];
     }
     if (![registry addMediaDef:@{
-        @"urn": @"media:enc=utf8;ext=txt;list;plain-text",
+        @"urn": @"media:enc=utf8;ext=txt;list;text=prose",
         @"media_type": @"text/plain",
         @"title": @"Text",
         @"extensions": @[@"txt"],
@@ -523,17 +523,17 @@ static CSFabricRegistry *testFabricRegistry(void) {
 // Mirror-specific: CSResolvedInputSet aggregates totalSize across files
 - (void)test6401_resolved_input_set_total_size {
     CSResolvedFile *file1 = [CSResolvedFile fileWithPath:@"/a.txt"
-                                                mediaUrn:@"media:ext=txt;plain-text"
+                                                mediaUrn:@"media:ext=txt;text=prose"
                                                sizeBytes:100
                                         contentStructure:CSContentStructureScalarOpaque];
     CSResolvedFile *file2 = [CSResolvedFile fileWithPath:@"/b.txt"
-                                                mediaUrn:@"media:ext=txt;plain-text"
+                                                mediaUrn:@"media:ext=txt;text=prose"
                                                sizeBytes:200
                                         contentStructure:CSContentStructureScalarOpaque];
 
     CSResolvedInputSet *set = [CSResolvedInputSet setWithFiles:@[file1, file2]
                                                     isSequence:YES
-                                                   commonMedia:@"media:ext=txt;plain-text"];
+                                                   commonMedia:@"media:ext=txt;text=prose"];
 
     XCTAssertEqual([set totalSize], 300);
     XCTAssertTrue([set isHomogeneous]);

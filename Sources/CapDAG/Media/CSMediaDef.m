@@ -55,15 +55,15 @@ NSString * const CSMediaMov = @"media:ext=mov;video";
 NSString * const CSMediaWebm = @"media:ext=webm;video";
 NSString * const CSMediaMkv = @"media:ext=mkv;video";
 // Semantic AI input types
-NSString * const CSMediaTextablePage = @"media:enc=utf8;ext=txt;page;plain-text";
+NSString * const CSMediaTextablePage = @"media:enc=utf8;page;text=prose";
 // Document types (PRIMARY naming - type IS the format)
 NSString * const CSMediaPdf = @"media:document;ext=pdf";
 NSString * const CSMediaEpub = @"media:document;ext=epub";
 // Text format types (PRIMARY naming - type IS the format)
-NSString * const CSMediaMd = @"media:enc=utf8;ext=md;plain-text";
-NSString * const CSMediaTxt = @"media:enc=utf8;ext=txt;plain-text";
-NSString * const CSMediaRst = @"media:enc=utf8;ext=rst;plain-text";
-NSString * const CSMediaLog = @"media:enc=utf8;ext=log;plain-text";
+NSString * const CSMediaMd = @"media:enc=utf8;ext=md;text=prose";
+NSString * const CSMediaTxt = @"media:enc=utf8;ext=txt;text=prose";
+NSString * const CSMediaRst = @"media:enc=utf8;ext=rst;text=prose";
+NSString * const CSMediaLog = @"media:enc=utf8;ext=log;text=prose";
 NSString * const CSMediaHtml = @"media:enc=utf8;ext=html";
 NSString * const CSMediaXml = @"media:enc=utf8;ext=xml";
 NSString * const CSMediaJson = @"media:enc=utf8;fmt=json;record";
@@ -97,7 +97,7 @@ NSString * const CSMediaFilePath = @"media:enc=utf8;file-path";
 // Semantic input types (continued)
 NSString * const CSMediaMlxModelPath = @"media:enc=utf8;mlx-model-path";
 // Semantic output types
-NSString * const CSMediaImageDescription = @"media:enc=utf8;ext=txt;image-description;plain-text";
+NSString * const CSMediaImageDescription = @"media:enc=utf8;text=prose;text-kind=image-description";
 NSString * const CSMediaModelDim = @"media:integer;model-dim;numeric";
 NSString * const CSMediaDownloadOutput = @"media:download-result;enc=utf8;fmt=json;record";
 NSString * const CSMediaListOutput = @"media:enc=utf8;fmt=json;model-list;record";
@@ -107,7 +107,7 @@ NSString * const CSMediaAvailabilityOutput = @"media:enc=utf8;fmt=json;model-ava
 NSString * const CSMediaPathOutput = @"media:enc=utf8;fmt=json;model-path;record";
 NSString * const CSMediaEmbeddingVector = @"media:embedding-vector;enc=utf8;fmt=json;record";
 NSString * const CSMediaCaptionOutput = @"media:enc=utf8;image-caption;record";
-NSString * const CSMediaPlainText = @"media:enc=utf8;plain-text";
+NSString * const CSMediaPlainText = @"media:enc=utf8;text=prose";
 NSString * const CSMediaTranscriptOutput = @"media:enc=utf8;fmt=json;record;transcript";
 NSString * const CSMediaDecision = @"media:decision;enc=utf8;fmt=json;record";
 NSString * const CSMediaAdapterSelection = @"media:adapter-selection;enc=utf8;fmt=json;record";
