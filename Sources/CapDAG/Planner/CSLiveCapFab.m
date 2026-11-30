@@ -122,7 +122,7 @@
 /// Every bookend this graph knows, in structural order: each media definition
 /// of the snapshot it was built from that lists a file extension. A plan's
 /// source is held to them (admitsSource:error:), whether or not it is a node.
-@property (nonatomic, strong) NSArray<CSMediaUrn *> *bookends;
+@property (nonatomic, strong) NSArray<CSMediaUrn *> *knownBookends;
 /// Cached identity URN for skip checks
 @property (nonatomic, strong, nullable) CSCapUrn *identityUrn;
 - (BOOL)canFollowForEach:(CSLiveMachinePlanEdge *)edge;
@@ -140,7 +140,7 @@ NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
     graph.nodes = [NSMutableDictionary dictionary];
     graph.capToEdges = [NSMutableDictionary dictionary];
     graph.bookendNodes = @{};
-    graph.bookends = @[];
+    graph.knownBookends = @[];
     // Parse identity URN once
     NSError *error = nil;
     graph.identityUrn = [CSCapUrn fromString:CSCapIdentity error:&error];
@@ -154,7 +154,7 @@ NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
     [self.nodes removeAllObjects];
     [self.capToEdges removeAllObjects];
     self.bookendNodes = @{};
-    self.bookends = @[];
+    self.knownBookends = @[];
 }
 
 // MARK: - Bookends
@@ -207,11 +207,11 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 - (void)setBookends:(NSArray<CSMediaUrn *> *)bookendUrns {
     NSArray<CSMediaUrn *> *bookends = CSSortedDistinctMedia(bookendUrns);
     self.bookendNodes = [CSLiveCapFab nodes:self.nodes endingOn:bookends];
-    self.bookends = bookends;
+    self.knownBookends = bookends;
 }
 
 - (BOOL)admitsSource:(CSMediaUrn *)source error:(NSError **)error {
-    if ([source endsOn:self.bookends] != nil) {
+    if ([source endsOn:self.knownBookends] != nil) {
         return YES;
     }
     if (error) {
