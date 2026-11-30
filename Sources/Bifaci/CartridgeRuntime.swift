@@ -1621,7 +1621,7 @@ public final class PeerCall: @unchecked Sendable {
     /// decides how to react to each (e.g., forward progress, accumulate data).
     public func finish() throws -> PeerResponse {
         // Send END frame for the peer request
-        fputs("[PeerCall] finish: sending END for peer_rid=\(requestId)\n", stderr)
+        CartridgeLog.debug("PeerCall finish: sending END for peer_rid=\(requestId)")
         let endFrame = Frame.end(id: requestId, finalPayload: nil)
         try sender.send(endFrame)
 
@@ -1642,7 +1642,7 @@ public final class PeerCall: @unchecked Sendable {
         // so the iterator flushes pending grants before it blocks on an empty
         // response channel (L10).
         let peerResponse = demuxPeerResponse(responseRx: rx, grants: responseGrants)
-        fputs("[PeerCall] finish: demux started for peer_rid=\(requestId)\n", stderr)
+        CartridgeLog.debug("PeerCall finish: demux started for peer_rid=\(requestId)")
         return peerResponse
     }
 }
@@ -3494,9 +3494,14 @@ func dispatchOp(op: AnyOp<Void>, input: InputPackage, outputs: ResponseOutputs, 
     final class ErrorHolder: @unchecked Sendable { var error: Error? = nil }
     let holder = ErrorHolder()
     let sema = DispatchSemaphore(value: 0)
+    // What the handler logs, and the child tasks it starts, is this
+    // request's LOG frames (CartridgeLog.swift).
+    let logs = req.output().progressSender()
     Task { [holder, sema] in
         do {
-            _ = try await op.perform(dry: dry, wet: wet)
+            _ = try await CartridgeLog.$request.withValue(logs) {
+                try await op.perform(dry: dry, wet: wet)
+            }
         } catch {
             holder.error = error
         }
@@ -3585,8 +3590,9 @@ final class ChannelFrameSender: FrameSender, @unchecked Sendable {
         case .send(let endsFlow):
             ends = endsFlow
         case .suppress:
-            let total = stragglers.record(mutableFrame.frameType)
-            fputs("[CartridgeRuntime] writer: suppressed benign post-terminal straggler — END/ERR already written for this flow, the frame is moot (L4) type=\(mutableFrame.frameType.asString) rid=\(mutableFrame.id) straggler_total=\(total)\n", stderr)
+            // Counted, never logged: a log made here, inside a request, would
+            // be a LOG frame on the flow that just ended, through this writer.
+            stragglers.record(mutableFrame.frameType)
             return
         }
 
@@ -3596,8 +3602,8 @@ final class ChannelFrameSender: FrameSender, @unchecked Sendable {
         } catch {
             // The writer is gone (relay/host side closed). Counted drop —
             // never silent (L8) — surfaced to callers that check.
-            let total = drops.record(.channelClosed, mutableFrame.frameType)
-            fputs("[CartridgeRuntime] frame dropped: output channel closed (channel_closed_total=\(total)) type=\(mutableFrame.frameType) rid=\(mutableFrame.id)\n", stderr)
+            // Never logged: a failure to send a frame never makes one.
+            drops.record(.channelClosed, mutableFrame.frameType)
             throw CartridgeRuntimeError.handlerError("Output channel closed")
         }
         if ends {
@@ -3640,7 +3646,7 @@ final class PeerInvokerImpl: PeerInvoker, @unchecked Sendable {
     func call(capUrn: String) throws -> PeerCall {
         // Generate a new message ID for this request
         let requestId = MessageId.newUUID()
-        fputs("[CartridgeRuntime] PEER_CALL: cap='\(capUrn)' peer_rid=\(requestId)\n", stderr)
+        CartridgeLog.debug("PEER_CALL: cap='\(capUrn)' peer_rid=\(requestId)")
 
         // Create AsyncStream and continuation for response frames
         let (stream, continuation) = AsyncStream<Frame>.makeStream()
@@ -5259,6 +5265,11 @@ public final class CartridgeRuntime: @unchecked Sendable {
     /// - Throws: CartridgeRuntimeError on fatal errors
     public func run() throws {
         let args = CommandLine.arguments
+        // What the cartridge logs through CartridgeLog while it handles a
+        // request becomes that request's LOG frames, at the level the host
+        // named (CartridgeLog.swift). A level that names nothing stops it
+        // here, before its handshake; nothing is written on stderr.
+        CartridgeLog.setLevel(try CartridgeLogLevel.fromEnvironment())
 
         // No CLI arguments at all → Cartridge CBOR mode
         if args.count == 1 {
@@ -5915,7 +5926,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
             terminal: TerminalClaim
         ) {
             Thread.detachNewThread {
-                fputs("[CartridgeRuntime] handler started: cap='\(capUrn)' rid=\(requestId)\n", stderr)
+                CartridgeLog.debug("handler started: cap='\(capUrn)' rid=\(requestId)")
                 let frameIterator = AnyIterator<Frame> {
                     return frames.dequeue()
                 }
@@ -5976,12 +5987,12 @@ public final class CartridgeRuntime: @unchecked Sendable {
                     // A cancel that claimed the request first ends it with its
                     // own ERR, sent by the main loop once this reports done.
                     guard terminal.forHandler() else {
-                        fputs("[CartridgeRuntime] request was cancelled first — the handler's END is not sent: rid=\(requestId)\n", stderr)
+                        CartridgeLog.debug("request was cancelled first — the handler's END is not sent: rid=\(requestId)")
                         eventQueue.push(.handlerDone(requestId))
                         return
                     }
 
-                    fputs("[CartridgeRuntime] handler completed OK: cap='\(capUrn)' rid=\(requestId)\n", stderr)
+                    CartridgeLog.debug("handler completed OK: cap='\(capUrn)' rid=\(requestId)")
                     // The END frame carries the terminal metadata (L3/L5): the
                     // handler's declared final status, or the 1.0 default.
                     // Final progress rides IN the terminal frame — it cannot
@@ -5997,11 +6008,11 @@ public final class CartridgeRuntime: @unchecked Sendable {
                     try? outputSender.send(endFrame)
                 } catch {
                     guard terminal.forHandler() else {
-                        fputs("[CartridgeRuntime] request was cancelled first — the handler's ERR is not sent: rid=\(requestId) error=\(error)\n", stderr)
+                        CartridgeLog.debug("request was cancelled first — the handler's ERR is not sent: rid=\(requestId) error=\(error)")
                         eventQueue.push(.handlerDone(requestId))
                         return
                     }
-                    fputs("[CartridgeRuntime] handler FAILED: cap='\(capUrn)' rid=\(requestId) error=\(error)\n", stderr)
+                    CartridgeLog.warn("handler FAILED: cap='\(capUrn)' rid=\(requestId) error=\(error)")
                     // The ERR frame carries the failure's DECLARED identity
                     // (docs/failure-taxonomy.md): the code and class from
                     // the emit source when the thrown error is classified,
@@ -6034,7 +6045,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 poolsCell.lock.unlock()
                 guard let queued else { break }
 
-                fputs("[CartridgeRuntime] dequeuing request: cap='\(queued.capUrn)' rid=\(queued.requestId)\n", stderr)
+                CartridgeLog.debug("dequeuing request: cap='\(queued.capUrn)' rid=\(queued.requestId)")
 
                 // Notify the caller that this request has been dequeued and is
                 // starting. The "dequeued" level is the counterpart to "queued":
@@ -6103,7 +6114,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                     var err = Frame.err(id: rid, code: reason.terminalCode, attributionClass: reason.terminalClass, message: reason.terminalMessage)
                     err.routingId = routingId
                     try? outputSender.send(err)
-                    fputs("[CartridgeRuntime] Cancelled handler finished, sent ERR: rid=\(rid)\n", stderr)
+                    CartridgeLog.debug("Cancelled handler finished, sent ERR: rid=\(rid)")
                 } else {
                     handlerRoutingIds.removeValue(forKey: rid)
                 }
@@ -6193,7 +6204,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 do {
                     outputPlan = try ResponseOutputPlan.forCap(capUrn, manifest: self.parsedManifest)
                 } catch {
-                    fputs("[CartridgeRuntime] response media derivation FAILED: cap='\(capUrn)' rid=\(frame.id) error=\(error)\n", stderr)
+                    CartridgeLog.error("response media derivation FAILED: cap='\(capUrn)' rid=\(frame.id) error=\(error)")
                     var err = Frame.err(
                         id: frame.id,
                         code: "HANDLER_ERROR",
@@ -6249,7 +6260,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                     logFrame.routingId = routingId
                     try? outputSender.send(logFrame)
 
-                    fputs("[CartridgeRuntime] request queued: cap='\(capUrn)' rid=\(requestId) queue_pos=\(queuePos) pool='\(pattern)'\n", stderr)
+                    CartridgeLog.debug("request queued: cap='\(capUrn)' rid=\(requestId) queue_pos=\(queuePos) pool='\(pattern)'")
                 } else {
                     // Chain has room — spawn handler immediately.
                     let feedHandles = LiveFeedHandles()
@@ -6317,7 +6328,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 // Check if this is the end of an incoming request
                 pendingIncomingLock.lock()
                 if let pendingReq = pendingIncoming.removeValue(forKey: frame.id) {
-                    fputs("[CartridgeRuntime] END routed to active_request rid=\(frame.id)\n", stderr)
+                    CartridgeLog.debug("END routed to active_request rid=\(frame.id)")
                     pendingReq.frames.push(frame)
                     pendingReq.frames.finish()
                     pendingIncomingLock.unlock()
@@ -6328,12 +6339,12 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 // Not an incoming request end - must be a peer response end
                 pendingPeerRequestsLock.lock()
                 if let pending = pendingPeerRequests[frame.id] as? PendingPeerRequest {
-                    fputs("[CartridgeRuntime] PEER_END received: peer_rid=\(frame.id)\n", stderr)
+                    CartridgeLog.debug("PEER_END received: peer_rid=\(frame.id)")
                     pending.continuation.yield(frame)
                     pending.continuation.finish()
                     pendingPeerRequests.removeObject(forKey: frame.id)
                 } else {
-                    fputs("[CartridgeRuntime] END for unknown rid=\(frame.id)\n", stderr)
+                    CartridgeLog.warn("END for unknown rid=\(frame.id)")
                 }
                 pendingPeerRequestsLock.unlock()
 
@@ -6341,7 +6352,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 // Error frame from host — forward to the active request's
                 // demux (which errors all its open streams) or to the pending
                 // peer request, then finish the stream.
-                fputs("[CartridgeRuntime] ERR received: rid=\(frame.id) code=\(frame.errorCode ?? "?") msg=\(frame.errorMessage ?? "?")\n", stderr)
+                CartridgeLog.debug("ERR received: rid=\(frame.id) code=\(frame.errorCode ?? "?") msg=\(frame.errorMessage ?? "?")")
                 pendingIncomingLock.lock()
                 if let pendingReq = pendingIncoming.removeValue(forKey: frame.id) {
                     pendingReq.frames.push(frame)
@@ -6417,9 +6428,9 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 let targetRid = frame.id
                 let closed = liveFeedHandlesByRid[targetRid]?.close(streamId: frame.streamId) ?? 0
                 if closed == 0 {
-                    fputs("[CartridgeRuntime] CloseStream for a request with no matching open live feed — nothing to close, request continues: rid=\(targetRid) stream=\(frame.streamId ?? "*")\n", stderr)
+                    CartridgeLog.debug("CloseStream for a request with no matching open live feed — nothing to close, request continues: rid=\(targetRid) stream=\(frame.streamId ?? "*")")
                 } else {
-                    fputs("[CartridgeRuntime] CloseStream: closed \(closed) live feed(s) — the run drains and ends naturally: rid=\(targetRid)\n", stderr)
+                    CartridgeLog.debug("CloseStream: closed \(closed) live feed(s) — the run drains and ends naturally: rid=\(targetRid)")
                 }
 
             case .cancel:
@@ -6429,7 +6440,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 guard let reason = frame.cancelReason() else {
                     preconditionFailure("a Cancel frame always yields a reason")
                 }
-                fputs("[CartridgeRuntime] Cancel received: rid=\(targetRid) code=\(reason.terminalCode) class=\(reason.terminalClass.rawValue) forceKill=\(reason.forceKill)\n", stderr)
+                CartridgeLog.debug("Cancel received: rid=\(targetRid) code=\(reason.terminalCode) class=\(reason.terminalClass.rawValue) forceKill=\(reason.forceKill)")
 
                 // Close any live feeds the request holds so a capture source
                 // does not keep producing for a request that is ending with
@@ -6452,7 +6463,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                     var err = Frame.err(id: targetRid, code: reason.terminalCode, attributionClass: reason.terminalClass, message: "\(reason.terminalMessage) (while queued)")
                     err.routingId = queued.routingId
                     try? outputSender.send(err)
-                    fputs("[CartridgeRuntime] Cancelled queued request: rid=\(targetRid)\n", stderr)
+                    CartridgeLog.debug("Cancelled queued request: rid=\(targetRid)")
                     continue
                 }
 
@@ -6466,11 +6477,11 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 // has already ended is still running, and still cancelled.
                 guard let terminal = terminalClaims[targetRid] else {
                     // Case 3: unknown — already ended, or never seen.
-                    fputs("[CartridgeRuntime] Cancel for unknown rid=\(targetRid) — ignoring\n", stderr)
+                    CartridgeLog.warn("Cancel for unknown rid=\(targetRid) — ignoring")
                     continue
                 }
                 guard terminal.forCancel() else {
-                    fputs("[CartridgeRuntime] Cancel for rid=\(targetRid) whose handler already ended it — nothing to send\n", stderr)
+                    CartridgeLog.debug("Cancel for rid=\(targetRid) whose handler already ended it — nothing to send")
                     continue
                 }
                 cancelledRequests[targetRid] = reason
@@ -6503,7 +6514,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 }
                 pendingPeerRequestsLock.unlock()
 
-                fputs("[CartridgeRuntime] Cancelled in-flight request (cooperative): rid=\(targetRid)\n", stderr)
+                CartridgeLog.info("Cancelled in-flight request (cooperative): rid=\(targetRid)")
 
             case .credit:
                 // Flow-control grant for a stream a local sender is writing.

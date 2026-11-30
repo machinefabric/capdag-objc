@@ -53,13 +53,18 @@ public enum Launch {
         return (interpreter, [entry])
     }
 
-    /// A `Process` set up to run a cartridge entry with `arguments`.
+    /// A `Process` set up to run a cartridge entry with `arguments`, telling
+    /// it the level this process's host log listens at: the level it sends
+    /// its log at, as LOG frames (CartridgeLog.swift).
     ///
     /// One place, so every caller that starts a cartridge — reading a
     /// manifest, probing its caps, hosting it — starts it the same way. They
     /// did not: each set `executableURL` to the entry itself.
     public static func process(_ entry: String, arguments: [String] = []) -> Process {
         let process = Process()
+        var environment = ProcessInfo.processInfo.environment
+        environment[cartridgeLogLevelEnv] = CartridgeHost.hostLogLevel.word
+        process.environment = environment
         let (program, leading) = launcher(entry)
         if leading.isEmpty {
             process.executableURL = URL(fileURLWithPath: program)
