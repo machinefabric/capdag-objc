@@ -886,8 +886,8 @@ static CSMediaUrn *mediaOf(NSString *text) {
         error = nil;
         XCTAssertFalse([graph admitsSource:mediaOf(refused) error:&error], @"%@ lists no extensions", refused);
         XCTAssertEqual(error.code, CSLiveCapFabErrorSourceNotAFileType);
-        XCTAssertTrue([error.localizedDescription hasPrefix:[NSString stringWithFormat:@"'%@' is not a file type", [mediaOf(refused) toString]]],
-                      @"%@", error.localizedDescription);
+        NSString *said = [NSString stringWithFormat:@"'%@' is not a file type", [mediaOf(refused) toString]];
+        XCTAssertTrue([error.localizedDescription hasPrefix:said], @"%@", error.localizedDescription);
     }
 }
 
