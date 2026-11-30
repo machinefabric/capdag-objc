@@ -21,6 +21,7 @@
 // its handshake: `CartridgeRuntime.run()` throws, writing nothing.
 
 import Foundation
+import Ops
 
 /// The environment variable a host starts a cartridge with: the level the host
 /// listens at, and so the level the cartridge sends its log at.

@@ -24,7 +24,7 @@ private final class SentLogs: FrameSender, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return frames.filter { $0.frameType == .log }.map {
-            Log(level: $0.logLevel ?? "", attributionClass: $0.attributionClass, message: $0.logMessage ?? "")
+            Log(level: $0.logLevel ?? "", attributionClass: try? $0.attributionClass(), message: $0.logMessage ?? "")
         }
     }
 
@@ -32,6 +32,57 @@ private final class SentLogs: FrameSender, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return frames.map { $0.id }
+    }
+}
+
+/// The thread the caller runs on.
+private func currentThread() -> mach_port_t {
+    pthread_mach_thread_np(pthread_self())
+}
+
+/// A task executor with one thread of its own: every job of a task that
+/// prefers it runs on that thread, which is none of the cooperative pool's.
+@available(macOS 15.0, iOS 18.0, *)
+private final class OwnThreadExecutor: TaskExecutor, @unchecked Sendable {
+    private let condition = NSCondition()
+    private var jobs: [UnownedJob] = []
+    private var stopped = false
+
+    init() {
+        let thread = Thread { [self] in serve() }
+        thread.start()
+    }
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        condition.lock()
+        jobs.append(job)
+        condition.signal()
+        condition.unlock()
+    }
+
+    /// End the thread once the jobs it has are run.
+    func stop() {
+        condition.lock()
+        stopped = true
+        condition.signal()
+        condition.unlock()
+    }
+
+    private func serve() {
+        while true {
+            condition.lock()
+            while jobs.isEmpty && !stopped {
+                condition.wait()
+            }
+            if jobs.isEmpty {
+                condition.unlock()
+                return
+            }
+            let job = jobs.removeFirst()
+            condition.unlock()
+            job.runSynchronously(on: asUnownedTaskExecutor())
+        }
     }
 }
 
@@ -106,13 +157,26 @@ final class CartridgeLogTests: XCTestCase {
         XCTAssertNotNil(CartridgeLogLevel(word: CartridgeHost.hostLogLevel.word))
     }
 
-    // TEST7289: a task the handler starts logs to the handler's request.
-    func test7289_aTaskTheHandlerStartsLogsToItsRequest() async {
+    // TEST7289: a task the handler starts logs to the handler's request,
+    // wherever it runs: here on a thread of its own, never the handler's, so
+    // the request reaches it only as the task carries it.
+    func test7289_aTaskTheHandlerStartsLogsToItsRequest() async throws {
+        guard #available(macOS 15.0, iOS 18.0, *) else {
+            throw XCTSkip("a task kept off the handler's thread needs a task executor (macOS 15, iOS 18)")
+        }
         CartridgeLog.setLevel(.warn)
         let (sent, logs) = request(3)
-        await CartridgeLog.$request.withValue(logs) {
-            await Task { CartridgeLog.warn("from the task") }.value
+        let ownThread = OwnThreadExecutor()
+        defer { ownThread.stop() }
+        let (handlerThread, taskThread) = await CartridgeLog.$request.withValue(logs) {
+            let handlerThread = currentThread()
+            let taskThread = await Task(executorPreference: ownThread) {
+                CartridgeLog.warn("from the task")
+                return currentThread()
+            }.value
+            return (handlerThread, taskThread)
         }
+        XCTAssertNotEqual(handlerThread, taskThread, "the task runs on a thread other than the handler's")
         XCTAssertEqual(sent.logs, [.init(level: "warn", attributionClass: .internal, message: "from the task")])
     }
 
@@ -154,12 +218,12 @@ final class CartridgeLogTests: XCTestCase {
         }
         let engineWriter = FrameWriter(handle: engineToHost.fileHandleForWriting)
         let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
-        try RuntimeTests.writeWithXid(
+        try CborRuntimeTests.writeWithXid(
             engineWriter,
             Frame.req(id: MessageId.newUUID(), capUrn: "cap:broken", payload: Data(), contentType: "text/plain"),
             xid: MessageId.newUUID()
         )
-        let frame = try RuntimeTests.readProtocolFrame(engineReader)
+        let frame = try CborRuntimeTests.readProtocolFrame(engineReader)
         XCTAssertEqual(frame?.frameType, .err)
         XCTAssertEqual(frame?.errorCode, "SPAWN_FAILED")
         let message = frame?.errorMessage ?? ""
@@ -211,15 +275,15 @@ final class CartridgeLogTests: XCTestCase {
         let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
         let requestId = MessageId.newUUID()
         let xid = MessageId.newUUID()
-        try RuntimeTests.writeWithXid(
+        try CborRuntimeTests.writeWithXid(
             engineWriter,
             Frame.req(id: requestId, capUrn: dieCap, payload: Data(), contentType: "application/cbor"),
             xid: xid
         )
-        try RuntimeTests.writeWithXid(engineWriter, Frame.end(id: requestId, finalPayload: nil), xid: xid)
+        try CborRuntimeTests.writeWithXid(engineWriter, Frame.end(id: requestId, finalPayload: nil), xid: xid)
 
         var died: Frame?
-        while let frame = try RuntimeTests.readProtocolFrame(engineReader) {
+        while let frame = try CborRuntimeTests.readProtocolFrame(engineReader) {
             if frame.frameType == .err {
                 died = frame
                 break
