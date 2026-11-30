@@ -2,7 +2,7 @@
 
 Generated from the test catalogue. Edit the tests, not this file.
 
-1143 tests: 1142 numbered, 1 unnumbered.
+1144 tests: 1143 numbered, 1 unnumbered.
 
 ## Numbered
 
@@ -1066,6 +1066,7 @@ Generated from the test catalogue. Edit the tests, not this file.
 | TEST8067 | capdag/capdag-objc | swift | `test8067_StaleReaderDeathCannotKillReplacementGeneration` | Tests/BifaciTests/CartridgeHostSessionLifecycleTests.swift:67 | TEST8067: a late death event from an obsolete reader generation must not retire the live process in the same cartridge slot. A death from the current generation must perform the real teardown and notify the lifecycle observer once. |
 | TEST8070 | capdag/capdag-objc | objc | `test8070_capAndMediaUrnsOrderStructurallyNotByText` | Tests/CapDAGTests/CSCapUrnTests.m:2209 | TEST8070: Cap and media URNs order by their structure, never by their text: a tag key that begins another (`a`, `a-x`) comes first, though as text `a-x=` sorts first |
 | TEST8085 | capdag/capdag-objc | swift | `test8085_aFailedHandshakeQuotesTheCartridgesStderr` | Tests/BifaciTests/CartridgeLogTests.swift:134 | TEST8085: a start that fails its handshake quotes what the cartridge wrote on stderr: here a cartridge that says why and exits before its HELLO. |
+| TEST8086 | capdag/capdag-objc | swift | `test8086_aCartridgesDeathQuotesItsStderr` | Tests/BifaciTests/CartridgeLogTests.swift:185 | TEST8086: a cartridge that dies while it handles a request is reported with what it wrote on stderr as it went: here one that ends its process as a native library's abort would (Tests/DyingCartridge). |
 | TEST8100 | capdag/capdag-objc | swift | `test8100_classifyHandlerErrorPreservesOpArgumentAttribution` | Tests/BifaciTests/StreamingAPITests.swift:1069 | TEST8100: Swift handler-error classification preserves a source-declared argument URN together with its code, attribution class, and message. |
 | TEST8111 | capdag/capdag-objc | swift | `test8111_decodeFrameNormalizesNarrowFloatWidthsToDouble` | Tests/BifaciTests/FrameTests.swift:329 | TEST8111: decodeFrame collapses half- and single-precision meta floats to `.double`, matching the reference decoder (ciborium yields f64 for every float width) — a progress LOG that ciborium shrank to 0xf9 on the wire must decode to a `.double` meta value, never a width SwiftCBOR cannot re-emit. |
 | TEST8112 | capdag/capdag-objc | swift | `test8112_halfPrecisionProgressSurvivesDecodeEncodeRelayHop` | Tests/BifaciTests/FrameTests.swift:348 | TEST8112: the relay forwarding path — decode a cartridge frame whose progress rode the wire as half-precision, re-encode it for the engine, and decode again: the progress value must survive as a number. Without width normalization this exact hop turned progress into CBOR undefined (read as null by the engine), failing every ForEach body on macOS. |

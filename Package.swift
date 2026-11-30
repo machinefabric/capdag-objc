@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// version: 1.741.7
+// version: 1.742.20
 import PackageDescription
 
 let package = Package(
@@ -99,6 +99,13 @@ let package = Package(
             dependencies: ["Bifaci", "CapDAG"],
             path: "Sources/capdag-cli"
         ),
+        // A cartridge for the host's tests: its one cap ends the process as a
+        // native library's abort would (BifaciTests' CartridgeLogTests).
+        .executableTarget(
+            name: "capdag-dying-cartridge",
+            dependencies: ["Bifaci", .product(name: "Ops", package: "ops-objc")],
+            path: "Tests/DyingCartridge"
+        ),
         .testTarget(
             name: "CapDAGTests",
             dependencies: [
@@ -122,6 +129,7 @@ let package = Package(
             dependencies: [
                 "Bifaci",
                 "CapDAG",
+                "capdag-dying-cartridge",
                 .product(name: "Ops", package: "ops-objc"),
                 .product(name: "SwiftCBOR", package: "SwiftCBOR"),
             ]),
