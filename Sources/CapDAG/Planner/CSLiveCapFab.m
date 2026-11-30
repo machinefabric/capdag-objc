@@ -113,14 +113,14 @@
 /// file type ends on that file type; a node any of whose shapes is no file
 /// type ends on none and is not listed.
 ///
-/// Computed at sync time from the registry snapshot supplied to
-/// syncFromCaps:bookendUrns: / syncFromCapUrns:registry:bookendUrns:completion:.
-/// The graph is rebuilt on every cap-set change, so the bookends track the live
-/// registry: media defs given extensions between syncs become bookends after
-/// the next sync; those whose extensions are removed stop being bookends.
+/// Computed at sync time from the bookends the graph is given
+/// (syncFromCaps:bookendUrns:, setBookends:) or reads from its registry
+/// (syncFromCapUrns:registry:completion:, fromFabric:completion:). The graph is
+/// rebuilt on every cap-set change: a media def given extensions becomes a
+/// bookend after the next sync; one whose extensions are removed stops being one.
 @property (nonatomic, strong) NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *bookendNodes;
 /// Every bookend this graph knows, in structural order: each media definition
-/// of the snapshot it was built from that lists a file extension. A plan's
+/// it was given, or read from the registry, that lists a file extension. A plan's
 /// source is held to them (admitsSource:isSequence:error:), whether or not it is a node.
 @property (nonatomic, strong) NSArray<CSMediaUrn *> *knownBookends;
 /// The content each live feed of the fabric delivers (a live media
@@ -254,14 +254,13 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 }
 
 - (void)syncFromCapUrns:(NSArray<NSString *> *)capUrns
-               registry:(id<CSFabricRegistryProtocol>)registry
-            bookendUrns:(NSArray<CSMediaUrn *> *)bookendUrns
-             completion:(void (^)(void))completion {
+               registry:(CSFabricRegistry *)registry
+             completion:(void (^)(NSError *_Nullable error))completion {
     [self clear];
 
     [registry getCachedCaps:^(NSArray<CSCap *> * _Nullable allCaps, NSError * _Nullable error) {
         if (error || !allCaps) {
-            completion();
+            completion(error);
             return;
         }
 
@@ -294,8 +293,87 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         }
 
         // Cardinality transitions (ForEach/Collect) are synthesized dynamically in getOutgoingEdges:isSequence:
-        [self setBookends:bookendUrns];
-        completion();
+        [self bookendsIn:registry completion:^(NSArray<CSMediaUrn *> *bookends, NSError *bookendsError) {
+            if (!bookends) {
+                completion(bookendsError);
+                return;
+            }
+            [self setBookends:bookends];
+            completion(nil);
+        }];
+    }];
+}
+
+- (void)bookendsIn:(CSFabricRegistry *)registry
+        completion:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion {
+    // `media:` takes anything and names no definition: nothing is a file of it.
+    NSError *mediaError = nil;
+    NSArray<CSMediaUrn *> *manifestMedia = [registry manifestMediaUrns:&mediaError];
+    if (!manifestMedia) {
+        completion(nil, mediaError);
+        return;
+    }
+    NSMutableArray<CSMediaUrn *> *published = [NSMutableArray arrayWithCapacity:manifestMedia.count];
+    for (CSMediaUrn *urn in manifestMedia) {
+        if (![urn isTop]) [published addObject:urn];
+    }
+    NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *shapesOfNodes =
+        [CSLiveCapFab nodes:self.nodes endingOn:CSSortedDistinctMedia(published)];
+    // Every definition a node's shape is, each had once.
+    NSMutableDictionary<NSString *, CSMediaUrn *> *shapeSet = [NSMutableDictionary dictionary];
+    for (NSArray<CSMediaUrn *> *shapes in shapesOfNodes.allValues) {
+        for (CSMediaUrn *shape in shapes) {
+            shapeSet[[shape toString]] = shape;
+        }
+    }
+    NSArray<NSString *> *shapes = [[shapeSet allKeys] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return CSCompareCodePoints(a, b);
+    }];
+    [registry fileTypeBookends:^(NSArray<CSMediaUrn *> *fileTypes, NSError *fileTypesError) {
+        if (!fileTypes) {
+            completion(nil, fileTypesError);
+            return;
+        }
+        NSMutableDictionary<NSString *, NSNumber *> *isBookend = [NSMutableDictionary dictionaryWithCapacity:shapes.count];
+        NSMutableDictionary<NSString *, NSError *> *failures = [NSMutableDictionary dictionary];
+        dispatch_group_t group = dispatch_group_create();
+        for (NSString *shape in shapes) {
+            dispatch_group_enter(group);
+            [registry getMediaDef:shape completion:^(NSDictionary *definition, NSError *error) {
+                if (definition == nil && error == nil) {
+                    [NSException raise:NSInternalInconsistencyException
+                                format:@"fabric registry contract: the lookup of media def '%@' completed with neither a definition nor an error",
+                                       shape];
+                }
+                BOOL bookend = NO;
+                NSError *bookendError = error;
+                BOOL known = definition != nil && CSStoredMediaDefIsBookend(definition, &bookend, &bookendError);
+                @synchronized (isBookend) {
+                    if (known) {
+                        isBookend[shape] = @(bookend);
+                    } else {
+                        failures[shape] = bookendError;
+                    }
+                }
+                dispatch_group_leave(group);
+            }];
+        }
+        dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            // The first definition, in URN order, that could not be had or read.
+            for (NSString *shape in shapes) {
+                if (failures[shape] != nil) {
+                    completion(nil, failures[shape]);
+                    return;
+                }
+            }
+            NSMutableArray<CSMediaUrn *> *bookends = [fileTypes mutableCopy];
+            for (NSString *shape in shapes) {
+                if ([isBookend[shape] boolValue]) {
+                    [bookends addObject:shapeSet[shape]];
+                }
+            }
+            completion(CSSortedDistinctMedia(bookends), nil);
+        });
     }];
 }
 
@@ -310,92 +388,30 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         for (CSCap *cap in caps) {
             [fab addCap:cap];
         }
-        // `media:` takes anything and names no definition: nothing is a file of it.
-        NSError *mediaError = nil;
-        NSArray<CSMediaUrn *> *manifestMedia = [registry manifestMediaUrns:&mediaError];
-        if (!manifestMedia) {
-            completion(nil, mediaError);
-            return;
-        }
-        NSMutableArray<CSMediaUrn *> *published = [NSMutableArray arrayWithCapacity:manifestMedia.count];
-        for (CSMediaUrn *urn in manifestMedia) {
-            if (![urn isTop]) [published addObject:urn];
-        }
-        NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *shapesOfNodes =
-            [CSLiveCapFab nodes:fab.nodes endingOn:CSSortedDistinctMedia(published)];
-        // Every definition a node's shape is, each had once.
-        NSMutableDictionary<NSString *, CSMediaUrn *> *shapeSet = [NSMutableDictionary dictionary];
-        for (NSArray<CSMediaUrn *> *shapes in shapesOfNodes.allValues) {
-            for (CSMediaUrn *shape in shapes) {
-                shapeSet[[shape toString]] = shape;
-            }
-        }
-        NSArray<NSString *> *shapes = [[shapeSet allKeys] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-            return CSCompareCodePoints(a, b);
-        }];
-        [registry fileTypeBookends:^(NSArray<CSMediaUrn *> *fileTypes, NSError *fileTypesError) {
-            if (!fileTypes) {
-                completion(nil, fileTypesError);
+        [fab bookendsIn:registry completion:^(NSArray<CSMediaUrn *> *bookends, NSError *bookendsError) {
+            if (!bookends) {
+                completion(nil, bookendsError);
                 return;
             }
-            NSMutableDictionary<NSString *, NSNumber *> *isBookend = [NSMutableDictionary dictionaryWithCapacity:shapes.count];
-            NSMutableDictionary<NSString *, NSError *> *failures = [NSMutableDictionary dictionary];
-            dispatch_group_t group = dispatch_group_create();
-            for (NSString *shape in shapes) {
-                dispatch_group_enter(group);
-                [registry getMediaDef:shape completion:^(NSDictionary *definition, NSError *error) {
-                    if (definition == nil && error == nil) {
-                        [NSException raise:NSInternalInconsistencyException
-                                    format:@"fabric registry contract: the lookup of media def '%@' completed with neither a definition nor an error",
-                                           shape];
-                    }
-                    BOOL bookend = NO;
-                    NSError *bookendError = error;
-                    BOOL known = definition != nil && CSStoredMediaDefIsBookend(definition, &bookend, &bookendError);
-                    @synchronized (isBookend) {
-                        if (known) {
-                            isBookend[shape] = @(bookend);
-                        } else {
-                            failures[shape] = bookendError;
-                        }
-                    }
-                    dispatch_group_leave(group);
-                }];
-            }
-            dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
-                // The first definition, in URN order, that could not be had or read.
-                for (NSString *shape in shapes) {
-                    if (failures[shape] != nil) {
-                        completion(nil, failures[shape]);
+            [fab setBookends:bookends];
+            [registry liveSourceDefs:^(NSArray<NSArray<NSString *> *> *defs, NSError *liveError) {
+                if (!defs) {
+                    completion(nil, liveError);
+                    return;
+                }
+                NSMutableArray<CSMediaUrn *> *contents = [NSMutableArray arrayWithCapacity:defs.count];
+                for (NSArray<NSString *> *def in defs) {
+                    NSError *parseError = nil;
+                    CSMediaUrn *content = [CSMediaUrn fromString:def[1] error:&parseError];
+                    if (!content) {
+                        completion(nil, parseError);
                         return;
                     }
+                    [contents addObject:content];
                 }
-                NSMutableArray<CSMediaUrn *> *bookends = [fileTypes mutableCopy];
-                for (NSString *shape in shapes) {
-                    if ([isBookend[shape] boolValue]) {
-                        [bookends addObject:shapeSet[shape]];
-                    }
-                }
-                [fab setBookends:bookends];
-                [registry liveSourceDefs:^(NSArray<NSArray<NSString *> *> *defs, NSError *liveError) {
-                    if (!defs) {
-                        completion(nil, liveError);
-                        return;
-                    }
-                    NSMutableArray<CSMediaUrn *> *contents = [NSMutableArray arrayWithCapacity:defs.count];
-                    for (NSArray<NSString *> *def in defs) {
-                        NSError *parseError = nil;
-                        CSMediaUrn *content = [CSMediaUrn fromString:def[1] error:&parseError];
-                        if (!content) {
-                            completion(nil, parseError);
-                            return;
-                        }
-                        [contents addObject:content];
-                    }
-                    fab.liveContents = contents;
-                    completion(fab, nil);
-                }];
-            });
+                fab.liveContents = contents;
+                completion(fab, nil);
+            }];
         }];
     }];
 }

@@ -6,8 +6,59 @@
 //
 
 #import <XCTest/XCTest.h>
+#import <CommonCrypto/CommonDigest.h>
 #import "CapDAG.h"
+#import "CSCharter.h"
 #import "CSMediaUrn.h"
+
+/// Registry internals the synced-graph test holds to their contract (not in
+/// the public header): its session and the designated initializer.
+@interface CSFabricRegistry (CSLiveCapFabTestsInternal)
+@property (nonatomic, strong) NSURLSession *session;
+- (instancetype)initWithCharter:(CSCharter *)charter
+                         config:(CSFabricRegistryConfig *)config
+                manifestVersion:(uint32_t)manifestVersion
+           bootstrapFromNetwork:(BOOL)bootstrapFromNetwork;
+@end
+
+/// What the draft registry serves: `media/<sha256 of URN>/<defver>.json` → the
+/// definition's body; anything else is 404.
+static NSDictionary<NSString *, NSData *> *CSDraftRegistryBodies;
+
+@interface CSDraftRegistryProtocol : NSURLProtocol
+@end
+
+@implementation CSDraftRegistryProtocol
++ (BOOL)canInitWithRequest:(NSURLRequest *)request { return YES; }
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
+- (void)startLoading {
+    NSArray<NSString *> *parts = self.request.URL.pathComponents;
+    NSString *key = parts.count >= 3
+        ? [[parts subarrayWithRange:NSMakeRange(parts.count - 3, 3)] componentsJoinedByString:@"/"]
+        : @"";
+    NSData *body = nil;
+    @synchronized ([CSDraftRegistryProtocol class]) {
+        body = CSDraftRegistryBodies[key];
+    }
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL
+                                                              statusCode:body ? 200 : 404
+                                                             HTTPVersion:@"HTTP/1.1"
+                                                            headerFields:@{@"Content-Type": @"application/json"}];
+    [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    if (body) [self.client URLProtocol:self didLoadData:body];
+    [self.client URLProtocolDidFinishLoading:self];
+}
+- (void)stopLoading {}
+@end
+
+static NSString *CSDraftSha256(NSString *s) {
+    NSData *data = [s dataUsingEncoding:NSUTF8StringEncoding];
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *out = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [out appendFormat:@"%02x", digest[i]];
+    return out;
+}
 
 @interface CSLiveCapFabTests : XCTestCase
 @end
@@ -903,7 +954,7 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
     XCTAssertEqualObjects(routeTexts(fromOne), routeTexts(routes), @"one quote is planned as a sequence");
 }
 
-// TEST7283: the graph of the whole fabric takes a file type to be what its media definition says, never what its URN's tags say, and knows what the fabric's live feeds deliver: a word list that lists the extension `words` and carries no `ext` tag is a file type, which a text file reaches and a plan may begin on; a log whose URN carries `ext=log` and whose definition lists no extensions is no file type and no feed's content; a market quote, the content of the live market quotes, is planned as a sequence
+// TEST7283: the graph of the whole fabric takes a file type to be what its media definition says, never what its URN's tags say, and knows what the fabric's live feeds deliver: a word list that lists the extension `words` and carries no `ext` tag is a file type, which a text file reaches and a plan may begin on; a log whose URN carries `ext=log` and whose definition lists no extensions is no file type and no feed's content, nor is a model list, content no feed delivers; a market quote, the content of the live market quotes, is planned as a sequence
 - (void)test7283_theFabricsFileTypesAreTheDefinitionsThatListExtensions {
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
     NSArray<NSArray *> *definitions = @[
@@ -949,19 +1000,77 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
     BOOL planned = NO;
     XCTAssertTrue([graph admitsSource:wordList isSequence:&planned error:&error], @"a word list lists the extension `words`: %@", error);
     XCTAssertFalse(planned, @"a file is planned as asked");
-    CSMediaUrn *log = mediaOf(@"media:enc=utf8;ext=log");
-    for (NSNumber *asSequence in @[@NO, @YES]) {
-        planned = asSequence.boolValue;
-        error = nil;
-        XCTAssertFalse([graph admitsSource:log isSequence:&planned error:&error], @"a log lists no extensions and no feed delivers it");
-        XCTAssertEqual(error.code, CSLiveCapFabErrorSourceNotAFileType);
-        NSString *said = [NSString stringWithFormat:@"'%@' is neither a file type", [log toString]];
-        XCTAssertTrue([error.localizedDescription hasPrefix:said], @"%@", error.localizedDescription);
+    for (CSMediaUrn *content in @[mediaOf(@"media:enc=utf8;ext=log"), mediaOf(@"media:enc=utf8;fmt=json;model-list;record")]) {
+        for (NSNumber *asSequence in @[@NO, @YES]) {
+            planned = asSequence.boolValue;
+            error = nil;
+            XCTAssertFalse([graph admitsSource:content isSequence:&planned error:&error],
+                           @"%@ is no file type and no feed delivers it", [content toString]);
+            XCTAssertEqual(error.code, CSLiveCapFabErrorSourceNotAFileType);
+            NSString *said = [NSString stringWithFormat:@"'%@' is neither a file type", [content toString]];
+            XCTAssertTrue([error.localizedDescription hasPrefix:said], @"%@", error.localizedDescription);
+        }
     }
     planned = NO;
     error = nil;
     XCTAssertTrue([graph admitsSource:mediaOf(@"media:enc=utf8;fmt=json;market-quote;record") isSequence:&planned error:&error], @"%@", error);
     XCTAssertTrue(planned, @"a live feed's content is planned as a sequence");
+}
+
+// TEST7286: a graph synced from the caps cartridges advertise takes its bookends from the registry, not from what the media cache holds: a file type the manifest publishes and nothing has fetched yet is admitted as a source, its definition fetched, and the cap from it reaches the file type it gives
+- (void)test7286_aSyncedGraphPlansFromAFileTypeTheCacheDoesNotHold {
+    NSString *draftUrn = [mediaOf(@"media:enc=utf8;ext=tdraft;test-draft") toString];
+    NSString *outputUrn = @"media:enc=utf8;ext=txt;plain-text;test-output";
+    NSDictionary *draftDef = @{@"urn": draftUrn, @"media_type": @"text/plain", @"title": @"Test Draft",
+                               @"version": @1, @"extensions": @[@"tdraft"]};
+    @synchronized ([CSDraftRegistryProtocol class]) {
+        CSDraftRegistryBodies = @{
+            [NSString stringWithFormat:@"media/%@/1.json", CSDraftSha256(draftUrn)]:
+                [NSJSONSerialization dataWithJSONObject:draftDef options:0 error:nil],
+        };
+    }
+    NSString *unique = [NSUUID UUID].UUIDString.lowercaseString;
+    NSString *anchor = [NSString stringWithFormat:@"https://127.0.0.1:9/capdag-live-cap-fab-tests/%@", unique];
+    NSString *slug = [NSString stringWithFormat:@"live-cap-fab-tests-%@", unique];
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initWithCharter:[CSFabricRegistry publisherLayoutCharterForAnchor:anchor slug:slug]
+                                                                    config:[CSFabricRegistryConfig configWithAnchor:anchor]
+                                                           manifestVersion:1
+                                                      bootstrapFromNetwork:NO];
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    config.protocolClasses = @[[CSDraftRegistryProtocol class]];
+    registry.session = [NSURLSession sessionWithConfiguration:config];
+    [self addTeardownBlock:^{
+        [[NSFileManager defaultManager] removeItemAtPath:[[CSFabricRegistry capdagCacheRoot] stringByAppendingPathComponent:slug]
+                                                   error:nil];
+    }];
+    [registry listMediaInManifestForTest:draftUrn defver:1];
+    [registry addMediaDef:@{@"urn": outputUrn, @"media_type": @"text/plain", @"title": @"Test Output",
+                            @"version": @1, @"extensions": @[@"txt"]}];
+    CSCap *render = makeTestCap(draftUrn, outputUrn, @"render-draft", @"Render Draft");
+    [registry insertCachedCapForTest:render];
+
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    XCTestExpectation *synced = [self expectationWithDescription:@"the graph is synced"];
+    [graph syncFromCapUrns:@[[render.capUrn toString]] registry:registry completion:^(NSError *error) {
+        XCTAssertNil(error, @"the registry gives the fabric's file types");
+        [synced fulfill];
+    }];
+    [self waitForExpectations:@[synced] timeout:10.0];
+
+    CSMediaUrn *draft = mediaOf(draftUrn);
+    NSError *error = nil;
+    BOOL planned = NO;
+    XCTAssertTrue([graph admitsSource:draft isSequence:&planned error:&error],
+                  @"a file type the registry publishes, cached or not: %@", error);
+    XCTAssertFalse(planned, @"a file is planned as asked");
+    NSArray<CSReachableTargetInfo *> *reached = [self admitted:^NSArray *(NSError **e) {
+        return [graph getReachableTargetsFromSource:draft maxDepth:4 isSequence:NO error:e];
+    }];
+    NSMutableArray<NSString *> *targets = [NSMutableArray array];
+    for (CSReachableTargetInfo *target in reached) {
+        [targets addObject:[mediaOf(target.mediaUrn) toString]];
+    }
+    XCTAssertEqualObjects(targets, @[[mediaOf(outputUrn) toString]], @"a draft is rendered as text");
 }
 
 // TEST7277: A patch cap's edge gives what it was sent with its change, not its declared output: JSON to YAML sent a JSON list of records file gives a YAML list of records, no file, which the save of a YAML list of records takes

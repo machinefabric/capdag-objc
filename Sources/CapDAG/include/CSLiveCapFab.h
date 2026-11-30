@@ -130,39 +130,50 @@ typedef NS_ENUM(NSInteger, CSLiveMachinePlanEdgeType) {
 /// Rebuild from a list of capabilities (replaces current contents).
 /// Cardinality transitions (ForEach/Collect) are synthesized during traversal.
 ///
-/// `bookendUrns` is the live snapshot of media URNs whose stored definition
-/// lists at least one file extension (-[CSFabricRegistry bookendUrns:]), in
-/// any order. Each node of the graph is marked with the bookends among them it
+/// `bookendUrns` are the bookends, media URNs whose definition lists at least
+/// one file extension, in any order. Each node of the graph is marked with the bookends among them it
 /// ends on, once per sync; lookups during traversal are dictionary hits with
 /// no registry calls.
 /// Mirrors Rust: LiveCapFab::sync_from_caps
 - (void)syncFromCaps:(NSArray<CSCap *> *)caps bookendUrns:(NSArray<CSMediaUrn *> *)bookendUrns;
 
-/// Recompute which nodes end on bookends, and on which, from the supplied
-/// registry snapshot (as syncFromCaps:bookendUrns: takes it). For callers that
+/// Recompute which nodes end on bookends, and on which, from `bookendUrns`
+/// (as syncFromCaps:bookendUrns: takes them). For callers that
 /// build the graph with addCap: and set its bookends apart from a full sync.
 /// Mirrors Rust: LiveCapFab::set_bookends
 - (void)setBookends:(NSArray<CSMediaUrn *> *)bookendUrns;
 
 /// Rebuild from cap URN strings using the registry.
 /// Looks up Cap definitions from the registry; skips identity caps. Each node
-/// is then marked with the bookends among `bookendUrns` it ends on, as
-/// syncFromCaps:bookendUrns: does.
+/// is then marked with the bookends it ends on, read from the registry as the
+/// whole fabric's graph reads them (bookendsIn:completion:), whatever the
+/// cache holds. When they cannot be had, it completes with the registry's
+/// error.
+/// Mirrors Rust: LiveCapFab::sync_from_cap_urns
 - (void)syncFromCapUrns:(NSArray<NSString *> *)capUrns
-               registry:(id<CSFabricRegistryProtocol>)registry
-            bookendUrns:(NSArray<CSMediaUrn *> *)bookendUrns
-             completion:(void (^)(void))completion;
+               registry:(CSFabricRegistry *)registry
+             completion:(void (^)(NSError *_Nullable error))completion;
+
+/// The bookends of this graph in `registry`'s fabric: the media definitions
+/// the manifest publishes that list file extensions (CSStoredMediaDefIsBookend),
+/// whatever their URNs' tags. Each of the fabric's file types
+/// (-[CSFabricRegistry fileTypeBookends:]), so a plan may begin on any type a
+/// file is detected as, and each one a shape of a node is, so a plan may begin
+/// or end on any file type a cap takes or gives, in structural order.
+///
+/// Nothing comes from what the cache happens to hold: the definitions not
+/// cached are fetched. One that cannot be had completes with the error naming
+/// it, never a set with a part of the fabric's file types missing.
+/// Mirrors Rust: LiveCapFab::bookends_in
+- (void)bookendsIn:(CSFabricRegistry *)registry
+        completion:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion;
 
 /// The graph of the whole fabric: every cap the registry's pinned manifest
 /// names (-[CSFabricRegistry getManifestCaps:]), each node marked with the
 /// bookends it ends on: for each shape it may have, the bookend that shape
 /// is, read complete.
 ///
-/// Its bookends are the media definitions the manifest publishes that list
-/// file extensions (CSStoredMediaDefIsBookend), whatever their URNs' tags:
-/// each one a shape of a node is, and each of the fabric's file types
-/// (-[CSFabricRegistry fileTypeBookends:]), so a plan may begin on any type a
-/// file is detected as, and on any file type a cap takes or gives. It knows
+/// Its bookends are read from the registry (bookendsIn:completion:). It knows
 /// the content each of the fabric's live feeds delivers (-[CSFabricRegistry
 /// liveSourceDefs:]), which a plan begins on as a sequence.
 ///

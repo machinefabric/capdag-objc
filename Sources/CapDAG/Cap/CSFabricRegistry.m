@@ -1540,30 +1540,6 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     return urns;
 }
 
-- (nullable NSArray<CSMediaUrn *> *)bookendUrns:(NSError *_Nullable *_Nullable)error {
-    [self.cacheLock lock];
-    NSArray<NSDictionary *> *cached = [self.cachedSpecs allValues];
-    [self.cacheLock unlock];
-    NSMutableArray<CSMediaUrn *> *bookends = [NSMutableArray array];
-    for (NSDictionary *definition in cached) {
-        BOOL isBookend = NO;
-        if (!CSStoredMediaDefIsBookend(definition, &isBookend, error)) return nil;
-        if (!isBookend) continue;
-        // A definition is cached only under the URN it names, once that URN
-        // parsed (insertMediaDefInMemory:), so one that does not parse now is a
-        // broken invariant.
-        NSError *parseError = nil;
-        CSMediaUrn *urn = [CSMediaUrn fromString:definition[@"urn"] error:&parseError];
-        if (!urn) {
-            [NSException raise:NSInternalInconsistencyException
-                        format:@"media def cache invariant: the cached definition '%@' names a media URN: %@",
-                               definition[@"urn"], parseError.localizedDescription];
-        }
-        [bookends addObject:urn];
-    }
-    return bookends;
-}
-
 // Seed a media def directly (test/local hydrate, e.g. from a cartridge
 // manifest). Unlike the fetch path this REGISTERS the def in the manifest map at
 // its declared version (stamping a version-0 spec to the pinned manifest

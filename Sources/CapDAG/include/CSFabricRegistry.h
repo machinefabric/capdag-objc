@@ -332,13 +332,6 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// a CSFabricRegistryErrorCache error. Mirrors Rust `live_source_defs`.
 - (void)liveSourceDefs:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion;
 
-/// Snapshot of every bookend-eligible media URN currently in the in-memory
-/// cache: each cached definition that is a bookend (CSStoredMediaDefIsBookend),
-/// in no particular order. A cached definition whose `extensions` is not a
-/// list of strings is the error CSStoredMediaDefIsBookend gives. Mirrors Rust
-/// `bookend_urns`.
-- (nullable NSArray<CSMediaUrn *> *)bookendUrns:(NSError *_Nullable *_Nullable)error;
-
 /// Get a media def from the in-memory cache or fetch it.
 - (void)getMediaDef:(NSString *)urn
           completion:(void (^)(NSDictionary * _Nullable spec, NSError * _Nullable error))completion;
