@@ -11,7 +11,7 @@
 //  A stub registry serves, at its `definition` location, every media
 //  definition of fabric manifest 13 that carries the `ext=` file-type tag,
 //  and the JSON records that list an extension without one, as published
-//  (../Fixtures/fabric13_file_media.json). The registry's manifest names them
+//  (../Fixtures/fabric17_file_media.json). The registry's manifest names them
 //  all; what its cache holds is up to each test.
 //
 //  Tests use // TEST###: comments matching the Rust implementation for
@@ -44,7 +44,7 @@
                                                   error:(NSError *_Nullable *_Nullable)error;
 @end
 
-static const uint32_t CSFileMediaManifestVersion = 13;
+static const uint32_t CSFileMediaManifestVersion = 17;
 
 /// What the stub registry serves: `media/<sha256 of URN>/<defver>.json` →
 /// the definition's body.
@@ -105,7 +105,7 @@ static NSString *CSFileMediaSha256(NSString *s) {
 static NSDictionary<NSString *, NSDictionary *> *CSFileMediaDefinitions(void) {
     NSString *path = [NSString stringWithUTF8String:__FILE__];
     path = [[[path stringByDeletingLastPathComponent] stringByDeletingLastPathComponent]
-            stringByAppendingPathComponent:@"Fixtures/fabric13_file_media.json"];
+            stringByAppendingPathComponent:@"Fixtures/fabric17_file_media.json"];
     NSData *raw = [NSData dataWithContentsOfFile:path];
     NSDictionary *fixture = raw ? [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil] : nil;
     return fixture[@"definitions"];
@@ -115,8 +115,8 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     return [[CSMediaUrn fromString:urn error:nil] getTag:@"ext"] != nil;
 }
 
-/// The adapter answers of datacartridge and txtcartridge for the files of
-/// TEST7182; any other question is recorded as unexpected.
+/// The one kind the data cartridge claims each file of TEST7182 is; any other
+/// question is recorded as unexpected.
 @interface CSBundledAdaptersInvoker : NSObject <CSCartridgeAdapterInvoker>
 @property (nonatomic, strong) NSMutableArray<NSString *> *unexpected;
 @end
@@ -131,21 +131,18 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
                                   filePath:(NSString *)filePath
                                 completion:(void (^)(NSArray<NSString *> *, NSError *))completion {
     NSString *name = [filePath lastPathComponent];
-    NSDictionary<NSString *, NSArray<NSString *> *> *answers = @{
-        @"datacartridge record.json": @[@"media:enc=utf8;ext=json;fmt=json;record", @"media:enc=utf8;ext=json;fmt=json"],
-        @"datacartridge rows.json": @[@"media:enc=utf8;ext=json;fmt=json;list;record",
-                                      @"media:enc=utf8;ext=json;fmt=json;list",
-                                      @"media:enc=utf8;ext=json;fmt=json"],
-        @"datacartridge people.csv": @[@"media:enc=utf8;ext=csv;fmt=csv;list;record"],
-        @"txtcartridge notes.txt": @[@"media:enc=utf8;ext=txt;plain-text"],
+    NSDictionary<NSString *, NSString *> *answers = @{
+        @"datacartridge record.json": @"media:enc=utf8;ext=json;fmt=json;record",
+        @"datacartridge rows.json": @"media:enc=utf8;ext=json;fmt=json;list;record",
+        @"datacartridge schema.json": @"media:enc=utf8;ext=json;fmt=json;json-schema;record",
     };
-    NSArray<NSString *> *claims = answers[[NSString stringWithFormat:@"%@ %@", cartridgeId, name]];
-    if (!claims) {
+    NSString *claim = answers[[NSString stringWithFormat:@"%@ %@", cartridgeId, name]];
+    if (!claim) {
         @synchronized (self.unexpected) {
             [self.unexpected addObject:[NSString stringWithFormat:@"%@ was asked about %@", cartridgeId, name]];
         }
     }
-    completion(claims, nil);
+    completion(claim ? @[claim] : nil, nil);
 }
 @end
 
@@ -211,7 +208,7 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     }
 }
 
-/// A registry pinned at manifest 13, with a cache folder of its own, whose
+/// A registry pinned at manifest 17, with a cache folder of its own, whose
 /// manifest names every fixture definition and which fetches from the stub;
 /// the definitions in `cached` are in its cache already.
 - (CSFabricRegistry *)registryCaching:(NSArray<NSString *> *)cached {
@@ -240,11 +237,10 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 }
 
 /// A registry over the fixture whose cache holds what a machine that has run
-/// a model download and an OCR cap holds.
+/// a model download holds.
 - (CSFabricRegistry *)warmMachineRegistry {
     [self serve:CSFileMediaDefinitions()];
-    return [self registryCaching:@[@"media:download-result;enc=utf8;fmt=json;record",
-                                   @"media:digitized;enc=utf8;ext=txt;plain-text"]];
+    return [self registryCaching:@[@"media:download-result;enc=utf8;fmt=json;record"]];
 }
 
 - (nullable NSArray<NSDictionary *> *)fileMediaOf:(CSFabricRegistry *)registry
@@ -383,25 +379,24 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     XCTAssertEqualObjects([self urnsOf:registry extension:@"YML"], yaml);
     NSArray<NSString *> *json = @[
         @"media:enc=utf8;ext=json;fmt=json",
+        @"media:enc=utf8;ext=json;fmt=json;json-schema;record",
         @"media:enc=utf8;ext=json;fmt=json;list",
         @"media:enc=utf8;ext=json;fmt=json;list;record",
         @"media:enc=utf8;ext=json;fmt=json;record",
     ];
     XCTAssertEqualObjects([self urnsOf:registry extension:@"json"], json);
-    NSArray<NSString *> *txt = @[
-        @"media:digitized;enc=utf8;ext=txt;plain-text",
-        @"media:enc=utf8;ext=requirements",
-        @"media:enc=utf8;ext=txt;image-description;plain-text",
-        @"media:enc=utf8;ext=txt;page;plain-text",
-        @"media:enc=utf8;ext=txt;plain-text",
-    ];
-    XCTAssertEqualObjects([self urnsOf:registry extension:@"txt"], txt);
+    XCTAssertEqualObjects([self urnsOf:registry extension:@"txt"],
+                          (@[@"media:enc=utf8;ext=txt;text=pip-requirements", @"media:enc=utf8;ext=txt;text=prose"]));
+    XCTAssertEqualObjects([self urnsOf:registry extension:@"ts"],
+                          (@[@"media:code;enc=utf8;ext=typescript;typescript", @"media:ext=ts;video"]));
+    XCTAssertEqualObjects([self urnsOf:registry extension:@"key"],
+                          (@[@"media:document;ext=keynote", @"media:enc=utf8;ext=pem"]));
 
     NSUInteger fileTypes = 0;
     for (NSString *urn in definitions) {
         if (CSFileMediaIsFileType(urn)) fileTypes += 1;
     }
-    XCTAssertEqual(fileTypes, 156u, @"manifest 13 has 156 file media types");
+    XCTAssertEqual(fileTypes, 202u, @"manifest 17 has 202 file media types");
     XCTAssertEqual([self served], fileTypes, @"every file media type is fetched once, and nothing else");
 }
 
@@ -423,7 +418,7 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 
     [self urnsOf:registry extension:@"pdf"];
     NSUInteger afterFirst = [self served];
-    XCTAssertEqual(afterFirst, 1u + 156u);
+    XCTAssertEqual(afterFirst, 1u + 202u);
     [self urnsOf:registry extension:@"csv"];
     [self urnsOf:registry extension:@"md"];
     XCTAssertEqual([self served], afterFirst, @"the index is loaded once");
@@ -445,7 +440,7 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 // none, so the stub answers every request as a machine with no network does.)
 - (void)test7180_offlineOnAColdCacheFailsNamingWhatItCouldNotLoad {
     [self serve:CSFileMediaDefinitions()];
-    CSFabricRegistry *registry = [self registryCaching:@[@"media:enc=utf8;ext=txt;plain-text", @"media:document;ext=pdf"]];
+    CSFabricRegistry *registry = [self registryCaching:@[@"media:enc=utf8;ext=txt;text=prose", @"media:document;ext=pdf"]];
     [self setOffline:YES];
 
     NSError *error = nil;
@@ -453,10 +448,10 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     XCTAssertEqualObjects(error.domain, CSFabricRegistryErrorDomain);
     XCTAssertEqual(error.code, CSFabricRegistryErrorFileTypes, @"%@", error);
     NSString *message = error.localizedDescription;
-    XCTAssertTrue([message hasPrefix:@"154 of the 156 file media types of manifest v13 could not be loaded"], @"%@", message);
+    XCTAssertTrue([message hasPrefix:@"200 of the 202 file media types of manifest v17 could not be loaded"], @"%@", message);
     XCTAssertTrue([message containsString:@"media:enc=utf8;ext=csv;fmt=csv;list;record: the fetch of media def "
                                           @"'media:enc=utf8;ext=csv;fmt=csv;list;record'"], @"%@", message);
-    XCTAssertFalse([message containsString:@"media:enc=utf8;ext=txt;plain-text:"], @"a cached type is not reported: %@", message);
+    XCTAssertFalse([message containsString:@"media:enc=utf8;ext=txt;text=prose:"], @"a cached type is not reported: %@", message);
     XCTAssertEqual([self served], 0u);
 
     [self setOffline:NO];
@@ -466,28 +461,24 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 #pragma mark - What a file is (Rust tests/file_media.rs: TEST7181-TEST7184)
 
 // TEST7181: with no cartridge to ask (the capdag CLI, a host before its
-// cartridges attach), each common extension is the file type the fabric
-// declares for it: a .txt is plain text, not digitized text; a .json is JSON,
-// not a model download result; .csv, .tsv, .yaml and .yml are known; a
-// refinement nothing proves (a JSON record, digitized text, a filing document)
-// is never claimed
+// cartridges attach), a file is the one kind its content leaves standing: a
+// .txt is prose unless its lines are pip requirements; a .ts is TypeScript
+// unless its bytes are transport-stream packets; a .key is a Keynote document
+// unless it opens as PEM. The shapes of JSON, YAML, NDJSON and XML are kinds no
+// file is two of, which only the data cartridge tells apart, so without it such
+// a file is refused, naming the first two of them
 - (void)test7181_commonExtensionsAreTheirFileTypesWithoutAdapters {
     CSFabricRegistry *registry = [self warmMachineRegistry];
     NSString *png = [NSString stringWithFormat:@"%CPNG", (unichar)0x89];
     NSString *jpeg = [NSString stringWithFormat:@"%C%C", (unichar)0xFF, (unichar)0xD8];
     NSArray<NSArray<NSString *> *> *table = @[
-        @[@"notes.txt", @"A line of text.\n", @"media:enc=utf8;ext=txt;plain-text"],
+        @[@"notes.txt", @"A line of text.\n", @"media:enc=utf8;ext=txt;text=prose"],
+        @[@"requirements.txt", @"requests>=2.31\nflask==3.0  # web\n", @"media:enc=utf8;ext=txt;text=pip-requirements"],
         @[@"people.csv", @"name,age\nann,30\n", @"media:enc=utf8;ext=csv;fmt=csv;list;record"],
         @[@"rows.tsv", @"name\tage\nann\t30\n", @"media:enc=utf8;ext=tsv;fmt=tsv;list;record"],
-        @[@"config.yaml", @"name: ann\nage: 30\n", @"media:enc=utf8;ext=yaml;fmt=yaml"],
-        @[@"config.yml", @"name: ann\n", @"media:enc=utf8;ext=yaml;fmt=yaml"],
-        @[@"a.json", @"{\"name\": \"ann\"}", @"media:enc=utf8;ext=json;fmt=json"],
-        @[@"events.ndjson", @"{\"a\":1}\n{\"a\":2}\n", @"media:enc=utf8;ext=ndjson;fmt=ndjson"],
-        @[@"events.jsonl", @"{\"a\":1}\n", @"media:enc=utf8;ext=ndjson;fmt=ndjson"],
-        @[@"data.xml", @"<a><b/></a>", @"media:enc=utf8;ext=xml;fmt=xml"],
         @[@"config.toml", @"a = 1\n", @"media:enc=utf8;ext=toml"],
-        @[@"README.md", @"# Title\n", @"media:enc=utf8;ext=md;plain-text"],
-        @[@"run.log", @"started\n", @"media:enc=utf8;ext=log;plain-text"],
+        @[@"README.md", @"# Title\n", @"media:enc=utf8;ext=md;text=prose"],
+        @[@"run.log", @"started\n", @"media:enc=utf8;ext=log;text=prose"],
         @[@"page.html", @"<html></html>", @"media:enc=utf8;ext=html"],
         @[@"notebook.ipynb", @"{\"cells\": []}", @"media:enc=utf8;ext=jupyter;record"],
         @[@"report.pdf", @"%PDF-1.4\n", @"media:document;ext=pdf"],
@@ -498,6 +489,9 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
         @[@"song.mp3", @"ID3", @"media:audio;ext=mp3"],
         @[@"clip.mp4", @"ftyp", @"media:ext=mp4;video"],
         @[@"bundle.zip", @"PK", @"media:archive;ext=zip"],
+        @[@"app.ts", @"const answer: number = 42;\n", @"media:code;enc=utf8;ext=typescript;typescript"],
+        @[@"server.key", @"-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n", @"media:enc=utf8;ext=pem"],
+        @[@"talk.key", @"PK", @"media:document;ext=keynote"],
     ];
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];
     for (NSArray<NSString *> *row in table) {
@@ -511,7 +505,32 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     }
     XCTAssertEqual(wrong.count, 0u, @"wrongly identified:\n  %@", [wrong componentsJoinedByString:@"\n  "]);
 
+    NSMutableData *packets = [NSMutableData dataWithLength:2 * 188];
+    ((uint8_t *)packets.mutableBytes)[0] = 0x47;
+    ((uint8_t *)packets.mutableBytes)[188] = 0x47;
+    NSString *stream = [self.filesDir stringByAppendingPathComponent:@"broadcast.ts"];
+    XCTAssertTrue([packets writeToFile:stream atomically:NO]);
     NSError *error = nil;
+    XCTAssertEqualObjects([[self detectWithoutAdapters:stream registry:registry error:&error] primary], @"media:ext=ts;video",
+                          @"%@", error);
+
+    NSArray<NSArray<NSString *> *> *refusedTable = @[
+        @[@"a.json", @"{\"name\": \"ann\"}", @"media:enc=utf8;ext=json;fmt=json", @"media:enc=utf8;ext=json;fmt=json;json-schema;record"],
+        @[@"config.yaml", @"name: ann\n", @"media:enc=utf8;ext=yaml;fmt=yaml", @"media:enc=utf8;ext=yaml;fmt=yaml;list"],
+        @[@"events.jsonl", @"{\"a\":1}\n", @"media:enc=utf8;ext=ndjson;fmt=ndjson", @"media:enc=utf8;ext=ndjson;fmt=ndjson;list"],
+        @[@"data.xml", @"<a><b/></a>", @"media:enc=utf8;ext=xml;fmt=xml", @"media:enc=utf8;ext=xml;fmt=xml;list"],
+    ];
+    for (NSArray<NSString *> *row in refusedTable) {
+        NSString *path = [self write:row[0] content:row[1]];
+        error = nil;
+        XCTAssertNil([self detectWithoutAdapters:path registry:registry error:&error], @"%@", row[0]);
+        XCTAssertEqual(error.code, CSInputResolverErrorTwoKinds, @"%@: %@", row[0], error);
+        XCTAssertEqualObjects((@[error.userInfo[CSInputResolverPathKey] ?: @"", error.userInfo[CSInputResolverFirstKindKey] ?: @"",
+                                 error.userInfo[CSInputResolverSecondKindKey] ?: @"", error.userInfo[CSInputResolverProvenKey] ?: @""]),
+                              (@[path, row[2], row[3], @NO]), @"%@", row[0]);
+    }
+
+    error = nil;
     XCTAssertNil([self detectWithoutAdapters:[self write:@"thing.zzzz" content:@"x"] registry:registry error:&error]);
     XCTAssertEqualObjects(error.domain, CSInputResolverErrorDomain);
     XCTAssertEqual(error.code, CSInputResolverErrorUnknownExtension, @"%@", error);
@@ -523,64 +542,52 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 }
 
 // TEST7182: with the bundled cartridges' adapters (a desktop client), what a
-// cartridge claims proves a refinement: a JSON object is a JSON record, an
-// array of objects a list of records, and a .txt the cartridge reads as plain
-// text is plain text, never digitized text
+// cartridge claims proves the one kind a file is: a JSON object is a JSON
+// record, an array of objects a list of records, an object naming "$schema" a
+// JSON Schema document; no cartridge is asked about a .csv or a .txt, and a
+// .txt is prose or pip requirements by its own content
 - (void)test7182_cartridgeClaimsProveRefinements {
     CSFabricRegistry *fabric = [self warmMachineRegistry];
     CSMediaAdapterRegistry *adapters = [[CSMediaAdapterRegistry alloc] initWithFabricRegistry:fabric];
-    NSArray<NSString *> *data = @[
-        @"media:enc=utf8;fmt=json",
-        @"media:enc=utf8;fmt=ndjson",
-        @"media:enc=utf8;fmt=csv",
-        @"media:ext=tsv",
-        @"media:ext=psv",
-        @"media:enc=utf8;fmt=yaml",
-        @"media:ext=xml",
-        @"media:ext=toml",
-    ];
+    NSArray<NSString *> *data = @[@"media:enc=utf8;fmt=json", @"media:enc=utf8;fmt=ndjson", @"media:enc=utf8;fmt=yaml", @"media:ext=xml"];
     NSError *error = nil;
     XCTAssertTrue([adapters registerCapGroup:@"data-formats" adapterUrns:data cartridgeId:@"datacartridge" error:&error], @"%@", error);
-    NSArray<NSString *> *text = @[@"media:plain-text", @"media:ext=html"];
-    XCTAssertTrue([adapters registerCapGroup:@"text-formats" adapterUrns:text cartridgeId:@"txtcartridge" error:&error], @"%@", error);
     CSBundledAdaptersInvoker *invoker = [[CSBundledAdaptersInvoker alloc] init];
-
-    CSFileMedia *found = [self detect:[self write:@"record.json" content:@"{\"name\": \"ann\"}"]
-                             registry:fabric adapters:adapters invoker:invoker error:&error];
-    XCTAssertEqualObjects(found.media, @[@"media:enc=utf8;ext=json;fmt=json;record"], @"%@", error);
-
-    found = [self detect:[self write:@"rows.json" content:@"[{\"name\": \"ann\"}]"]
-                registry:fabric adapters:adapters invoker:invoker error:&error];
-    XCTAssertEqualObjects(found.media, @[@"media:enc=utf8;ext=json;fmt=json;list;record"], @"%@", error);
-
-    found = [self detect:[self write:@"people.csv" content:@"name\nann\n"]
-                registry:fabric adapters:adapters invoker:invoker error:&error];
-    XCTAssertEqualObjects(found.media, @[@"media:enc=utf8;ext=csv;fmt=csv;list;record"], @"%@", error);
-
-    // pip's requirements files claim .txt too, and no cartridge speaks for
-    // them, so a .txt is offered as either; a host that cannot ask takes the
-    // plain text, the more specific.
-    found = [self detect:[self write:@"notes.txt" content:@"A line of text.\n"]
-                registry:fabric adapters:adapters invoker:invoker error:&error];
-    NSArray<NSString *> *either = @[@"media:enc=utf8;ext=requirements", @"media:enc=utf8;ext=txt;plain-text"];
-    XCTAssertEqualObjects(found.media, either, @"%@", error);
-    XCTAssertEqualObjects([found primary], @"media:enc=utf8;ext=txt;plain-text");
+    NSArray<NSArray<NSString *> *> *table = @[
+        @[@"record.json", @"{\"name\": \"ann\"}", @"media:enc=utf8;ext=json;fmt=json;record"],
+        @[@"rows.json", @"[{\"name\": \"ann\"}]", @"media:enc=utf8;ext=json;fmt=json;list;record"],
+        @[@"schema.json", @"{\"$schema\": \"https://json-schema.org/draft/2020-12/schema\"}",
+          @"media:enc=utf8;ext=json;fmt=json;json-schema;record"],
+        @[@"people.csv", @"name\nann\n", @"media:enc=utf8;ext=csv;fmt=csv;list;record"],
+        @[@"notes.txt", @"A line of text.\n", @"media:enc=utf8;ext=txt;text=prose"],
+        @[@"requirements.txt", @"numpy>=1.26\n", @"media:enc=utf8;ext=txt;text=pip-requirements"],
+    ];
+    for (NSArray<NSString *> *row in table) {
+        error = nil;
+        CSFileMedia *found = [self detect:[self write:row[0] content:row[1]]
+                                 registry:fabric adapters:adapters invoker:invoker error:&error];
+        XCTAssertEqualObjects(found.media, @[row[2]], @"%@: %@", row[0], error);
+    }
 
     XCTAssertEqual(invoker.unexpected.count, 0u, @"%@", invoker.unexpected);
 }
 
-// TEST7183: what a file is from its name alone is its extension's base types,
-// never a refinement
-- (void)test7183_aFilesMediaByNameAloneIsItsExtensionsBaseTypes {
+// TEST7183: from its name alone, before its content is read, a file may be any
+// kind its extension names, and every one is listed: a .json may be any of
+// JSON's shapes, a .txt prose or pip requirements
+- (void)test7183_aFilesMediaByNameAloneIsEveryKindItsExtensionNames {
     CSFabricRegistry *registry = [self warmMachineRegistry];
     NSError *error = nil;
     XCTAssertEqualObjects([self extensionMedia:@"json" registry:registry error:&error],
-                          @[@"media:enc=utf8;ext=json;fmt=json"], @"%@", error);
-    NSArray<NSString *> *txt = [self extensionMedia:@"TXT" registry:registry error:&error];
-    NSArray<NSString *> *bases = @[@"media:enc=utf8;ext=requirements", @"media:enc=utf8;ext=txt;plain-text"];
-    XCTAssertEqualObjects(txt, bases, @"%@", error);
-    NSError *primaryError = nil;
-    XCTAssertEqualObjects(CSPrimaryMedia(txt, &primaryError), @"media:enc=utf8;ext=txt;plain-text", @"%@", primaryError);
+                          (@[@"media:enc=utf8;ext=json;fmt=json",
+                             @"media:enc=utf8;ext=json;fmt=json;json-schema;record",
+                             @"media:enc=utf8;ext=json;fmt=json;list",
+                             @"media:enc=utf8;ext=json;fmt=json;list;record",
+                             @"media:enc=utf8;ext=json;fmt=json;record"]), @"%@", error);
+    XCTAssertEqualObjects([self extensionMedia:@"TXT" registry:registry error:&error],
+                          (@[@"media:enc=utf8;ext=txt;text=pip-requirements", @"media:enc=utf8;ext=txt;text=prose"]), @"%@", error);
+    XCTAssertEqualObjects([self extensionMedia:@"ts" registry:registry error:&error],
+                          (@[@"media:code;enc=utf8;ext=typescript;typescript", @"media:ext=ts;video"]), @"%@", error);
 
     error = nil;
     XCTAssertNil([self extensionMedia:@"zzzz" registry:registry error:&error]);
@@ -597,22 +604,22 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     };
     CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
     NSError *seedError = nil;
-    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:enc=utf8;ext=txt;plain-text", @"version": @1, @"media_type": @"text/plain",
-                                           @"title": @"Plain Text", @"extensions": @[@"txt"]} error:&seedError]), @"%@", seedError);
-    XCTAssertTrue(([registry addMediaDef:script(@"media:enc=utf8;ext=txt;plain-text;shebang", @"^#!") error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:enc=utf8;ext=txt;text=prose", @"version": @1, @"media_type": @"text/plain",
+                                           @"title": @"Prose", @"extensions": @[@"txt"]} error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:script(@"media:enc=utf8;ext=txt;shebang;text=prose", @"^#!") error:&seedError]), @"%@", seedError);
 
     NSError *error = nil;
     CSFileMedia *found = [self detectWithoutAdapters:[self write:@"run.txt" content:@"#!/bin/sh\n"] registry:registry error:&error];
-    XCTAssertEqualObjects(found.media, @[@"media:enc=utf8;ext=txt;plain-text;shebang"], @"%@", error);
+    XCTAssertEqualObjects(found.media, @[@"media:enc=utf8;ext=txt;shebang;text=prose"], @"%@", error);
     found = [self detectWithoutAdapters:[self write:@"prose.txt" content:@"hello\n"] registry:registry error:&error];
-    XCTAssertEqualObjects(found.media, @[@"media:enc=utf8;ext=txt;plain-text"], @"%@", error);
+    XCTAssertEqualObjects(found.media, @[@"media:enc=utf8;ext=txt;text=prose"], @"%@", error);
 
     CSFabricRegistry *broken = [[CSFabricRegistry alloc] initForTest];
-    XCTAssertTrue(([broken addMediaDef:script(@"media:broken;enc=utf8;ext=txt;plain-text", @"((") error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([broken addMediaDef:script(@"media:broken;enc=utf8;ext=txt;text=prose", @"((") error:&seedError]), @"%@", seedError);
     error = nil;
     XCTAssertNil([self detectWithoutAdapters:[self write:@"x.txt" content:@"x"] registry:broken error:&error]);
     XCTAssertEqual(error.code, CSInputResolverErrorInspectionFailed, @"%@", error);
-    XCTAssertTrue([error.localizedDescription containsString:@"media:broken;enc=utf8;ext=txt;plain-text"], @"%@", error);
+    XCTAssertTrue([error.localizedDescription containsString:@"media:broken;enc=utf8;ext=txt;text=prose"], @"%@", error);
 }
 
 #pragma mark - The file types kept beside the manifest (Rust registry.rs: TEST7186-TEST7187)
