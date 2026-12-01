@@ -1050,7 +1050,7 @@ final class StreamingAPITests: XCTestCase {
         )
 
         let ps = stream.progressSender()
-        ps.progress(0.5, message: "halfway there")
+        try ps.progress(0.5, message: "halfway there")
         ps.log(level: "info", attributionClass: .internal, message: "loading complete")
 
         XCTAssertEqual(captured.frames.count, 2, "ProgressSender should emit 2 frames")
@@ -1114,7 +1114,9 @@ private final class CaptureFrameSender: FrameSender, @unchecked Sendable {
         _frames.append(frame)
         lock.unlock()
     }
+}
 
+extension StreamingAPITests {
     // =========================================================================
     // Peer diagnostic forwarding (mirrors capdag PeerResponse::collect_bytes_forwarding)
     // =========================================================================
@@ -1204,5 +1206,177 @@ private final class CaptureFrameSender: FrameSender, @unchecked Sendable {
             fixture.sender.frames.filter { $0.logLevel == "progress" }.isEmpty,
             "no progress frame may be emitted from a malformed peer frame"
         )
+    }
+
+    // =========================================================================
+    // The LOG contract every receiver holds a LOG to, and what a sender sends
+    // =========================================================================
+
+    /// A LOG frame whose meta is exactly `meta`, for the fixtures that carry
+    /// what no frame constructor writes.
+    private func logWithMeta(_ meta: [String: CBOR]) -> Frame {
+        var frame = Frame(frameType: .log, id: .uint(99))
+        frame.meta = meta
+        return frame
+    }
+
+    /// Forward `log`, then the peer's payload: what was collected or the
+    /// protocol error, and the LOG frames forwarded.
+    private func forwardLog(_ log: Frame) -> (result: Result<Data, Error>, forwarded: [Frame]) {
+        let fixture = forwardingFixture([.log(log), .data(.success(.utf8String("payload")), nil)])
+        let result = Result {
+            try fixture.peer.collectBytesForwarding(output: fixture.output, progressBase: 0, progressWeight: 1)
+        }
+        return (result, fixture.sender.frames.filter { $0.frameType == .log })
+    }
+
+    private func refusal(_ result: Result<Data, Error>) -> String {
+        switch result {
+        case .success:
+            return "taken"
+        case .failure(StreamError.protocolError(let message)):
+            return message
+        case .failure(let other):
+            return "not a protocol error: \(other)"
+        }
+    }
+
+    // TEST7390: a progress LOG may carry an empty message, or none: either is taken as an empty message and moves the progress.
+    func test7390_aProgressLogMayCarryAnEmptyMessage() throws {
+        for (fixture, log) in [
+            ("empty", Frame.progress(id: .uint(99), progress: 0.5, message: "")),
+            ("absent", logWithMeta(["level": .utf8String("progress"), "progress": .double(0.5)])),
+        ] {
+            let (result, forwarded) = forwardLog(log)
+            XCTAssertEqual(try result.get(), Data("payload".utf8), fixture)
+            XCTAssertEqual(forwarded.count, 1, fixture)
+            XCTAssertEqual(try forwarded[0].logRecord(), .progress(progress: 0.5, message: ""), fixture)
+        }
+    }
+
+    // TEST7391: a progress LOG whose value is absent, NaN or outside [0, 1] is refused, whatever its message, naming the value; nothing is clamped.
+    func test7391_aProgressLogNeedsAValueWithinWhole() {
+        let cases: [(CBOR?, String)] = [
+            (nil, "`progress` value is absent"),
+            (.double(.nan), "`progress` value is NaN, outside [0, 1]"),
+            (.double(1.7), "`progress` value is 1.7, outside [0, 1]"),
+            (.double(-0.2), "`progress` value is -0.2, outside [0, 1]"),
+        ]
+        for (value, named) in cases {
+            for message in ["working", "", nil] as [String?] {
+                var meta: [String: CBOR] = ["level": .utf8String("progress")]
+                if let value { meta["progress"] = value }
+                if let message { meta["message"] = .utf8String(message) }
+                let (result, forwarded) = forwardLog(logWithMeta(meta))
+                let refused = refusal(result)
+                XCTAssertTrue(refused.contains(named), "\(named) \(String(describing: message)): \(refused)")
+                XCTAssertTrue(forwarded.isEmpty, "a refused progress LOG moves nothing")
+            }
+        }
+    }
+
+    // TEST7392: a LOG other than progress must carry a non-empty message: one with an empty message, or none, is refused.
+    func test7392_aDiagnosticLogNeedsAMessage() {
+        let header: [String: CBOR] = [
+            "level": .utf8String("info"),
+            "attribution_class": .utf8String(AttributionClass.internal.rawValue),
+        ]
+        var empty = header
+        empty["message"] = .utf8String("")
+        for (fixture, meta, named) in [
+            ("empty", empty, "a LOG at level 'info' whose message is empty"),
+            ("absent", header, "a LOG at level 'info' with no text message"),
+        ] {
+            let (result, forwarded) = forwardLog(logWithMeta(meta))
+            let refused = refusal(result)
+            XCTAssertTrue(refused.contains(named), "\(fixture): \(refused)")
+            XCTAssertTrue(forwarded.isEmpty, "\(fixture): nothing is logged")
+        }
+    }
+
+    // TEST7393: a progress LOG carries no attribution, a LOG other than progress carries no progress value, and every LOG has a non-empty level: a LOG that breaks one is refused, naming the field.
+    func test7393_aLogIsRefusedForAFieldItsKindDoesNotCarry() throws {
+        let internalClass = CBOR.utf8String(AttributionClass.internal.rawValue)
+        let progress: [String: CBOR] = [
+            "level": .utf8String("progress"), "progress": .double(0.5), "message": .utf8String("working"),
+        ]
+        let diagnostic: [String: CBOR] = [
+            "level": .utf8String("info"), "message": .utf8String("careful"), "attribution_class": internalClass,
+        ]
+        func with(_ base: [String: CBOR], _ key: String, _ value: CBOR) -> [String: CBOR] {
+            var meta = base
+            meta[key] = value
+            return meta
+        }
+        for (fixture, meta, named) in [
+            ("progress with a class", with(progress, "attribution_class", internalClass),
+             "a progress LOG that carries `attribution_class`"),
+            ("progress with an argument", with(progress, "arg_urn", .utf8String("media:pdf")),
+             "a progress LOG that carries `arg_urn`"),
+            ("a diagnostic with a progress value", with(diagnostic, "progress", .double(0.5)),
+             "a LOG at level 'info' that carries a `progress` value"),
+            ("a diagnostic with an empty argument", with(diagnostic, "arg_urn", .utf8String("")),
+             "a LOG at level 'info' with no valid attribution: diagnostic arg_urn must not be empty"),
+            ("a diagnostic with an unknown class", with(diagnostic, "attribution_class", .utf8String("nobody")),
+             "a LOG at level 'info' with no valid attribution: unknown attribution_class 'nobody'"),
+            ("an empty level", with(diagnostic, "level", .utf8String("")),
+             "a LOG frame whose level is empty"),
+        ] {
+            let (result, forwarded) = forwardLog(logWithMeta(meta))
+            let refused = refusal(result)
+            XCTAssertTrue(refused.contains(named), "\(fixture): \(refused)")
+            XCTAssertTrue(forwarded.isEmpty, "\(fixture): nothing is forwarded")
+        }
+        let (result, forwarded) = forwardLog(logWithMeta(diagnostic))
+        XCTAssertEqual(try result.get(), Data("payload".utf8), "a well-formed diagnostic is taken")
+        XCTAssertEqual(forwarded.count, 1, "a well-formed diagnostic is forwarded")
+    }
+
+    // TEST7394: a handler's progress is clamped to [0, 1] before it is sent, by the output stream, its progress sender and runWithKeepalive; a progress of NaN is refused, naming it, and sends nothing.
+    func test7394_aSentProgressIsClampedAndNanIsRefused() async throws {
+        let captured = CaptureFrameSender()
+        let stream = Bifaci.OutputStream(
+            sender: captured,
+            streamId: "stream-1",
+            mediaUrn: "media:test",
+            requestId: MessageId.newUUID(),
+            routingId: nil,
+            maxChunk: DEFAULT_MAX_CHUNK
+        )
+        let ps = stream.progressSender()
+        try stream.progress(1.0000001, message: "a hair past")
+        try stream.progress(1.7, message: "past the end")
+        try stream.progress(-0.5, message: "")
+        try ps.progress(.infinity, message: "unbounded")
+        try ps.progress(0.25, message: "a quarter")
+        let three: Int = try await stream.runWithKeepalive(progress: 7, message: "loading") { 3 }
+        XCTAssertEqual(three, 3)
+
+        for refuse in [
+            { try stream.progress(.nan, message: "nothing") },
+            { try ps.progress(.nan, message: "nothing") },
+        ] as [() throws -> Void] {
+            XCTAssertThrowsError(try refuse()) { error in
+                guard case CartridgeRuntimeError.handlerError(let detail) = error else {
+                    return XCTFail("expected a handler error, got \(error)")
+                }
+                XCTAssertTrue(detail.contains("progress of NaN"), detail)
+            }
+        }
+        do {
+            let _: Void = try await stream.runWithKeepalive(progress: .nan, message: "loading") {}
+            XCTFail("a NaN keepalive progress must be refused")
+        } catch CartridgeRuntimeError.handlerError(let detail) {
+            XCTAssertTrue(detail.contains("progress of NaN"), detail)
+        }
+
+        let sent = try captured.frames.filter { $0.frameType == .log }.map { try $0.logRecord() }
+        XCTAssertEqual(sent, [
+            .progress(progress: 1, message: "a hair past"),
+            .progress(progress: 1, message: "past the end"),
+            .progress(progress: 0, message: ""),
+            .progress(progress: 1, message: "unbounded"),
+            .progress(progress: 0.25, message: "a quarter"),
+        ], "each value is sent clamped, and a refused one never")
     }
 }

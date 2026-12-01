@@ -443,31 +443,17 @@ public final class PeerResponse: @unchecked Sendable {
                 // for — but what went wrong on it went wrong in the response.
                 _ = try item.get()
             case .log(let frame):
-                guard let level = frame.logLevel else {
-                    throw StreamError.protocolError("peer LOG missing required text level")
+                let record: LogRecord
+                do {
+                    record = try frame.logRecord()
+                } catch FrameError.protocolError(let detail) {
+                    throw StreamError.protocolError("the peer sent \(detail)")
                 }
-                guard let message = frame.logMessage else {
-                    throw StreamError.protocolError("peer LOG missing required text message")
-                }
-                if level == "progress" {
-                    guard let progress = frame.logProgress else {
-                        // Carry the evidence: "absent" and "a text value" are
-                        // different defects in the PEER, and an error that
-                        // cannot tell them apart forces whoever reads it to
-                        // reproduce the failure to learn which.
-                        throw StreamError.protocolError(
-                            "peer progress LOG has no numeric progress — the `progress` slot is "
-                                + "\(frame.logProgressSlotDescription) "
-                                + "(level is \"progress\", so a number is required)"
-                        )
-                    }
-                    output.progress(
-                        progressBase + min(max(progress, 0.0), 1.0) * progressWeight,
-                        message: message
-                    )
-                } else {
-                    let attributionClass = try frame.attributionClass()
-                    let argUrn = try frame.attributionArgUrn()
+                switch record {
+                case .progress(let progress, let message):
+                    // logRecord holds the value within [0, 1].
+                    try output.progress(progressBase + progress * progressWeight, message: message)
+                case .diagnostic(let level, let message, let attributionClass, let argUrn):
                     output.log(
                         level: level,
                         attributionClass: attributionClass,
@@ -1372,9 +1358,11 @@ public final class OutputStream: @unchecked Sendable {
         log(level: level, attributionClass: attributionClass, message: message, argUrn: argUrn)
     }
 
-    /// Emit a progress update (0.0–1.0) with a human-readable status message.
-    public func progress(_ progress: Float, message: String) {
-        var frame = Frame.progress(id: requestId, progress: progress, message: message)
+    /// Emit a progress update with a human-readable status message, which may
+    /// be empty. The value is clamped to [0, 1]; NaN is refused, naming it,
+    /// and nothing is sent.
+    public func progress(_ progress: Float, message: String) throws {
+        var frame = Frame.progress(id: requestId, progress: try wireProgress(progress), message: message)
         frame.routingId = routingId
         try? sender.send(frame)
     }
@@ -1387,12 +1375,17 @@ public final class OutputStream: @unchecked Sendable {
     /// This method spawns a background Task that re-emits the given progress value
     /// every 5 seconds, keeping the timeout reset. The keepalive Task is cancelled when
     /// the operation completes.
+    ///
+    /// Each keepalive reports `progressValue`, clamped to [0, 1]; a NaN is
+    /// refused before `operation` runs.
     public func runWithKeepalive<T>(progress progressValue: Float, message: String, operation: () async throws -> T) async throws -> T {
+        let progressValue = try wireProgress(progressValue)
         let keepalive = Task { [self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(KEEPALIVE_INTERVAL_SECONDS))
                 if !Task.isCancelled {
-                    self.progress(progressValue, message: message)
+                    // Already clamped and checked: it cannot be refused.
+                    try? self.progress(progressValue, message: message)
                 }
             }
         }
@@ -1507,6 +1500,19 @@ public final class OutputStream: @unchecked Sendable {
 /// threads or `Task` closures.
 ///
 /// Use `OutputStream.progressSender()` to create one.
+/// The progress value a sender puts on a progress LOG: `progress` clamped to
+/// [0, 1], as a handler's own arithmetic can land a hair outside it. NaN is
+/// refused: it is no amount of progress, and a receiver refuses it. Mirrors the
+/// reference's `wire_progress`.
+func wireProgress(_ progress: Float) throws -> Float {
+    guard !progress.isNaN else {
+        throw CartridgeRuntimeError.handlerError(
+            "the handler reported a progress of NaN: progress is a number within [0, 1]"
+        )
+    }
+    return min(max(progress, 0), 1)
+}
+
 public final class ProgressSender: @unchecked Sendable {
     private let sender: any FrameSender
     private let requestId: MessageId
@@ -1518,9 +1524,11 @@ public final class ProgressSender: @unchecked Sendable {
         self.routingId = routingId
     }
 
-    /// Emit a progress update (0.0–1.0) with a human-readable status message.
-    public func progress(_ progress: Float, message: String) {
-        var frame = Frame.progress(id: requestId, progress: progress, message: message)
+    /// Emit a progress update with a human-readable status message, which may
+    /// be empty. The value is clamped to [0, 1]; NaN is refused, naming it,
+    /// and nothing is sent.
+    public func progress(_ progress: Float, message: String) throws {
+        var frame = Frame.progress(id: requestId, progress: try wireProgress(progress), message: message)
         frame.routingId = routingId
         try? sender.send(frame)
     }

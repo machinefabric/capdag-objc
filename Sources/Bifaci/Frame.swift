@@ -210,6 +210,19 @@ public struct Limits: Sendable {
     }
 }
 
+/// What a LOG frame says, read by its wire contract: a progress LOG, or an
+/// attributed diagnostic. Every receiver reads a LOG through
+/// `Frame.logRecord()`, so each holds a LOG to the same contract. Mirrors the
+/// reference's `LogRecord`.
+public enum LogRecord: Equatable {
+    /// Level "progress": the value the frame carries, within [0, 1], and its
+    /// message, empty when the frame carries none.
+    case progress(progress: Float, message: String)
+    /// Any other level: what the source said, at that level, and whose problem
+    /// it declared it to be.
+    case diagnostic(level: String, message: String, attributionClass: AttributionClass, argUrn: String?)
+}
+
 /// A CBOR protocol frame
 public struct Frame: @unchecked Sendable {
     /// Protocol version (always CBOR_PROTOCOL_VERSION)
@@ -815,7 +828,83 @@ public struct Frame: @unchecked Sendable {
         case .float(let f): return f
         case .double(let d): return Float(d)
         case .half(let h): return h
+        case .unsignedInt(let u): return Float(u)
+        case .negativeInt(let n): return -1 - Float(n)
         default: return nil
+        }
+    }
+
+    /// Read this LOG frame by its wire contract. A progress LOG carries a
+    /// numeric `progress` value within [0, 1] and no attribution, and its
+    /// message may be empty or absent (read as empty). Any other LOG carries a
+    /// non-empty level and message, the attribution `attributionClass()` and
+    /// `attributionArgUrn()` read, and no `progress` value. A frame that
+    /// breaks the contract throws a protocol error that names the field, as
+    /// "a ... LOG ...", for the receiver to name who sent it. Mirrors the
+    /// reference's `Frame::log_record`.
+    public func logRecord() throws -> LogRecord {
+        guard frameType == .log else {
+            throw FrameError.protocolError("a \(frameType) frame, which is not a LOG")
+        }
+        let meta = self.meta ?? [:]
+        guard let level = logLevel else {
+            throw FrameError.protocolError("a LOG frame with no text level")
+        }
+        guard !level.isEmpty else {
+            throw FrameError.protocolError("a LOG frame whose level is empty")
+        }
+        let message = meta["message"]
+        if level == "progress" {
+            guard let progress = logProgress else {
+                throw FrameError.protocolError(
+                    "a progress LOG whose `progress` value is \(logProgressSlotDescription) "
+                        + "— level is \"progress\", so a numeric value is required"
+                )
+            }
+            guard progress >= 0, progress <= 1 else {
+                let shown = progress.isNaN ? "NaN" : "\(progress)"
+                throw FrameError.protocolError(
+                    "a progress LOG whose `progress` value is \(shown), outside [0, 1]"
+                )
+            }
+            for key in ["attribution_class", "arg_urn"] where meta[key] != nil {
+                throw FrameError.protocolError(
+                    "a progress LOG that carries `\(key)`: progress is never attributed"
+                )
+            }
+            switch message {
+            case nil:
+                return .progress(progress: progress, message: "")
+            case .utf8String(let text)?:
+                return .progress(progress: progress, message: text)
+            default:
+                throw FrameError.protocolError(
+                    "a progress LOG whose message is not text: a progress LOG's message is text, or absent"
+                )
+            }
+        }
+        guard case .utf8String(let text)? = message else {
+            throw FrameError.protocolError("a LOG at level '\(level)' with no text message")
+        }
+        guard !text.isEmpty else {
+            throw FrameError.protocolError("a LOG at level '\(level)' whose message is empty")
+        }
+        guard meta["progress"] == nil else {
+            throw FrameError.protocolError(
+                "a LOG at level '\(level)' that carries a `progress` value: only a progress LOG does"
+            )
+        }
+        do {
+            return .diagnostic(
+                level: level,
+                message: text,
+                attributionClass: try attributionClass(),
+                argUrn: try attributionArgUrn()
+            )
+        } catch FrameError.protocolError(let detail) {
+            throw FrameError.protocolError(
+                "a LOG at level '\(level)' with no valid attribution: \(detail)"
+            )
         }
     }
 

@@ -416,7 +416,7 @@ final class ProtocolRuntimeTests: XCTestCase {
         XCTAssertFalse(finished.get(), "data sender must be stalled")
 
         // Progress still flows — uncredited (L14).
-        output.progress(0.5, message: "still alive")
+        try output.progress(0.5, message: "still alive")
         let sawProgress = sender.snapshot().contains {
             $0.frameType == .log && $0.logProgress == 0.5
         }

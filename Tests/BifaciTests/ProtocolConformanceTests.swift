@@ -628,7 +628,7 @@ final class ProtocolConformanceTests: XCTestCase {
         )
         try output.start(isSequence: false)
         try await output.write(Data(repeating: 7, count: 10))
-        output.progress(0.5, message: "halfway")
+        try output.progress(0.5, message: "halfway")
         try await output.close()
 
         // The handler's END, then what a detached sender does: frames that
