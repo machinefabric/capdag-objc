@@ -20,8 +20,63 @@ NSString * const CSValidationErrorCapUrnKey = @"CSValidationErrorCapUrnKey";
 NSString * const CSValidationErrorArgumentNameKey = @"CSValidationErrorArgumentNameKey";
 NSString * const CSValidationErrorValidationRuleKey = @"CSValidationErrorValidationRuleKey";
 NSString * const CSValidationErrorActualValueKey = @"CSValidationErrorActualValueKey";
-NSString * const CSValidationErrorActualTypeKey = @"CSValidationErrorActualTypeKey";
-NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedTypeKey";
+NSString * const CSValidationErrorExpectedMediaUrnKey = @"CSValidationErrorExpectedMediaUrnKey";
+NSString * const CSValidationErrorRefusalsKey = @"CSValidationErrorRefusalsKey";
+
+@implementation CSMediaDefRefusal
+
+- (instancetype)initWithMediaUrn:(NSString *)mediaUrn
+                    schemaErrors:(nullable NSArray<NSString *> *)schemaErrors
+                  validationRule:(nullable NSString *)validationRule {
+    self = [super init];
+    if (self) {
+        _mediaUrn = [mediaUrn copy];
+        _schemaErrors = [schemaErrors copy];
+        _validationRule = [validationRule copy];
+    }
+    return self;
+}
+
++ (instancetype)schemaRefusalOfMediaUrn:(NSString *)mediaUrn schemaErrors:(NSArray<NSString *> *)schemaErrors {
+    return [[self alloc] initWithMediaUrn:mediaUrn schemaErrors:schemaErrors validationRule:nil];
+}
+
++ (instancetype)ruleRefusalOfMediaUrn:(NSString *)mediaUrn validationRule:(NSString *)validationRule {
+    return [[self alloc] initWithMediaUrn:mediaUrn schemaErrors:nil validationRule:validationRule];
+}
+
+- (NSString *)description {
+    if (self.schemaErrors) {
+        return [NSString stringWithFormat:@"media def '%@' schema: %@",
+                self.mediaUrn, [self.schemaErrors componentsJoinedByString:@", "]];
+    }
+    return [NSString stringWithFormat:@"media def '%@' rule '%@'", self.mediaUrn, self.validationRule];
+}
+
+@end
+
+/// Each refusal's description, joined by "; ".
+static NSString *CSJoinedRefusals(NSArray<CSMediaDefRefusal *> *refusals) {
+    NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:refusals.count];
+    for (CSMediaDefRefusal *refusal in refusals) {
+        [texts addObject:refusal.description];
+    }
+    return [texts componentsJoinedByString:@"; "];
+}
+
+/// A value as a refusal writes it: its JSON when it has one, else its
+/// description (bytes have no JSON).
+static NSString *CSValueText(id value) {
+    if (value != nil && [NSJSONSerialization isValidJSONObject:@[value]]) {
+        NSData *json = [NSJSONSerialization dataWithJSONObject:value
+                                                       options:NSJSONWritingFragmentsAllowed | NSJSONWritingWithoutEscapingSlashes
+                                                         error:nil];
+        if (json) {
+            return [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+        }
+    }
+    return [value description];
+}
 
 @implementation CSValidationError
 
@@ -30,8 +85,8 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
 @synthesize argumentName = _argumentName;
 @synthesize validationRule = _validationRule;
 @synthesize actualValue = _actualValue;
-@synthesize actualType = _actualType;
-@synthesize expectedType = _expectedType;
+@synthesize expectedMediaUrn = _expectedMediaUrn;
+@synthesize refusals = _refusals;
 
 - (instancetype)initWithType:(CSValidationErrorType)type
                 capUrn:(NSString *)capUrn
@@ -44,8 +99,8 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
         _argumentName = [userInfo[CSValidationErrorArgumentNameKey] copy];
         _validationRule = [userInfo[CSValidationErrorValidationRuleKey] copy];
         _actualValue = userInfo[CSValidationErrorActualValueKey];
-        _actualType = [userInfo[CSValidationErrorActualTypeKey] copy];
-        _expectedType = [userInfo[CSValidationErrorExpectedTypeKey] copy];
+        _expectedMediaUrn = [userInfo[CSValidationErrorExpectedMediaUrnKey] copy];
+        _refusals = [userInfo[CSValidationErrorRefusalsKey] copy];
     }
     return self;
 }
@@ -82,20 +137,21 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
 
 + (instancetype)invalidArgumentTypeError:(NSString *)capUrn
                             argumentName:(NSString *)argumentName
-                            expectedType:(NSString *)expectedType
-                              actualType:(NSString *)actualType
-                             actualValue:(id)actualValue {
-    NSString *description = [NSString stringWithFormat:@"Cap '%@' argument '%@' expects type '%@' but received '%@' with value: %@",
-                            capUrn, argumentName, expectedType, actualType, actualValue];
+                        expectedMediaUrn:(NSString *)expectedMediaUrn
+                             actualValue:(id)actualValue
+                                refusals:(NSArray<CSMediaDefRefusal *> *)refusals {
+    NSString *description = [NSString stringWithFormat:
+        @"Cap '%@' argument '%@' expects media '%@', and the value %@ is a value of none of its definitions: %@",
+        capUrn, argumentName, expectedMediaUrn, CSValueText(actualValue), CSJoinedRefusals(refusals)];
     return [[self alloc] initWithType:CSValidationErrorTypeInvalidArgumentType
                          capUrn:capUrn
                           description:description
                              userInfo:@{
                                  NSLocalizedDescriptionKey: description,
                                  CSValidationErrorArgumentNameKey: argumentName,
-                                 CSValidationErrorExpectedTypeKey: expectedType,
-                                 CSValidationErrorActualTypeKey: actualType,
-                                 CSValidationErrorActualValueKey: actualValue ?: [NSNull null]
+                                 CSValidationErrorExpectedMediaUrnKey: expectedMediaUrn,
+                                 CSValidationErrorActualValueKey: actualValue ?: [NSNull null],
+                                 CSValidationErrorRefusalsKey: [refusals copy]
                              }];
 }
 
@@ -116,38 +172,21 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
                              }];
 }
 
-+ (instancetype)mediaDefValidationFailedError:(NSString *)capUrn
-                                  argumentName:(NSString *)argumentName
-                                      mediaUrn:(NSString *)mediaUrn
-                                validationRule:(NSString *)validationRule
-                                   actualValue:(id)actualValue {
-    NSString *description = [NSString stringWithFormat:@"Cap '%@' argument '%@' failed media def '%@' validation rule '%@' with value: %@",
-                            capUrn, argumentName, mediaUrn, validationRule, actualValue];
-    return [[self alloc] initWithType:CSValidationErrorTypeMediaDefValidationFailed
-                         capUrn:capUrn
-                          description:description
-                             userInfo:@{
-                                 NSLocalizedDescriptionKey: description,
-                                 CSValidationErrorArgumentNameKey: argumentName,
-                                 CSValidationErrorValidationRuleKey: validationRule,
-                                 CSValidationErrorActualValueKey: actualValue ?: [NSNull null]
-                             }];
-}
-
 + (instancetype)invalidOutputTypeError:(NSString *)capUrn
-                          expectedType:(NSString *)expectedType
-                            actualType:(NSString *)actualType
-                           actualValue:(id)actualValue {
-    NSString *description = [NSString stringWithFormat:@"Cap '%@' output expects type '%@' but received '%@' with value: %@",
-                            capUrn, expectedType, actualType, actualValue];
+                      expectedMediaUrn:(NSString *)expectedMediaUrn
+                           actualValue:(id)actualValue
+                              refusals:(NSArray<CSMediaDefRefusal *> *)refusals {
+    NSString *description = [NSString stringWithFormat:
+        @"Cap '%@' output expects media '%@', and the value %@ is a value of none of its definitions: %@",
+        capUrn, expectedMediaUrn, CSValueText(actualValue), CSJoinedRefusals(refusals)];
     return [[self alloc] initWithType:CSValidationErrorTypeInvalidOutputType
                          capUrn:capUrn
                           description:description
                              userInfo:@{
                                  NSLocalizedDescriptionKey: description,
-                                 CSValidationErrorExpectedTypeKey: expectedType,
-                                 CSValidationErrorActualTypeKey: actualType,
-                                 CSValidationErrorActualValueKey: actualValue ?: [NSNull null]
+                                 CSValidationErrorExpectedMediaUrnKey: expectedMediaUrn,
+                                 CSValidationErrorActualValueKey: actualValue ?: [NSNull null],
+                                 CSValidationErrorRefusalsKey: [refusals copy]
                              }];
 }
 
@@ -157,22 +196,6 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
     NSString *description = [NSString stringWithFormat:@"Cap '%@' output failed validation rule '%@' with value: %@",
                             capUrn, validationRule, actualValue];
     return [[self alloc] initWithType:CSValidationErrorTypeOutputValidationFailed
-                         capUrn:capUrn
-                          description:description
-                             userInfo:@{
-                                 NSLocalizedDescriptionKey: description,
-                                 CSValidationErrorValidationRuleKey: validationRule,
-                                 CSValidationErrorActualValueKey: actualValue ?: [NSNull null]
-                             }];
-}
-
-+ (instancetype)outputMediaDefValidationFailedError:(NSString *)capUrn
-                                            mediaUrn:(NSString *)mediaUrn
-                                      validationRule:(NSString *)validationRule
-                                         actualValue:(id)actualValue {
-    NSString *description = [NSString stringWithFormat:@"Cap '%@' output failed media def '%@' validation rule '%@' with value: %@",
-                            capUrn, mediaUrn, validationRule, actualValue];
-    return [[self alloc] initWithType:CSValidationErrorTypeOutputMediaDefValidationFailed
                          capUrn:capUrn
                           description:description
                              userInfo:@{
@@ -231,24 +254,217 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
 
 @end
 
+// MARK: - Holding a value to the definitions of a media URN
+
+/// The JSON type a value is, as a refusal names what was received.
+static NSString *CSJsonTypeName(id value) {
+    if ([value isKindOfClass:[NSNull class]]) {
+        return @"null";
+    } else if ([value isKindOfClass:[NSNumber class]]) {
+        NSNumber *num = (NSNumber *)value;
+        if (CFGetTypeID((__bridge CFTypeRef)num) == CFBooleanGetTypeID()) {
+            return @"boolean";
+        } else if (!CFNumberIsFloatType((__bridge CFNumberRef)num)) {
+            return @"integer";
+        } else {
+            return @"number";
+        }
+    } else if ([value isKindOfClass:[NSString class]]) {
+        return @"string";
+    } else if ([value isKindOfClass:[NSArray class]]) {
+        return @"array";
+    } else if ([value isKindOfClass:[NSDictionary class]]) {
+        return @"object";
+    } else {
+        return NSStringFromClass([value class]);
+    }
+}
+
+/// What the type `definition` names refuses of `value`: the JSON type its
+/// profile names, and, for a definition that declares no encoding, a string or
+/// bytes. Empty when the value has that type.
+static NSArray<NSString *> *CSTypeErrors(CSMediaDef *definition, id value) {
+    NSString *profile = definition.profile;
+    BOOL typeMatches = YES;
+    NSString *expectedType = nil;
+
+    if (profile) {
+        if ([profile containsString:@"/schema/str"] && ![profile containsString:@"-array"]) {
+            typeMatches = [value isKindOfClass:[NSString class]];
+            expectedType = @"string";
+        } else if ([profile containsString:@"/schema/int"] && ![profile containsString:@"-array"]) {
+            if ([value isKindOfClass:[NSNumber class]]) {
+                NSNumber *num = (NSNumber *)value;
+                typeMatches = !CFNumberIsFloatType((__bridge CFNumberRef)num) &&
+                              CFGetTypeID((__bridge CFTypeRef)num) != CFBooleanGetTypeID();
+            } else {
+                typeMatches = NO;
+            }
+            expectedType = @"integer";
+        } else if ([profile containsString:@"/schema/num"] && ![profile containsString:@"-array"]) {
+            typeMatches = [value isKindOfClass:[NSNumber class]];
+            expectedType = @"number";
+        } else if ([profile containsString:@"/schema/bool"] && ![profile containsString:@"-array"]) {
+            typeMatches = [value isKindOfClass:[NSNumber class]] &&
+                          CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
+            expectedType = @"boolean";
+        } else if ([profile containsString:@"/schema/obj"] && ![profile containsString:@"-array"]) {
+            typeMatches = [value isKindOfClass:[NSDictionary class]];
+            expectedType = @"object";
+        } else if ([profile containsString:@"-array"]) {
+            typeMatches = [value isKindOfClass:[NSArray class]];
+            expectedType = @"array";
+        }
+    }
+
+    // A definition that declares no encoding (no enc=) is bytes, not text.
+    if (!CSMediaUrnHasEncoding(definition.mediaUrn)) {
+        typeMatches = [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSData class]];
+        expectedType = @"binary";
+    }
+
+    if (typeMatches) return @[];
+    return @[[NSString stringWithFormat:@"expects %@ but received %@", expectedType, CSJsonTypeName(value)]];
+}
+
+/// The rule of `validation` that `value` breaks: YES with *rule nil when it
+/// keeps them all, YES with *rule naming the one it breaks, and NO with
+/// *issue when a rule is malformed (a pattern that does not compile, a
+/// signature that cannot be read). Numeric rules hold numbers, and length,
+/// pattern and allowed values hold strings. Mirrors Rust
+/// `MediaValidation::violation`.
+static BOOL CSMediaValidationViolation(CSMediaValidation *validation,
+                                       id value,
+                                       NSString *_Nullable *_Nonnull rule,
+                                       NSString *_Nullable *_Nonnull issue) {
+    *rule = nil;
+    *issue = nil;
+    NSNumber *number = [value isKindOfClass:[NSNumber class]] ? (NSNumber *)value : nil;
+    NSString *text = [value isKindOfClass:[NSString class]] ? (NSString *)value : nil;
+
+    if (validation.min && number && [number doubleValue] < [validation.min doubleValue]) {
+        *rule = [NSString stringWithFormat:@"minimum value %@", validation.min];
+        return YES;
+    }
+    if (validation.max && number && [number doubleValue] > [validation.max doubleValue]) {
+        *rule = [NSString stringWithFormat:@"maximum value %@", validation.max];
+        return YES;
+    }
+    if (validation.minLength && text && (NSInteger)text.length < [validation.minLength integerValue]) {
+        *rule = [NSString stringWithFormat:@"minimum length %@", validation.minLength];
+        return YES;
+    }
+    if (validation.maxLength && text && (NSInteger)text.length > [validation.maxLength integerValue]) {
+        *rule = [NSString stringWithFormat:@"maximum length %@", validation.maxLength];
+        return YES;
+    }
+    if (validation.pattern && text) {
+        NSError *regexError = nil;
+        NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:validation.pattern
+                                                                               options:0
+                                                                                 error:&regexError];
+        if (!regex) {
+            *issue = [NSString stringWithFormat:@"Invalid regex pattern '%@': %@",
+                      validation.pattern, regexError.localizedDescription];
+            return NO;
+        }
+        if ([regex firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] == nil) {
+            *rule = [NSString stringWithFormat:@"pattern '%@'", validation.pattern];
+            return YES;
+        }
+    }
+    if (validation.allowedValues.count > 0 && text && ![validation.allowedValues containsObject:text]) {
+        *rule = [NSString stringWithFormat:@"allowed values: %@", validation.allowedValues];
+        return YES;
+    }
+    // A byte signature holds a string by its UTF-8 bytes; no other value bears one.
+    if (validation.signature) {
+        NSString *failure = nil;
+        NSData *expected = CSByteSignatureBytes(validation.signature, &failure);
+        if (!expected) {
+            *issue = failure;
+            return NO;
+        }
+        BOOL held = text && CSByteSignatureHeldBy(validation.signature, expected, [text dataUsingEncoding:NSUTF8StringEncoding]);
+        if (!held) {
+            *rule = CSByteSignatureDescription(validation.signature);
+            return YES;
+        }
+    }
+    return YES;
+}
+
+/// Why `definition` refuses `value`: YES with *refusal nil when it takes it,
+/// YES with *refusal when it does not. The value is held to the type the
+/// definition names (CSTypeErrors) and its JSON schema, then to its
+/// validation rules; a definition with none of them takes every value. NO
+/// with an InvalidCapSchema error naming the definition when one of its rules
+/// is malformed.
+static BOOL CSDefinitionRefusal(NSString *capUrn,
+                                CSMediaDef *definition,
+                                id value,
+                                CSMediaDefRefusal *_Nullable *_Nonnull refusal,
+                                NSError **error) {
+    *refusal = nil;
+    NSMutableArray<NSString *> *schemaErrors = [NSMutableArray arrayWithArray:CSTypeErrors(definition, value)];
+    if (definition.schema) {
+        [schemaErrors addObjectsFromArray:[[CSJSONSchemaValidator validator] schemaErrorsOfValue:value
+                                                                                         schema:definition.schema]];
+    }
+    if (schemaErrors.count > 0) {
+        *refusal = [CSMediaDefRefusal schemaRefusalOfMediaUrn:definition.mediaUrn schemaErrors:schemaErrors];
+        return YES;
+    }
+    if (!definition.validation) return YES;
+    // The decision is the media definition's (CSMediaValidationViolation).
+    NSString *rule = nil;
+    NSString *issue = nil;
+    if (!CSMediaValidationViolation(definition.validation, value, &rule, &issue)) {
+        if (error) {
+            *error = [CSValidationError invalidCapSchemaError:capUrn
+                                                        issue:[NSString stringWithFormat:@"%@ in media def '%@'",
+                                                               issue, definition.mediaUrn]];
+        }
+        return NO;
+    }
+    if (rule) {
+        *refusal = [CSMediaDefRefusal ruleRefusalOfMediaUrn:definition.mediaUrn validationRule:rule];
+    }
+    return YES;
+}
+
+/// Each definition's refusal of `value`, when every one of `definitions`
+/// refuses it: YES with *refusals nil when one takes it, YES with *refusals,
+/// one for every definition, when none does. Every definition is judged, so a
+/// definition whose rules are malformed fails the call (NO, InvalidCapSchema
+/// naming it) whichever definition takes the value.
+static BOOL CSRefusalsOfEveryDefinition(NSString *capUrn,
+                                        NSArray<CSMediaDef *> *definitions,
+                                        id value,
+                                        NSArray<CSMediaDefRefusal *> *_Nullable *_Nonnull refusals,
+                                        NSError **error) {
+    *refusals = nil;
+    NSMutableArray<CSMediaDefRefusal *> *every = [NSMutableArray arrayWithCapacity:definitions.count];
+    BOOL taken = NO;
+    for (CSMediaDef *definition in definitions) {
+        CSMediaDefRefusal *refusal = nil;
+        if (!CSDefinitionRefusal(capUrn, definition, value, &refusal, error)) return NO;
+        if (refusal) {
+            [every addObject:refusal];
+        } else {
+            taken = YES;
+        }
+    }
+    if (!taken) *refusals = every;
+    return YES;
+}
+
 // Internal helper functions
 @interface CSInputValidator ()
-+ (NSString *)getJsonTypeName:(id)value;
-+ (NSNumber *)getNumericValue:(id)value;
 + (BOOL)validateSingleArgument:(CSCapArg *)argDef
                          value:(id)value
                            cap:(CSCap *)cap
                       registry:(CSFabricRegistry *)registry
-                         error:(NSError **)error;
-+ (BOOL)validateArgumentType:(CSCapArg *)argDef
-                       value:(id)value
-                         cap:(CSCap *)cap
-                    registry:(CSFabricRegistry *)registry
-                       error:(NSError **)error;
-+ (BOOL)validateMediaDefRules:(CSCapArg *)argDef
-                     mediaDef:(CSMediaDef *)mediaDef
-                         value:(id)value
-                           cap:(CSCap *)cap
                          error:(NSError **)error;
 @end
 
@@ -321,317 +537,39 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
     return [self validateArguments:namedArguments cap:cap registry:registry error:error];
 }
 
+/// Hold `value` to the argument's media URN: the URN resolves to the
+/// definition of each shape of its base, and the value is the argument's when
+/// some one of them takes it (CSRefusalsOfEveryDefinition). A value none
+/// takes is refused once, with each definition's refusal.
 + (BOOL)validateSingleArgument:(CSCapArg *)argDef
                          value:(id)value
                            cap:(CSCap *)cap
                       registry:(CSFabricRegistry *)registry
                          error:(NSError **)error {
-    // Resolve mediaDef first - needed for type validation and media def validation
-    CSMediaDef *mediaDef = nil;
-    if (argDef.mediaUrn) {
-        NSError *resolveError = nil;
-        mediaDef = CSResolveMediaUrn(argDef.mediaUrn, registry, &resolveError);
-        if (!mediaDef) {
-            // FAIL HARD on unresolvable spec ID
-            if (error) {
-                NSString *capUrn = [cap urnString];
-                *error = [CSValidationError invalidCapSchemaError:capUrn
-                                                            issue:[NSString stringWithFormat:@"Cannot resolve spec ID '%@' for argument '%@': %@",
-                                                                   argDef.mediaUrn, argDef.mediaUrn, resolveError.localizedDescription]];
-            }
-            return NO;
-        }
-    }
-
-    // Type validation
-    if (![self validateArgumentType:argDef value:value cap:cap registry:registry error:error]) {
-        return NO;
-    }
-
-    // Media def validation rules (inherent to the semantic type)
-    if (mediaDef && mediaDef.validation) {
-        if (![self validateMediaDefRules:argDef mediaDef:mediaDef value:value cap:cap error:error]) {
-            return NO;
-        }
-    }
-
-    // Schema validation
-    if (mediaDef && mediaDef.schema) {
-        CSJSONSchemaValidator *schemaValidator = [CSJSONSchemaValidator validator];
-        NSError *schemaError = nil;
-
-        if (![schemaValidator validateArgument:argDef withValue:value registry:registry error:&schemaError]) {
-            if (error) {
-                NSString *capUrn = [cap urnString];
-                *error = [CSValidationError schemaValidationFailedError:capUrn
-                                                           argumentName:argDef.mediaUrn
-                                                        underlyingError:schemaError];
-            }
-            return NO;
-        }
-    }
-
-    return YES;
-}
-
-+ (BOOL)validateArgumentType:(CSCapArg *)argDef
-                       value:(id)value
-                         cap:(CSCap *)cap
-                    registry:(CSFabricRegistry *)registry
-                       error:(NSError **)error {
     NSString *capUrn = [cap urnString];
-    NSString *actualType = [self getJsonTypeName:value];
-
-    // If no mediaDef, skip type validation
-    if (!argDef.mediaUrn) {
-        return YES;
-    }
-
-    // Resolve mediaDef to determine expected type
     NSError *resolveError = nil;
-    CSMediaDef *mediaDef = CSResolveMediaUrn(argDef.mediaUrn, registry, &resolveError);
-    if (!mediaDef) {
-        // FAIL HARD on unresolvable spec ID
+    NSArray<CSMediaDef *> *definitions = CSResolveMediaUrn(argDef.mediaUrn, registry, &resolveError);
+    if (!definitions) {
         if (error) {
             *error = [CSValidationError invalidCapSchemaError:capUrn
-                                                        issue:[NSString stringWithFormat:@"Cannot resolve spec ID '%@' for argument '%@': %@",
-                                                               argDef.mediaUrn, argDef.mediaUrn, resolveError.localizedDescription]];
+                                                        issue:[NSString stringWithFormat:@"Cannot resolve the media URN '%@' of argument '%@': %@",
+                                                               argDef.mediaUrn, argDef.name, resolveError.localizedDescription]];
         }
         return NO;
     }
-
-    // Determine expected type from profile
-    NSString *profile = mediaDef.profile;
-    BOOL typeMatches = YES;
-    NSString *expectedType = argDef.mediaUrn;
-
-    if (profile) {
-        if ([profile containsString:@"/schema/str"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSString class]];
-            expectedType = @"string";
-        } else if ([profile containsString:@"/schema/int"] && ![profile containsString:@"-array"]) {
-            if ([value isKindOfClass:[NSNumber class]]) {
-                NSNumber *num = (NSNumber *)value;
-                typeMatches = !CFNumberIsFloatType((__bridge CFNumberRef)num) &&
-                              CFGetTypeID((__bridge CFTypeRef)num) != CFBooleanGetTypeID();
-            } else {
-                typeMatches = NO;
-            }
-            expectedType = @"integer";
-        } else if ([profile containsString:@"/schema/num"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSNumber class]];
-            expectedType = @"number";
-        } else if ([profile containsString:@"/schema/bool"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSNumber class]] &&
-                          CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
-            expectedType = @"boolean";
-        } else if ([profile containsString:@"/schema/obj"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSDictionary class]];
-            expectedType = @"object";
-        } else if ([profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSArray class]];
-            expectedType = @"array";
-        }
+    NSArray<CSMediaDefRefusal *> *refusals = nil;
+    if (!CSRefusalsOfEveryDefinition(capUrn, definitions, value, &refusals, error)) return NO;
+    if (!refusals) return YES;
+    if (error) {
+        *error = [CSValidationError invalidArgumentTypeError:capUrn
+                                                argumentName:argDef.mediaUrn
+                                            expectedMediaUrn:argDef.mediaUrn
+                                                 actualValue:value
+                                                    refusals:refusals];
     }
-
-    // Check for binary based on media type (no enc= ⇒ not text-representable)
-    if (!CSMediaUrnHasEncoding(mediaDef.mediaUrn)) {
-        typeMatches = [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSData class]];
-        expectedType = @"binary";
-    }
-
-    if (!typeMatches) {
-        if (error) {
-            *error = [CSValidationError invalidArgumentTypeError:capUrn
-                                                    argumentName:argDef.mediaUrn
-                                                    expectedType:expectedType
-                                                      actualType:actualType
-                                                     actualValue:value];
-        }
-        return NO;
-    }
-
-    return YES;
+    return NO;
 }
 
-+ (BOOL)validateMediaDefRules:(CSCapArg *)argDef
-                     mediaDef:(CSMediaDef *)mediaDef
-                         value:(id)value
-                           cap:(CSCap *)cap
-                         error:(NSError **)error {
-    NSString *capUrn = [cap urnString];
-    CSMediaValidation *validation = mediaDef.validation;
-    NSString *mediaUrn = mediaDef.mediaUrn ?: argDef.mediaUrn;
-
-    if (!validation) {
-        return YES;
-    }
-
-    // Numeric validation
-    if (validation.min) {
-        NSNumber *numValue = [self getNumericValue:value];
-        if (numValue && [numValue doubleValue] < [validation.min doubleValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"minimum value %@", validation.min];
-                *error = [CSValidationError mediaDefValidationFailedError:capUrn
-                                                              argumentName:argDef.mediaUrn
-                                                                  mediaUrn:mediaUrn
-                                                            validationRule:rule
-                                                               actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    if (validation.max) {
-        NSNumber *numValue = [self getNumericValue:value];
-        if (numValue && [numValue doubleValue] > [validation.max doubleValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"maximum value %@", validation.max];
-                *error = [CSValidationError mediaDefValidationFailedError:capUrn
-                                                              argumentName:argDef.mediaUrn
-                                                                  mediaUrn:mediaUrn
-                                                            validationRule:rule
-                                                               actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    // String length validation
-    if (validation.minLength && [value isKindOfClass:[NSString class]]) {
-        NSString *stringValue = (NSString *)value;
-        if (stringValue.length < [validation.minLength integerValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"minimum length %@", validation.minLength];
-                *error = [CSValidationError mediaDefValidationFailedError:capUrn
-                                                              argumentName:argDef.mediaUrn
-                                                                  mediaUrn:mediaUrn
-                                                            validationRule:rule
-                                                               actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    if (validation.maxLength && [value isKindOfClass:[NSString class]]) {
-        NSString *stringValue = (NSString *)value;
-        if (stringValue.length > [validation.maxLength integerValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"maximum length %@", validation.maxLength];
-                *error = [CSValidationError mediaDefValidationFailedError:capUrn
-                                                              argumentName:argDef.mediaUrn
-                                                                  mediaUrn:mediaUrn
-                                                            validationRule:rule
-                                                               actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    // Pattern validation
-    if (validation.pattern && [value isKindOfClass:[NSString class]]) {
-        NSString *stringValue = (NSString *)value;
-        NSError *regexError = nil;
-        NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:validation.pattern
-                                                                               options:0
-                                                                                 error:&regexError];
-        if (regex) {
-            NSRange range = NSMakeRange(0, stringValue.length);
-            NSTextCheckingResult *match = [regex firstMatchInString:stringValue options:0 range:range];
-            if (!match) {
-                if (error) {
-                    NSString *rule = [NSString stringWithFormat:@"pattern '%@'", validation.pattern];
-                    *error = [CSValidationError mediaDefValidationFailedError:capUrn
-                                                                  argumentName:argDef.mediaUrn
-                                                                      mediaUrn:mediaUrn
-                                                                validationRule:rule
-                                                                   actualValue:value];
-                }
-                return NO;
-            }
-        }
-    }
-
-    // Allowed values validation
-    if (validation.allowedValues.count > 0 && [value isKindOfClass:[NSString class]]) {
-        NSString *stringValue = (NSString *)value;
-        if (![validation.allowedValues containsObject:stringValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"allowed values: %@", validation.allowedValues];
-                *error = [CSValidationError mediaDefValidationFailedError:capUrn
-                                                              argumentName:argDef.mediaUrn
-                                                                  mediaUrn:mediaUrn
-                                                            validationRule:rule
-                                                               actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    // A byte signature holds a string by its UTF-8 bytes; no other value bears one.
-    if (validation.signature) {
-        NSData *expected = CSByteSignatureBytes(validation.signature, NULL);
-        BOOL held = expected && [value isKindOfClass:[NSString class]] &&
-            CSByteSignatureHeldBy(validation.signature, expected, [(NSString *)value dataUsingEncoding:NSUTF8StringEncoding]);
-        if (!held) {
-            if (error) {
-                *error = [CSValidationError mediaDefValidationFailedError:capUrn
-                                                              argumentName:argDef.mediaUrn
-                                                                  mediaUrn:mediaUrn
-                                                            validationRule:CSByteSignatureDescription(validation.signature)
-                                                               actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    return YES;
-}
-
-+ (NSString *)getJsonTypeName:(id)value {
-    if ([value isKindOfClass:[NSNull class]]) {
-        return @"null";
-    } else if ([value isKindOfClass:[NSNumber class]]) {
-        NSNumber *num = (NSNumber *)value;
-        if (CFGetTypeID((__bridge CFTypeRef)num) == CFBooleanGetTypeID()) {
-            return @"boolean";
-        } else if (!CFNumberIsFloatType((__bridge CFNumberRef)num)) {
-            return @"integer";
-        } else {
-            return @"number";
-        }
-    } else if ([value isKindOfClass:[NSString class]]) {
-        return @"string";
-    } else if ([value isKindOfClass:[NSArray class]]) {
-        return @"array";
-    } else if ([value isKindOfClass:[NSDictionary class]]) {
-        return @"object";
-    } else {
-        return NSStringFromClass([value class]);
-    }
-}
-
-+ (NSNumber *)getNumericValue:(id)value {
-    if ([value isKindOfClass:[NSNumber class]]) {
-        return (NSNumber *)value;
-    }
-    return nil;
-}
-
-@end
-
-@interface CSOutputValidator ()
-+ (BOOL)validateOutputType:(CSCapOutput *)outputDef
-                     value:(id)value
-                       cap:(CSCap *)cap
-                  registry:(CSFabricRegistry *)registry
-                     error:(NSError **)error;
-+ (BOOL)validateOutputMediaDefRules:(CSCapOutput *)outputDef
-                           mediaDef:(CSMediaDef *)mediaDef
-                               value:(id)value
-                                 cap:(CSCap *)cap
-                               error:(NSError **)error;
 @end
 
 @implementation CSOutputValidator
@@ -648,257 +586,29 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
         return YES;
     }
 
-    // Resolve mediaDef first - needed for type validation and media def validation
-    CSMediaDef *mediaDef = nil;
-    if (outputDef.mediaUrn) {
-        NSError *resolveError = nil;
-        mediaDef = CSResolveMediaUrn(outputDef.mediaUrn, registry, &resolveError);
-        if (!mediaDef) {
-            // FAIL HARD on unresolvable spec ID
-            if (error) {
-                *error = [CSValidationError invalidCapSchemaError:capUrn
-                                                            issue:[NSString stringWithFormat:@"Cannot resolve spec ID '%@' for output: %@",
-                                                                   outputDef.mediaUrn, resolveError.localizedDescription]];
-            }
-            return NO;
-        }
-    }
-
-    // Type validation
-    if (![self validateOutputType:outputDef value:output cap:cap registry:registry error:error]) {
-        return NO;
-    }
-
-    // Media def validation rules (inherent to the semantic type)
-    if (mediaDef && mediaDef.validation) {
-        if (![self validateOutputMediaDefRules:outputDef mediaDef:mediaDef value:output cap:cap error:error]) {
-            return NO;
-        }
-    }
-
-    // Schema validation
-    if (mediaDef && mediaDef.schema) {
-        CSJSONSchemaValidator *schemaValidator = [CSJSONSchemaValidator validator];
-        NSError *schemaError = nil;
-
-        if (![schemaValidator validateOutput:outputDef withValue:output registry:registry error:&schemaError]) {
-            if (error) {
-                *error = [CSValidationError schemaValidationFailedError:capUrn
-                                                           argumentName:nil
-                                                        underlyingError:schemaError];
-            }
-            return NO;
-        }
-    }
-
-    return YES;
-}
-
-+ (BOOL)validateOutputType:(CSCapOutput *)outputDef
-                     value:(id)value
-                       cap:(CSCap *)cap
-                  registry:(CSFabricRegistry *)registry
-                     error:(NSError **)error {
-    NSString *capUrn = [cap urnString];
-    NSString *actualType = [CSInputValidator getJsonTypeName:value];
-
-    // If no mediaDef, skip type validation
-    if (!outputDef.mediaUrn) {
-        return YES;
-    }
-
-    // Resolve mediaDef to determine expected type
+    // The output is held to the main output's media URN as an argument's
+    // value is held to its URN: it is the output's when the definition of
+    // some shape of the URN's base takes it.
     NSError *resolveError = nil;
-    CSMediaDef *mediaDef = CSResolveMediaUrn(outputDef.mediaUrn, registry, &resolveError);
-    if (!mediaDef) {
-        // FAIL HARD on unresolvable spec ID
+    NSArray<CSMediaDef *> *definitions = CSResolveMediaUrn(outputDef.mediaUrn, registry, &resolveError);
+    if (!definitions) {
         if (error) {
             *error = [CSValidationError invalidCapSchemaError:capUrn
-                                                        issue:[NSString stringWithFormat:@"Cannot resolve spec ID '%@' for output: %@",
+                                                        issue:[NSString stringWithFormat:@"Cannot resolve the media URN '%@' of the output: %@",
                                                                outputDef.mediaUrn, resolveError.localizedDescription]];
         }
         return NO;
     }
-
-    // Determine expected type from profile
-    NSString *profile = mediaDef.profile;
-    BOOL typeMatches = YES;
-    NSString *expectedType = outputDef.mediaUrn;
-
-    if (profile) {
-        if ([profile containsString:@"/schema/str"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSString class]];
-            expectedType = @"string";
-        } else if ([profile containsString:@"/schema/int"] && ![profile containsString:@"-array"]) {
-            if ([value isKindOfClass:[NSNumber class]]) {
-                NSNumber *num = (NSNumber *)value;
-                typeMatches = !CFNumberIsFloatType((__bridge CFNumberRef)num) &&
-                              CFGetTypeID((__bridge CFTypeRef)num) != CFBooleanGetTypeID();
-            } else {
-                typeMatches = NO;
-            }
-            expectedType = @"integer";
-        } else if ([profile containsString:@"/schema/num"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSNumber class]];
-            expectedType = @"number";
-        } else if ([profile containsString:@"/schema/bool"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSNumber class]] &&
-                          CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
-            expectedType = @"boolean";
-        } else if ([profile containsString:@"/schema/obj"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSDictionary class]];
-            expectedType = @"object";
-        } else if ([profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSArray class]];
-            expectedType = @"array";
-        }
+    NSArray<CSMediaDefRefusal *> *refusals = nil;
+    if (!CSRefusalsOfEveryDefinition(capUrn, definitions, output, &refusals, error)) return NO;
+    if (!refusals) return YES;
+    if (error) {
+        *error = [CSValidationError invalidOutputTypeError:capUrn
+                                          expectedMediaUrn:outputDef.mediaUrn
+                                               actualValue:output
+                                                  refusals:refusals];
     }
-
-    // Check for binary based on media type (no enc= ⇒ not text-representable)
-    if (!CSMediaUrnHasEncoding(mediaDef.mediaUrn)) {
-        typeMatches = [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSData class]];
-        expectedType = @"binary";
-    }
-
-    if (!typeMatches) {
-        if (error) {
-            *error = [CSValidationError invalidOutputTypeError:capUrn
-                                                  expectedType:expectedType
-                                                    actualType:actualType
-                                                   actualValue:value];
-        }
-        return NO;
-    }
-
-    return YES;
-}
-
-+ (BOOL)validateOutputMediaDefRules:(CSCapOutput *)outputDef
-                           mediaDef:(CSMediaDef *)mediaDef
-                               value:(id)value
-                                 cap:(CSCap *)cap
-                               error:(NSError **)error {
-    NSString *capUrn = [cap urnString];
-    CSMediaValidation *validation = mediaDef.validation;
-    NSString *mediaUrn = mediaDef.mediaUrn ?: outputDef.mediaUrn;
-
-    if (!validation) {
-        return YES;
-    }
-
-    // Numeric validation
-    if (validation.min) {
-        NSNumber *numValue = [CSInputValidator getNumericValue:value];
-        if (numValue && [numValue doubleValue] < [validation.min doubleValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"minimum value %@", validation.min];
-                *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                        mediaUrn:mediaUrn
-                                                                  validationRule:rule
-                                                                     actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    if (validation.max) {
-        NSNumber *numValue = [CSInputValidator getNumericValue:value];
-        if (numValue && [numValue doubleValue] > [validation.max doubleValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"maximum value %@", validation.max];
-                *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                        mediaUrn:mediaUrn
-                                                                  validationRule:rule
-                                                                     actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    // String length validation
-    if (validation.minLength && [value isKindOfClass:[NSString class]]) {
-        NSString *stringValue = (NSString *)value;
-        if (stringValue.length < [validation.minLength integerValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"minimum length %@", validation.minLength];
-                *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                        mediaUrn:mediaUrn
-                                                                  validationRule:rule
-                                                                     actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    if (validation.maxLength && [value isKindOfClass:[NSString class]]) {
-        NSString *stringValue = (NSString *)value;
-        if (stringValue.length > [validation.maxLength integerValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"maximum length %@", validation.maxLength];
-                *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                        mediaUrn:mediaUrn
-                                                                  validationRule:rule
-                                                                     actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    // Pattern validation
-    if (validation.pattern && [value isKindOfClass:[NSString class]]) {
-        NSString *stringValue = (NSString *)value;
-        NSError *regexError = nil;
-        NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:validation.pattern
-                                                                               options:0
-                                                                                 error:&regexError];
-        if (regex) {
-            NSRange range = NSMakeRange(0, stringValue.length);
-            NSTextCheckingResult *match = [regex firstMatchInString:stringValue options:0 range:range];
-            if (!match) {
-                if (error) {
-                    NSString *rule = [NSString stringWithFormat:@"pattern '%@'", validation.pattern];
-                    *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                            mediaUrn:mediaUrn
-                                                                      validationRule:rule
-                                                                         actualValue:value];
-                }
-                return NO;
-            }
-        }
-    }
-
-    // Allowed values validation
-    if (validation.allowedValues.count > 0 && [value isKindOfClass:[NSString class]]) {
-        NSString *stringValue = (NSString *)value;
-        if (![validation.allowedValues containsObject:stringValue]) {
-            if (error) {
-                NSString *rule = [NSString stringWithFormat:@"allowed values: %@", validation.allowedValues];
-                *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                        mediaUrn:mediaUrn
-                                                                  validationRule:rule
-                                                                     actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    // A byte signature holds a string by its UTF-8 bytes; no other value bears one.
-    if (validation.signature) {
-        NSData *expected = CSByteSignatureBytes(validation.signature, NULL);
-        BOOL held = expected && [value isKindOfClass:[NSString class]] &&
-            CSByteSignatureHeldBy(validation.signature, expected, [(NSString *)value dataUsingEncoding:NSUTF8StringEncoding]);
-        if (!held) {
-            if (error) {
-                *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                        mediaUrn:mediaUrn
-                                                                  validationRule:CSByteSignatureDescription(validation.signature)
-                                                                     actualValue:value];
-            }
-            return NO;
-        }
-    }
-
-    return YES;
+    return NO;
 }
 
 @end
@@ -1239,63 +949,48 @@ static NSString *CSSourceTypeName(CSArgSource *source) {
         return YES;
     }
 
-    // Resolve mediaDef to check if it's binary - fail hard if resolution fails
-    if (output.mediaUrn) {
-        NSError *resolveError = nil;
-        CSMediaDef *mediaDef = CSResolveMediaUrn(output.mediaUrn, registry, &resolveError);
-
-        if (!mediaDef) {
-            // FAIL HARD on unresolvable spec ID
-            if (error) {
-                NSString *message = [NSString stringWithFormat:@"Cannot resolve output spec ID '%@' for cap '%@': %@",
-                                   output.mediaUrn, capUrn, resolveError.localizedDescription];
-                *error = [NSError errorWithDomain:@"CSCapValidator"
-                                             code:1001
-                                         userInfo:@{NSLocalizedDescriptionKey: message}];
-            }
-            return NO;
+    // The bytes are the output's when the definition of some shape of the
+    // main output's media URN takes them: one that declares no encoding (it
+    // is bytes, not text), whose `min` and `max` hold the byte count. Fail
+    // hard when the URN cannot be resolved.
+    NSError *resolveError = nil;
+    NSArray<CSMediaDef *> *definitions = CSResolveMediaUrn(output.mediaUrn, registry, &resolveError);
+    if (!definitions) {
+        if (error) {
+            NSString *message = [NSString stringWithFormat:@"Cannot resolve the media URN '%@' of the output of cap '%@': %@",
+                               output.mediaUrn, capUrn, resolveError.localizedDescription];
+            *error = [NSError errorWithDomain:@"CSCapValidator"
+                                         code:1001
+                                     userInfo:@{NSLocalizedDescriptionKey: message,
+                                                NSUnderlyingErrorKey: resolveError}];
         }
-
-        if (CSMediaUrnHasEncoding(mediaDef.mediaUrn)) {
-            if (error) {
-                *error = [CSValidationError invalidOutputTypeError:capUrn
-                                                      expectedType:output.mediaUrn
-                                                        actualType:@"binary"
-                                                       actualValue:outputData];
-            }
-            return NO;
-        }
-
-        // Validate binary data size constraints using media def validation if defined
-        CSMediaValidation *validation = mediaDef.validation;
-        if (validation && validation.min) {
-            if (outputData.length < [validation.min integerValue]) {
-                if (error) {
-                    NSString *rule = [NSString stringWithFormat:@"minimum size %@ bytes", validation.min];
-                    *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                            mediaUrn:mediaDef.mediaUrn
-                                                                      validationRule:rule
-                                                                         actualValue:@(outputData.length)];
-                }
-                return NO;
-            }
-        }
-
-        if (validation && validation.max) {
-            if (outputData.length > [validation.max integerValue]) {
-                if (error) {
-                    NSString *rule = [NSString stringWithFormat:@"maximum size %@ bytes", validation.max];
-                    *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
-                                                                            mediaUrn:mediaDef.mediaUrn
-                                                                      validationRule:rule
-                                                                         actualValue:@(outputData.length)];
-                }
-                return NO;
-            }
-        }
+        return NO;
     }
 
-    return YES;
+    NSMutableArray<CSMediaDefRefusal *> *refusals = [NSMutableArray arrayWithCapacity:definitions.count];
+    for (CSMediaDef *definition in definitions) {
+        CSMediaDefRefusal *refusal = nil;
+        CSMediaValidation *validation = definition.validation;
+        if (CSMediaUrnHasEncoding(definition.mediaUrn)) {
+            refusal = [CSMediaDefRefusal schemaRefusalOfMediaUrn:definition.mediaUrn
+                                                    schemaErrors:@[@"expects text but received binary data"]];
+        } else if (validation.min && (double)outputData.length < [validation.min doubleValue]) {
+            refusal = [CSMediaDefRefusal ruleRefusalOfMediaUrn:definition.mediaUrn
+                                                validationRule:[NSString stringWithFormat:@"minimum size %@ bytes", validation.min]];
+        } else if (validation.max && (double)outputData.length > [validation.max doubleValue]) {
+            refusal = [CSMediaDefRefusal ruleRefusalOfMediaUrn:definition.mediaUrn
+                                                validationRule:[NSString stringWithFormat:@"maximum size %@ bytes", validation.max]];
+        }
+        if (!refusal) return YES;
+        [refusals addObject:refusal];
+    }
+    if (error) {
+        *error = [CSValidationError invalidOutputTypeError:capUrn
+                                          expectedMediaUrn:output.mediaUrn
+                                               actualValue:outputData
+                                                  refusals:refusals];
+    }
+    return NO;
 }
 
 - (BOOL)validateCapSchema:(CSCap *)cap

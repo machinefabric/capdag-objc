@@ -104,7 +104,8 @@ typedef NS_ERROR_ENUM(CSFabricRegistryErrorDomain, CSFabricRegistryCapsErrorCode
 
 /// The code of the error that says a stored media definition is not one this
 /// library reads (domain `CSFabricRegistryErrorDomain`; the reference's
-/// ParseError): its `extensions` is not a list of strings.
+/// ParseError): its `extensions` is not a list of strings, or its `title` is
+/// not a non-empty string.
 typedef NS_ERROR_ENUM(CSFabricRegistryErrorDomain, CSFabricRegistryMediaDefErrorCode) {
     CSFabricRegistryErrorMediaDefInvalid = 1066,
 };
@@ -344,6 +345,23 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// the status and the manifest version), or it has not been fetched
 /// (`Pending`).
 - (nullable NSDictionary *)getCachedMediaDef:(NSString *)urn error:(NSError * _Nullable * _Nullable)error;
+
+/// The cached definitions a media URN resolves to: the definition of each
+/// shape of its base (`-[CSMediaUrn referenceBase]`, cut by
+/// `-[CSMediaUrn splits]`), in the shapes' order. A URN naming one kind gives
+/// one; `media:enc=utf8;text=prose|pip-requirements;!ext` gives the pip
+/// requirements definition and the prose definition. Synchronous, never
+/// touches the network. A URN that does not parse is an error naming it; a
+/// shape not at hand is what getCachedMediaDef:error: says of it. Mirrors Rust
+/// `get_cached_shape_defs`.
+- (nullable NSArray<NSDictionary *> *)getCachedShapeDefs:(NSString *)urn error:(NSError * _Nullable * _Nullable)error;
+
+/// The title of a media URN, as a cap side is titled: the title of each
+/// definition it resolves to (getCachedShapeDefs:error:), joined by " or ".
+/// A definition whose `title` is not a string, or is empty, is a
+/// `CSFabricRegistryErrorMediaDefInvalid` error naming it. Mirrors Rust
+/// `get_cached_media_title`.
+- (nullable NSString *)getCachedMediaTitle:(NSString *)urn error:(NSError * _Nullable * _Nullable)error;
 
 /// Insert a media def directly into the in-memory cache and register it in
 /// the manifest at its declared version. Used for tests and for hydrating from

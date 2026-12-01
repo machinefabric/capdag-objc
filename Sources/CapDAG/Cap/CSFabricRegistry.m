@@ -969,9 +969,14 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         }
         return nil;
     }
-    // The key of the definition the URN resolves to: a URN that refines a
-    // published type by an absence or an open key names that published
-    // definition, and a published definition writes no such tag.
+    // The key a media definition is held under: the canonical text of the
+    // URN's reference base. A published definition writes no tag that lets
+    // its key be absent, so it is its own key. A reference's base is what its
+    // shapes are cut from, not a definition: a reference is looked up by each
+    // shape of its base (getCachedShapeDefs:error:, CSResolveMediaUrn), each
+    // its own key, and a base naming a set of values
+    // (`media:enc=utf8;text=prose|pip-requirements`) is the key of no
+    // definition.
     return [[parsed referenceBase] toString];
 }
 
@@ -1518,6 +1523,44 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
             normalized, defver, self.manifestVersion], nil);
     }
     return nil;
+}
+
+- (nullable NSArray<NSDictionary *> *)getCachedShapeDefs:(NSString *)urn error:(NSError *_Nullable *_Nullable)error {
+    NSError *parseError = nil;
+    CSMediaUrn *parsed = [CSMediaUrn fromString:urn error:&parseError];
+    if (!parsed) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"CSFabricRegistryError" code:1031
+                userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:
+                    @"malformed media URN '%@': %@", urn, parseError.localizedDescription ?: @"parse failed"]}];
+        }
+        return nil;
+    }
+    NSMutableArray<NSDictionary *> *definitions = [NSMutableArray array];
+    for (CSMediaUrn *shape in [[parsed referenceBase] splits]) {
+        NSDictionary *definition = [self getCachedMediaDef:[shape toString] error:error];
+        if (!definition) return nil;
+        [definitions addObject:definition];
+    }
+    return definitions;
+}
+
+- (nullable NSString *)getCachedMediaTitle:(NSString *)urn error:(NSError *_Nullable *_Nullable)error {
+    NSArray<NSDictionary *> *definitions = [self getCachedShapeDefs:urn error:error];
+    if (!definitions) return nil;
+    NSMutableArray<NSString *> *titles = [NSMutableArray arrayWithCapacity:definitions.count];
+    for (NSDictionary *definition in definitions) {
+        id title = definition[@"title"];
+        if (![title isKindOfClass:[NSString class]] || [(NSString *)title length] == 0) {
+            if (error) {
+                *error = CSRegistryError(CSFabricRegistryErrorMediaDefInvalid, [NSString stringWithFormat:
+                    @"media def '%@' has no title: its 'title' is %@", definition[@"urn"], title ?: @"absent"], nil);
+            }
+            return nil;
+        }
+        [titles addObject:title];
+    }
+    return [titles componentsJoinedByString:@" or "];
 }
 
 - (nullable NSArray<CSMediaUrn *> *)manifestMediaUrns:(NSError *_Nullable *_Nullable)error {
