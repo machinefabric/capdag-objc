@@ -6,10 +6,10 @@
 //  and what a file is. Mirrors the Rust reference's tests/file_media.rs
 //  (TEST7177-7184), the registry's file media tests (TEST607-609, TEST7331),
 //  its kept file types tests (TEST7186-7187) and the detection tests of the
-//  complete kinds a file may be (TEST7332-7342).
+//  complete kinds a file may be (TEST7332-7344).
 //
 //  A stub registry serves, at its `definition` location, every media
-//  definition of fabric manifest 13 that carries the `ext=` file-type tag,
+//  definition of fabric manifest 17 that carries the `ext=` file-type tag,
 //  and the JSON records that list an extension without one, as published
 //  (../Fixtures/fabric17_file_media.json). The registry's manifest names them
 //  all; what its cache holds is up to each test.
@@ -972,6 +972,32 @@ static NSString *const CSKindTSStream = @"media:ext=ts;video";
     return stream;
 }
 
+// TEST7343: only a valid sequence the window cuts short is the window's: a
+// lead byte that begins a sequence, followed by fewer bytes than it needs, each
+// in its lead's range. A window ending in a byte that begins no sequence (FF,
+// F5, C0) or in a lead followed by a byte outside its range (E0 80, ED A0,
+// F0 80, F4 90) is no UTF-8, and a kind saying enc=utf8 does not stand on it.
+- (void)test7343_onlyAValidSequenceTheWindowCutsIsTheWindows {
+    NSArray *textAlone = @[[self candidate:CSKindDatText pattern:nil]];
+    NSData *(^window)(NSArray<NSNumber *> *) = ^NSData *(NSArray<NSNumber *> *tail) {
+        NSMutableData *bytes = [[@"caf" dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+        for (NSNumber *each in tail) {
+            uint8_t byte = each.unsignedCharValue;
+            [bytes appendBytes:&byte length:1];
+        }
+        return bytes;
+    };
+    CSTwoKinds *refused = nil;
+    for (NSArray *tail in @[@[@0xc3], @[@0xe0, @0xa0], @[@0xed, @0x9f], @[@0xf0, @0x90, @0x80], @[@0xf4, @0x8f, @0xbf]]) {
+        XCTAssertEqualObjects([self standingOfBytes:window(tail) whole:NO candidates:textAlone refused:&refused], @[CSKindDatText],
+                              @"%@ begins a character the window divides", tail);
+    }
+    for (NSArray *tail in @[@[@0xff], @[@0xf5], @[@0xc0], @[@0xe0, @0x80], @[@0xed, @0xa0], @[@0xf0, @0x80], @[@0xf4, @0x90]]) {
+        XCTAssertEqualObjects([self standingOfBytes:window(tail) whole:NO candidates:textAlone refused:&refused], @[],
+                              @"%@ begins no character, so the window is no UTF-8", tail);
+    }
+}
+
 // TEST7342: a byte signature is judged on a file's raw bytes: met when its
 // bytes stand at its offset and at every stride after it whose whole signature
 // the bytes read hold, unmet when one is missing or the bytes are shorter than
@@ -1020,6 +1046,40 @@ static NSString *const CSKindTSStream = @"media:ext=ts;video";
     XCTAssertEqualObjects(CSByteSignatureDescription(held.signature), @"signature '4d5a' at 0");
     XCTAssertNil(([CSMediaValidation validationWithDictionary:@{@"signature": @{@"hex": @"4A", @"offset": @0}} error:&error]));
     XCTAssertTrue([error.localizedDescription containsString:@"signature.hex '4A'"], @"%@", error);
+}
+
+// TEST7344: a byte signature is read as a definition declares it: a stride of
+// null is no stride, so the signature stands once, at its offset, and a value
+// breaking it is told so without a stride; a field a signature does not have,
+// and a signature without its hex or offset, are refused, naming the field.
+- (void)test7344_aByteSignatureIsReadStrictly {
+    NSDictionary *(^read)(NSString *) = ^NSDictionary *(NSString *signature) {
+        NSString *json = [NSString stringWithFormat:@"{\"signature\": %@}", signature];
+        return [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    };
+    NSError *error = nil;
+    NSDictionary *declared = read(@"{\"hex\": \"47\", \"offset\": 0, \"stride\": null}");
+    CSMediaValidation *once = [CSMediaValidation validationWithDictionary:declared error:&error];
+    XCTAssertNotNil(once, @"a stride of null is no stride: %@", error);
+    CSFileMediaCandidate *stream = [CSFileMediaCandidate new];
+    stream.urn = [self kind:CSKindTSStream];
+    stream.validation = declared;
+    const uint8_t once47[] = {0x47, 0xff, 0xff};
+    CSTwoKinds *refused = nil;
+    XCTAssertEqualObjects(([self standingOfBytes:[NSData dataWithBytes:once47 length:sizeof once47] whole:YES
+                                      candidates:@[stream] refused:&refused]), @[CSKindTSStream],
+                          @"the signature stands once, at its offset");
+    NSData *expected = CSByteSignatureBytes(once.signature, NULL);
+    XCTAssertTrue(CSByteSignatureHeldBy(once.signature, expected, [@"G" dataUsingEncoding:NSUTF8StringEncoding]));
+    XCTAssertFalse(CSByteSignatureHeldBy(once.signature, expected, [@"x" dataUsingEncoding:NSUTF8StringEncoding]));
+    XCTAssertEqualObjects(CSByteSignatureDescription(once.signature), @"signature '47' at 0");
+    NSArray *defective = @[@[@"{\"hex\": \"47\", \"offset\": 0, \"strides\": 188}", @"strides"],
+                           @[@"{\"hex\": \"47\"}", @"offset"], @[@"{\"offset\": 0}", @"hex"]];
+    for (NSArray *each in defective) {
+        error = nil;
+        XCTAssertNil([CSMediaValidation validationWithDictionary:read(each[0]) error:&error], @"%@", each[0]);
+        XCTAssertTrue([error.localizedDescription containsString:each[1]], @"%@", error);
+    }
 }
 
 @end

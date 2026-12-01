@@ -232,22 +232,35 @@ static BOOL CSRulesAreOfTheirKinds(CSMediaUrn *urn, NSDictionary *rules, NSStrin
     return YES;
 }
 
+/// How many bytes at the end of `bytes` begin a character they divide: a lead
+/// byte (C2-DF, E0-EF or F0-F4) followed by fewer bytes than the lead needs,
+/// the first of them in its lead's range (after E0 A0-BF, after ED 80-9F,
+/// after F0 90-BF, after F4 80-8F, otherwise 80-BF). 0 when the end is no such
+/// beginning, so bytes that begin no character stay and are no UTF-8.
+static NSUInteger CSDividedTail(const uint8_t *bytes, NSUInteger length) {
+    for (NSUInteger back = 1; back <= 3 && back <= length; back++) {
+        uint8_t lead = bytes[length - back];
+        if ((lead & 0xC0) == 0x80) continue;
+        NSUInteger needed = lead >= 0xC2 && lead <= 0xDF ? 2 : lead >= 0xE0 && lead <= 0xEF ? 3 : lead >= 0xF0 && lead <= 0xF4 ? 4 : 0;
+        if (back >= needed) return 0;
+        if (back >= 2) {
+            uint8_t second = bytes[length - back + 1];
+            uint8_t low = lead == 0xE0 ? 0xA0 : lead == 0xF0 ? 0x90 : 0x80;
+            uint8_t high = lead == 0xED ? 0x9F : lead == 0xF4 ? 0x8F : 0xBF;
+            if (second < low || second > high) return 0;
+        }
+        return back;
+    }
+    return 0;
+}
+
 /// The content as UTF-8 text, decoded as a stream: a character the window of a
 /// longer file (`whole` NO) divides at its end is the window's, not the
 /// encoding's, and is left out. nil when the bytes are no UTF-8. Mirrors Rust
 /// `Content::text`.
 static NSString *_Nullable CSTextOfContent(NSData *content, BOOL whole) {
     NSUInteger length = content.length;
-    if (!whole) {
-        const uint8_t *bytes = content.bytes;
-        for (NSUInteger back = 1; back <= 3 && back <= length; back++) {
-            uint8_t lead = bytes[length - back];
-            if ((lead & 0xC0) == 0x80) continue;
-            NSUInteger needed = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-            if (needed > back) length -= back;
-            break;
-        }
-    }
+    if (!whole) length -= CSDividedTail(content.bytes, length);
     return [[NSString alloc] initWithData:[content subdataWithRange:NSMakeRange(0, length)] encoding:NSUTF8StringEncoding];
 }
 
