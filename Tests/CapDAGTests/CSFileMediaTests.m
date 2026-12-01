@@ -998,9 +998,9 @@ static NSString *const CSKindTSStream = @"media:ext=ts;video";
                                      candidates:@[[self candidate:CSKindTSStream signature:ts]] refused:&refused], @[],
                           @"bytes shorter than offset and signature do not hold it");
     const uint8_t png[] = {0x89, 0x50, 0x4e, 0x47, 0x0d};
-    XCTAssertEqualObjects([self standingOfBytes:[NSData dataWithBytes:png length:sizeof png] whole:YES
-                                     candidates:@[[self candidate:CSKindTSStream signature:@{@"hex": @"89504e47", @"offset": @0}]]
-                                        refused:&refused], @[CSKindTSStream],
+    XCTAssertEqualObjects(([self standingOfBytes:[NSData dataWithBytes:png length:sizeof png] whole:YES
+                                      candidates:@[[self candidate:CSKindTSStream signature:@{@"hex": @"89504e47", @"offset": @0}]]
+                                         refused:&refused]), @[CSKindTSStream],
                           @"without a stride the signature stands once, at its offset");
     NSArray *malformed = @[@[@{@"hex": @"4g", @"offset": @0}, @"signature.hex '4g'"], @[@{@"hex": @"4", @"offset": @0}, @"signature.hex '4'"],
                            @[@{@"hex": @"4A", @"offset": @0}, @"signature.hex '4A'"],
@@ -1018,7 +1018,7 @@ static NSString *const CSKindTSStream = @"media:ext=ts;video";
                   @"a string is held to it by its UTF-8 bytes");
     XCTAssertFalse(CSByteSignatureHeldBy(held.signature, expected, [@"ZM" dataUsingEncoding:NSUTF8StringEncoding]));
     XCTAssertEqualObjects(CSByteSignatureDescription(held.signature), @"signature '4d5a' at 0");
-    XCTAssertNil([CSMediaValidation validationWithDictionary:@{@"signature": @{@"hex": @"4A", @"offset": @0}} error:&error]);
+    XCTAssertNil(([CSMediaValidation validationWithDictionary:@{@"signature": @{@"hex": @"4A", @"offset": @0}} error:&error]));
     XCTAssertTrue([error.localizedDescription containsString:@"signature.hex '4A'"], @"%@", error);
 }
 
