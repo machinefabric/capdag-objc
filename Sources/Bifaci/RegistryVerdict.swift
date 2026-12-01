@@ -86,8 +86,8 @@ public enum RegistryVerdictState: String, Codable, Hashable, Sendable, CaseItera
     case unenforced
 
     /// Whether a cartridge claiming provenance from a registry in this state
-    /// may attach. True for `.verified` alone: every other state, the hopeful
-    /// ones included, means the claim is unconfirmed.
+    /// may attach. True for `.verified` and `.unenforced`: every other state,
+    /// the hopeful ones included, holds the cartridge back.
     public var permitsAttachment: Bool { self == .verified || self == .unenforced }
 
     /// Whether this state is a refusal of an answer we DID get, as opposed to

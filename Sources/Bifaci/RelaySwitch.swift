@@ -2937,8 +2937,8 @@ public enum CartridgeAttachmentErrorKind: String, Codable, Hashable, Sendable {
     /// recovery action.
     case disabled
     /// The cartridge declares a non-null `registry_url` and that registry's
-    /// verdict is not `.verified`, so its provenance claim is unconfirmed and
-    /// it is held back.
+    /// verdict does not permit attaching (`RegistryVerdictState.permitsAttachment`),
+    /// so its provenance claim is unconfirmed and it is held back.
     ///
     /// WHY it is unconfirmed belongs to the REGISTRY, not to the cartridge: a
     /// `RegistryVerdict` is one fact per registry URL, shared by every
