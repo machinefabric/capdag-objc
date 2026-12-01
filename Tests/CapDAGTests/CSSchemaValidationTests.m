@@ -948,10 +948,10 @@ static CSFabricRegistry *sizeRegistry(void) {
     }
 }
 
-// TEST8507: every definition a media URN resolves to is judged: a definition
+// TEST8517: every definition a media URN resolves to is judged: a definition
 // whose validation pattern does not compile fails the call as a malformed cap
 // schema naming it, even when another definition takes the value.
-- (void)test8507_aMalformedRuleOfAnyShapeIsTheCapsError {
+- (void)test8517_aMalformedRuleOfAnyShapeIsTheCapsError {
     CSFabricRegistry *registry = registryWithSpecs(@[
         @{@"urn": CSSmallUrn, @"media_type": @"text/plain", @"title": @"Small",
           @"validation": @{@"max_length": @3}},

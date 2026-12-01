@@ -429,11 +429,11 @@ static CSMediaDef *_Nullable soleDefinition(NSArray<CSMediaDef *> *_Nullable def
 }
 
 
-// TEST8506: a media URN naming a set of values resolves to the definition of
+// TEST8516: a media URN naming a set of values resolves to the definition of
 // each shape of its base, in the shapes' order, each carrying its
 // definition's URN; a URN with a shape the registry has no definition of is
 // refused, naming the URN and the shape.
-- (void)test8506_aSetOfValuesResolvesToTheDefinitionOfEachShape {
+- (void)test8516_aSetOfValuesResolvesToTheDefinitionOfEachShape {
     NSArray<NSDictionary *> *specs = @[
         @{@"urn": @"media:enc=utf8;text=prose", @"media_type": @"text/plain", @"title": @"Prose"},
         @{@"urn": @"media:enc=utf8;text=pip-requirements", @"media_type": @"text/plain", @"title": @"Pip Requirements"},

@@ -207,6 +207,9 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// folder, and its locations are where every object is fetched from.
 @property (nonatomic, readonly) CSCharter *charter;
 
+/// The fabric manifest version this registry is pinned to.
+@property (nonatomic, readonly) uint32_t manifestVersion;
+
 /// Initialize with default configuration.
 - (instancetype)init;
 
@@ -275,6 +278,18 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 
 /// Validate a local cap against its canonical definition.
 - (void)validateCap:(CSCap *)cap completion:(void (^)(NSError * _Nullable error))completion;
+
+/// Why `cap` cannot be held under the pinned manifest: one line for each
+/// shape of a media URN it names that the manifest holds no definition of,
+/// "cap '<c>' references media URN '<m>', whose shape '<s>' is not in manifest
+/// v<N>", as fetching the cap from the registry refuses it. Empty when every
+/// shape is published. A cap a cartridge declares itself (a development
+/// cartridge's) names the fabric's types, so it is held to this before it is
+/// used. Nil, with the error naming it, when a media URN the cap names does
+/// not parse. Synchronous, network-free. Mirrors Rust `unpublished_shapes`.
+- (nullable NSArray<NSString *> *)unpublishedShapesForCap:(CSCap *)cap
+                                                    error:(NSError *_Nullable *_Nullable)error
+    NS_SWIFT_NAME(unpublishedShapes(for:));
 
 /// Check whether a cap URN is currently in the in-memory cap cache.
 /// Synchronous, network-free.

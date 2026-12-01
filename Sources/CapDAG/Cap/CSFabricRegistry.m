@@ -2032,6 +2032,25 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     return seen;
 }
 
+/// One line for each shape a cap is held with that is neither cached nor
+/// pinned by the manifest, naming the cap, the reference and the shape.
+- (NSArray<NSString *> *)unpublishedShapeLines:(NSArray<NSString *> *)shapes
+                                    references:(NSDictionary<NSString *, NSString *> *)references
+                                     forCapUrn:(NSString *)capUrn {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    [self.cacheLock lock];
+    uint32_t mv = self.manifestVersion;
+    for (NSString *shape in shapes) {
+        if (self.cachedSpecs[shape] == nil && self.manifestMedia[shape] == nil) {
+            [lines addObject:[NSString stringWithFormat:
+                @"cap '%@' references media URN '%@', whose shape '%@' is not in manifest v%u",
+                capUrn, references[shape], shape, mv]];
+        }
+    }
+    [self.cacheLock unlock];
+    return lines;
+}
+
 /// Every shape a cap is held with that is not yet cached is one the manifest
 /// pins: a shape it does not hold refuses the cap, naming the reference and
 /// the shape.
@@ -2039,24 +2058,23 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
                  references:(NSDictionary<NSString *, NSString *> *)references
                   forCapUrn:(NSString *)capUrn
                       error:(NSError *_Nullable *_Nullable)error {
-    [self.cacheLock lock];
-    uint32_t mv = self.manifestVersion;
-    NSString *unlisted = nil;
-    for (NSString *shape in shapes) {
-        if (self.cachedSpecs[shape] == nil && self.manifestMedia[shape] == nil) {
-            unlisted = shape;
-            break;
-        }
-    }
-    [self.cacheLock unlock];
-    if (!unlisted) return YES;
+    NSArray<NSString *> *lines = [self unpublishedShapeLines:shapes references:references forCapUrn:capUrn];
+    if (lines.count == 0) return YES;
     if (error) {
         *error = [NSError errorWithDomain:@"CSFabricRegistryError" code:1041
-            userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:
-                @"cap '%@' references media URN '%@', whose shape '%@' is not in manifest v%u",
-                capUrn, references[unlisted], unlisted, mv]}];
+            userInfo:@{NSLocalizedDescriptionKey: lines.firstObject}];
     }
     return NO;
+}
+
+- (nullable NSArray<NSString *> *)unpublishedShapesForCap:(CSCap *)cap
+                                                    error:(NSError *_Nullable *_Nullable)error {
+    NSDictionary<NSString *, NSString *> *references = nil;
+    NSArray<NSString *> *referenced = [self collectReferencedMediaUrnsForCap:cap
+                                                                  references:&references
+                                                                       error:error];
+    if (!referenced) return nil;
+    return [self unpublishedShapeLines:referenced references:references forCapUrn:[cap.capUrn toString]];
 }
 
 - (void)fetchCapAtomic:(NSString *)urn

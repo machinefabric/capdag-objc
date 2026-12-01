@@ -336,12 +336,12 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
     XCTAssertEqual([self askedInAll], 4u, @"the cap and its three media definitions, each once");
 }
 
-// TEST8505: a media URN naming a set of values resolves, from the cache, to
+// TEST8515: a media URN naming a set of values resolves, from the cache, to
 // the definition of each shape of its base, in the shapes' order, and is
 // titled by each joined with " or ", as the publisher titles a cap side; a URN
 // naming one kind is titled by its one definition, and a URN with a shape the
 // registry has no definition of has no title.
-- (void)test8505_ASetOfValuesIsTitledByEachShape {
+- (void)test8515_ASetOfValuesIsTitledByEachShape {
     NSString *capUrn = nil;
     CSFabricRegistry *registry = [self setProbeRegistryServing:@[CSSetProbeProse, CSSetProbePipRequirements, CSSetProbeJson]
                                                        listing:@[CSSetProbeProse, CSSetProbePipRequirements, CSSetProbeJson]

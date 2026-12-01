@@ -5,7 +5,7 @@ import CapDAG
 // =============================================================================
 // Dev Tests
 //
-// Covers TEST7154-7160 and TEST7166 from `dev.rs` in the reference Rust implementation:
+// Covers TEST7154-7160, TEST7166 and TEST7357 from `dev.rs` in the reference Rust implementation:
 // the `capdag dev new` / `capdag dev install` scaffolding and staging path, and the
 // local-manifest alias resolution that lets an unpublished cap run.
 //
@@ -107,10 +107,16 @@ final class DevTests: XCTestCase {
                 stubEntry(language, name).contains(stubPlaceholder),
                 "\(language.id): the entry path was not rendered")
 
-            // The project name reaches the cap it declares, in every language.
-            XCTAssertTrue(
-                sources.contains("media:enc=utf8;\(name)-input"),
-                "\(language.id): input media URN is not seeded from the project name")
+            // The project name reaches the cap it declares, and the types the
+            // cap names are the fabric's, in every language: prose in, a label
+            // set out, and no type of the project's own.
+            XCTAssertTrue(sources.contains(name), "\(language.id): the project name does not reach the cap")
+            for published in ["media:enc=utf8;text=prose", "media:enc=utf8;label-set"] {
+                XCTAssertTrue(sources.contains(published), "\(language.id): the cap does not name \(published)")
+            }
+            XCTAssertFalse(
+                sources.contains("\(name)-input") || sources.contains("\(name)-tag"),
+                "\(language.id): the cap names a media type of the project's own")
             XCTAssertFalse(
                 sources.contains("command="),
                 "\(language.id): carries the removed `command=` field")
@@ -347,6 +353,35 @@ final class DevTests: XCTestCase {
 
         // The very same fabric cap (same alias => same URN) => not a conflict.
         XCTAssertNoThrow(try checkNoFabricConflict(resolveAlias: resolve, cap: alpha))
+    }
+
+    // TEST7357: a dev cap names the fabric's types: one naming a media type
+    // the host's fabric publishes no definition of is refused, one line for
+    // each such shape naming the cap, the URN and the shape; one naming only
+    // published types passes.
+    func test7357_aDevCapNamingAnUnpublishedTypeIsRefused() throws {
+        let registry = CSFabricRegistry(forTest: ())
+        for urn in ["media:enc=utf8;text=prose", "media:enc=utf8;label-set"] {
+            try registry.addMediaDef(["urn": urn, "media_type": "text/plain", "title": urn, "version": 1])
+        }
+        func capOf(_ urn: String) throws -> CSCap {
+            try CSCap(urn: CSCapUrn.fromString(urn), title: "Tag", aliases: ["tag"])
+        }
+        let published = try capOf(#"cap:in="media:enc=utf8;text=prose";out="media:enc=utf8;label-set";tag"#)
+        XCTAssertNoThrow(
+            try checkMediaPublished(registry: registry, cap: published),
+            "a cap naming published types passes")
+
+        let nowhere = try capOf(#"cap:in="media:enc=utf8;nowhere-kind";out="media:enc=utf8;label-set";tag"#)
+        XCTAssertThrowsError(try checkMediaPublished(registry: registry, cap: nowhere)) { error in
+            guard case DevError.unpublishedMedia(let lines) = error else {
+                return XCTFail("a cap naming an unpublished type is refused, got \(error)")
+            }
+            XCTAssertEqual(lines, [
+                "cap '\(nowhere.capUrn.toString())' references media URN 'media:enc=utf8;nowhere-kind', "
+                    + "whose shape 'media:enc=utf8;nowhere-kind' is not in manifest v\(registry.manifestVersion)",
+            ])
+        }
     }
 
     // TEST7159: a project with two languages' entries is REFUSED, not silently
