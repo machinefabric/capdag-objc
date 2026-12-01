@@ -2716,6 +2716,17 @@ public func select(_ candidates: [WfCap], _ request: WfCap) throws -> WfCap? {
         returns: .value(Lungo.option(WfCap.lungoType)))
 }
 
+/// Lean's CapDAG.Exec.specializes : CapDAG.Exec.WfCap → CapDAG.Exec.WfCap → Bool
+public func specializes(_ abstractCap: WfCap, _ concrete: WfCap) throws -> Bool {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dExec_dspecializes), typeArgs: [],
+        args: { w in
+            try WfCap.lungoType.encode(&w, abstractCap)
+            try WfCap.lungoType.encode(&w, concrete)
+        },
+        returns: .value(Lungo.bool))
+}
+
 /// Lean's CapDAG.Exec.specificity : CapDAG.Exec.WfCap → Nat
 public func specificity(_ c: WfCap) throws -> LungoNat {
     return try program.invoke(
@@ -3131,11 +3142,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Query.lean",
         "start": {
-          "line": 693,
+          "line": 708,
           "column": 1
         },
         "end": {
-          "line": 698,
+          "line": 713,
           "column": 18
         }
       }
@@ -3477,6 +3488,26 @@ public let assuranceJSON = #"""
         "end": {
           "line": 464,
           "column": 87
+        }
+      }
+    },
+    {
+      "name": "CapDAG.specializes",
+      "kind": "lungo.relation",
+      "statement": "CapDAG.Cap → CapDAG.Cap → Prop",
+      "definition": "fun abstractCap concrete =>\n  TaggedUrn.meets concrete.input abstractCap.input ∧\n    CapDAG.serves concrete\n      { input := concrete.input.meet abstractCap.input, output := abstractCap.output, other := abstractCap.other,\n        effect := CapDAG.Effect.unspecified }",
+      "package": "capdagFormal",
+      "fingerprint": "20a72d690afcdb9f209c273d7fe1fba3fa50e9e6a595e427db1c81e5354baa3f",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Query.lean",
+        "start": {
+          "line": 480,
+          "column": 1
+        },
+        "end": {
+          "line": 491,
+          "column": 105
         }
       }
     },
@@ -6497,11 +6528,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 472,
+          "line": 488,
           "column": 1
         },
         "end": {
-          "line": 476,
+          "line": 492,
           "column": 49
         }
       }
@@ -6736,11 +6767,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 523,
+          "line": 539,
           "column": 1
         },
         "end": {
-          "line": 527,
+          "line": 543,
           "column": 61
         }
       }
@@ -6835,11 +6866,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 612,
+          "line": 628,
           "column": 1
         },
         "end": {
-          "line": 618,
+          "line": 634,
           "column": 34
         }
       }
@@ -6868,11 +6899,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 529,
+          "line": 545,
           "column": 1
         },
         "end": {
-          "line": 547,
+          "line": 563,
           "column": 72
         }
       }
@@ -6903,11 +6934,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 517,
+          "line": 533,
           "column": 1
         },
         "end": {
-          "line": 521,
+          "line": 537,
           "column": 62
         }
       }
@@ -6938,11 +6969,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 554,
+          "line": 570,
           "column": 1
         },
         "end": {
-          "line": 556,
+          "line": 572,
           "column": 62
         }
       }
@@ -7008,11 +7039,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 561,
+          "line": 577,
           "column": 1
         },
         "end": {
-          "line": 563,
+          "line": 579,
           "column": 64
         }
       }
@@ -7323,11 +7354,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 629,
+          "line": 645,
           "column": 1
         },
         "end": {
-          "line": 631,
+          "line": 647,
           "column": 90
         }
       }
@@ -7358,11 +7389,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 701,
+          "line": 717,
           "column": 1
         },
         "end": {
-          "line": 711,
+          "line": 727,
           "column": 32
         }
       }
@@ -7393,12 +7424,47 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 646,
+          "line": 662,
           "column": 1
         },
         "end": {
-          "line": 688,
+          "line": 704,
           "column": 77
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Exec.specializes_decides",
+      "relation": "lungo.decides",
+      "subjects": [
+        "CapDAG.Exec.specializes"
+      ],
+      "specifications": [
+        "CapDAG.specializes"
+      ],
+      "statement": "∀ (a c : CapDAG.Exec.WfCap),\n  CapDAG.Exec.specializes a c = true ↔ CapDAG.specializes (CapDAG.Exec.WfCap.toCap✝ a) (CapDAG.Exec.WfCap.toCap✝ c)",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "cd5e3d977810710fb97ae1584cbd549d5bfa45bb176ad37f9dddf19734b23e2e",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Exec.lean",
+        "start": {
+          "line": 477,
+          "column": 1
+        },
+        "end": {
+          "line": 482,
+          "column": 6
         }
       }
     },
@@ -7428,11 +7494,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 622,
+          "line": 638,
           "column": 1
         },
         "end": {
-          "line": 623,
+          "line": 639,
           "column": 77
         }
       }
@@ -7461,11 +7527,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 572,
+          "line": 588,
           "column": 1
         },
         "end": {
-          "line": 576,
+          "line": 592,
           "column": 7
         }
       }
@@ -10894,11 +10960,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 468,
+          "line": 484,
           "column": 1
         },
         "end": {
-          "line": 470,
+          "line": 486,
           "column": 43
         }
       }
@@ -11095,11 +11161,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 515,
+          "line": 531,
           "column": 1
         },
         "end": {
-          "line": 515,
+          "line": 531,
           "column": 70
         }
       }
@@ -11208,11 +11274,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 594,
+          "line": 610,
           "column": 1
         },
         "end": {
-          "line": 596,
+          "line": 612,
           "column": 98
         }
       }
@@ -11247,11 +11313,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 514,
+          "line": 530,
           "column": 1
         },
         "end": {
-          "line": 514,
+          "line": 530,
           "column": 70
         }
       }
@@ -11284,11 +11350,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 551,
+          "line": 567,
           "column": 1
         },
         "end": {
-          "line": 552,
+          "line": 568,
           "column": 74
         }
       }
@@ -11362,11 +11428,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 558,
+          "line": 574,
           "column": 1
         },
         "end": {
-          "line": 559,
+          "line": 575,
           "column": 74
         }
       }
@@ -11698,11 +11764,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 625,
+          "line": 641,
           "column": 1
         },
         "end": {
-          "line": 627,
+          "line": 643,
           "column": 50
         }
       }
@@ -11747,11 +11813,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 695,
+          "line": 711,
           "column": 1
         },
         "end": {
-          "line": 699,
+          "line": 715,
           "column": 45
         }
       }
@@ -11793,12 +11859,53 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 633,
+          "line": 649,
           "column": 1
         },
         "end": {
-          "line": 644,
+          "line": 660,
           "column": 9
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Exec.specializes",
+      "module": "CapDAG.Exec",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_array_push",
+          "lean_array_to_list",
+          "lean_mk_empty_array_with_capacity",
+          "lean_nat_dec_eq",
+          "lean_string_dec_eq",
+          "lean_string_dec_lt"
+        ]
+      },
+      "claims": [
+        "CapDAG.Exec.specializes_decides"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Exec.lean",
+        "start": {
+          "line": 468,
+          "column": 1
+        },
+        "end": {
+          "line": 475,
+          "column": 67
         }
       }
     },
@@ -11831,11 +11938,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 620,
+          "line": 636,
           "column": 1
         },
         "end": {
-          "line": 620,
+          "line": 636,
           "column": 54
         }
       }
@@ -11870,11 +11977,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 567,
+          "line": 583,
           "column": 1
         },
         "end": {
-          "line": 570,
+          "line": 586,
           "column": 72
         }
       }
