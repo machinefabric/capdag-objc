@@ -256,77 +256,6 @@ static NSString *CSValueText(id value) {
 
 // MARK: - Holding a value to the definitions of a media URN
 
-/// The JSON type a value is, as a refusal names what was received.
-static NSString *CSJsonTypeName(id value) {
-    if ([value isKindOfClass:[NSNull class]]) {
-        return @"null";
-    } else if ([value isKindOfClass:[NSNumber class]]) {
-        NSNumber *num = (NSNumber *)value;
-        if (CFGetTypeID((__bridge CFTypeRef)num) == CFBooleanGetTypeID()) {
-            return @"boolean";
-        } else if (!CFNumberIsFloatType((__bridge CFNumberRef)num)) {
-            return @"integer";
-        } else {
-            return @"number";
-        }
-    } else if ([value isKindOfClass:[NSString class]]) {
-        return @"string";
-    } else if ([value isKindOfClass:[NSArray class]]) {
-        return @"array";
-    } else if ([value isKindOfClass:[NSDictionary class]]) {
-        return @"object";
-    } else {
-        return NSStringFromClass([value class]);
-    }
-}
-
-/// What the type `definition` names refuses of `value`: the JSON type its
-/// profile names, and, for a definition that declares no encoding, a string or
-/// bytes. Empty when the value has that type.
-static NSArray<NSString *> *CSTypeErrors(CSMediaDef *definition, id value) {
-    NSString *profile = definition.profile;
-    BOOL typeMatches = YES;
-    NSString *expectedType = nil;
-
-    if (profile) {
-        if ([profile containsString:@"/schema/str"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSString class]];
-            expectedType = @"string";
-        } else if ([profile containsString:@"/schema/int"] && ![profile containsString:@"-array"]) {
-            if ([value isKindOfClass:[NSNumber class]]) {
-                NSNumber *num = (NSNumber *)value;
-                typeMatches = !CFNumberIsFloatType((__bridge CFNumberRef)num) &&
-                              CFGetTypeID((__bridge CFTypeRef)num) != CFBooleanGetTypeID();
-            } else {
-                typeMatches = NO;
-            }
-            expectedType = @"integer";
-        } else if ([profile containsString:@"/schema/num"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSNumber class]];
-            expectedType = @"number";
-        } else if ([profile containsString:@"/schema/bool"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSNumber class]] &&
-                          CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
-            expectedType = @"boolean";
-        } else if ([profile containsString:@"/schema/obj"] && ![profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSDictionary class]];
-            expectedType = @"object";
-        } else if ([profile containsString:@"-array"]) {
-            typeMatches = [value isKindOfClass:[NSArray class]];
-            expectedType = @"array";
-        }
-    }
-
-    // A definition that declares no encoding (no enc=) is bytes, not text.
-    if (!CSMediaUrnHasEncoding(definition.mediaUrn)) {
-        typeMatches = [value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSData class]];
-        expectedType = @"binary";
-    }
-
-    if (typeMatches) return @[];
-    return @[[NSString stringWithFormat:@"expects %@ but received %@", expectedType, CSJsonTypeName(value)]];
-}
-
 /// The rule of `validation` that `value` breaks: YES with *rule nil when it
 /// keeps them all, YES with *rule naming the one it breaks, and NO with
 /// *issue when a rule is malformed (a pattern that does not compile, a
@@ -395,9 +324,9 @@ static BOOL CSMediaValidationViolation(CSMediaValidation *validation,
 }
 
 /// Why `definition` refuses `value`: YES with *refusal nil when it takes it,
-/// YES with *refusal when it does not. The value is held to the type the
-/// definition names (CSTypeErrors) and its JSON schema, then to its
-/// validation rules; a definition with none of them takes every value. NO
+/// YES with *refusal when it does not. The value is held to the definition's
+/// JSON schema, then to its validation rules; a definition with neither takes
+/// every value, whatever profile URL it names. NO
 /// with an InvalidCapSchema error naming the definition when one of its rules
 /// is malformed.
 static BOOL CSDefinitionRefusal(NSString *capUrn,
@@ -406,11 +335,9 @@ static BOOL CSDefinitionRefusal(NSString *capUrn,
                                 CSMediaDefRefusal *_Nullable *_Nonnull refusal,
                                 NSError **error) {
     *refusal = nil;
-    NSMutableArray<NSString *> *schemaErrors = [NSMutableArray arrayWithArray:CSTypeErrors(definition, value)];
-    if (definition.schema) {
-        [schemaErrors addObjectsFromArray:[[CSJSONSchemaValidator validator] schemaErrorsOfValue:value
-                                                                                         schema:definition.schema]];
-    }
+    NSArray<NSString *> *schemaErrors = definition.schema
+        ? [[CSJSONSchemaValidator validator] schemaErrorsOfValue:value schema:definition.schema]
+        : @[];
     if (schemaErrors.count > 0) {
         *refusal = [CSMediaDefRefusal schemaRefusalOfMediaUrn:definition.mediaUrn schemaErrors:schemaErrors];
         return YES;

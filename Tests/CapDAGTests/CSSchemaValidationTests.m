@@ -919,6 +919,35 @@ static CSFabricRegistry *sizeRegistry(void) {
                   @"each definition is named: %@", error.localizedDescription);
 }
 
+// TEST7356: a media definition's profile URL is no rule: a definition naming
+// a profile and declaring neither a schema nor validation keys takes every
+// value, a string under a URL ending /schema/integer among them, as an
+// argument's value and as an output. capdag-objc fetches nothing from it.
+- (void)test7356_aProfileUrlIsNoRuleAndNothingIsFetched {
+    NSString *count = @"media:count;numeric";
+    CSFabricRegistry *registry = registryWithSpecs(@[
+        @{@"urn": count, @"media_type": @"application/json", @"title": @"Count",
+          @"profile_uri": @"https://capdag.com/schema/integer"},
+    ]);
+    NSError *error = nil;
+    CSCapUrn *urn = [CSCapUrn fromString:[NSString stringWithFormat:@"cap:in=\"media:void\";count;out=\"%@\"", count]
+                                   error:&error];
+    XCTAssertNotNil(urn, @"%@", error);
+    CSCap *cap = [CSCap capWithUrn:urn title:@"Count" aliases:@[@"count"]];
+    [cap addArg:[CSCapArg argWithMediaUrn:count name:@"count" required:YES
+                                  sources:@[[CSArgSource positionSource:0]]]];
+    [cap addOutput:[CSCapOutput outputWithMediaUrn:count name:@"count" outputDescription:@"The count"]];
+
+    for (id value in @[@"twelve", @2.5, @{@"n": @1}, @12]) {
+        error = nil;
+        XCTAssertTrue([CSInputValidator validateArguments:@[value] cap:cap registry:registry error:&error],
+                      @"%@ is an argument value: %@", value, error);
+        error = nil;
+        XCTAssertTrue([CSOutputValidator validateOutput:value cap:cap registry:registry error:&error],
+                      @"%@ is an output: %@", value, error);
+    }
+}
+
 // TEST8507: every definition a media URN resolves to is judged: a definition
 // whose validation pattern does not compile fails the call as a malformed cap
 // schema naming it, even when another definition takes the value.
