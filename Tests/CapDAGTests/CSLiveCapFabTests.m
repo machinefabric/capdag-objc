@@ -1019,6 +1019,52 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
     XCTAssertTrue(planned, @"a live feed's content is planned as a sequence");
 }
 
+// TEST7292: the graph lists its bookends, the file types a plan may begin on: in the whole fabric's graph, a text file and the JSON record file a cap gives, the definitions that list extensions, and neither a log whose URN carries `ext=log` and whose definition lists none, nor a JSON record, a model list or a market quote
+- (void)test7292_aGraphListsItsBookends {
+    NSString *textFile = @"media:enc=utf8;ext=txt";
+    NSString *recordFile = @"media:enc=utf8;ext=json;fmt=json;record";
+    NSString *record = @"media:enc=utf8;fmt=json;!list;record;!ext";
+    NSString *log = @"media:enc=utf8;ext=log";
+    NSString *modelList = @"media:enc=utf8;fmt=json;model-list;record";
+    NSString *quote = @"media:enc=utf8;fmt=json;market-quote;record";
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    NSArray<NSArray *> *definitions = @[
+        @[textFile, @[@"txt"]],
+        @[recordFile, @[@"json"]],
+        @[record, @[]],
+        @[log, @[]],
+        @[modelList, @[]],
+        @[quote, @[]],
+    ];
+    for (NSArray *definition in definitions) {
+        NSError *seedError = nil;
+        XCTAssertTrue(([registry addMediaDef:@{@"urn": definition[0], @"media_type": @"text/plain", @"title": definition[0],
+                                               @"version": @1, @"extensions": definition[1]} error:&seedError]), @"%@", seedError);
+    }
+    [registry insertCachedCapForTest:makeTestCap(record, recordFile, @"save-json", @"Save as JSON Record")];
+    [registry insertCachedCapForTest:makeTestCap(textFile, log, @"log-text", @"Log Text")];
+    [registry insertCachedCapForTest:makeTestCap(modelList, record, @"model-record", @"Model Record")];
+    [registry insertCachedCapForTest:makeTestCap(quote, record, @"quote-record", @"Quote Record")];
+
+    XCTestExpectation *built = [self expectationWithDescription:@"the graph of the fabric"];
+    __block CSLiveCapFab *graph = nil;
+    [CSLiveCapFab fromFabric:registry completion:^(CSLiveCapFab *fab, NSError *error) {
+        XCTAssertNotNil(fab, @"the fabric is read: %@", error);
+        graph = fab;
+        [built fulfill];
+    }];
+    [self waitForExpectations:@[built] timeout:10.0];
+    if (!graph) return;
+
+    NSArray<CSMediaUrn *> *expected = [@[mediaOf(recordFile), mediaOf(textFile)]
+        sortedArrayUsingComparator:^NSComparisonResult(CSMediaUrn *a, CSMediaUrn *b) { return [a compareStructurally:b]; }];
+    NSMutableArray<NSString *> *want = [NSMutableArray array];
+    for (CSMediaUrn *urn in expected) [want addObject:[urn toString]];
+    NSMutableArray<NSString *> *listed = [NSMutableArray array];
+    for (CSMediaUrn *urn in [graph bookends]) [listed addObject:[urn toString]];
+    XCTAssertEqualObjects(listed, want, @"the definitions that list extensions, in structural order");
+}
+
 // TEST7286: a graph synced from the caps cartridges advertise takes its bookends from the registry, not from what the media cache holds: a file type the manifest publishes and nothing has fetched yet is admitted as a source, its definition fetched, and the cap from it reaches the file type it gives
 - (void)test7286_aSyncedGraphPlansFromAFileTypeTheCacheDoesNotHold {
     NSString *draftUrn = [mediaOf(@"media:enc=utf8;ext=tdraft;test-draft") toString];

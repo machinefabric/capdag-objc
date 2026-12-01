@@ -127,6 +127,12 @@ typedef NS_ENUM(NSInteger, CSLiveMachinePlanEdgeType) {
 /// Mirrors Rust: LiveCapFab::ends_on
 - (NSArray<CSMediaUrn *> *)endsOn:(CSMediaUrn *)node;
 
+/// Every bookend this graph knows, in structural order: the file types a plan
+/// may begin on (admitsSource:isSequence:error:) and end on, each a media
+/// definition that lists file extensions.
+/// Mirrors Rust: LiveCapFab::bookends
+- (NSArray<CSMediaUrn *> *)bookends;
+
 /// Rebuild from a list of capabilities (replaces current contents).
 /// Cardinality transitions (ForEach/Collect) are synthesized during traversal.
 ///

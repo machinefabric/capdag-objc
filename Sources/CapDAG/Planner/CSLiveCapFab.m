@@ -173,6 +173,10 @@ NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
     return self.bookendNodes[[node toString]] ?: @[];
 }
 
+- (NSArray<CSMediaUrn *> *)bookends {
+    return self.knownBookends;
+}
+
 /// Whether a route reaching `node` reaches `target`: what the node holds, read
 /// complete, is inside the target, read open. A node that may also be something
 /// outside the target (`…;?list;?record` for a JSON record target) does not reach
