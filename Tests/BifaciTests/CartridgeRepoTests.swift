@@ -4,8 +4,8 @@ import XCTest
 // =============================================================================
 // CartridgeRepo Tests
 //
-// Mirrors the host-compatibility resolution + legacy-package-fallback tests
-// from `capdag/src/bifaci/cartridge_repo.rs`: TEST1847, TEST1849-1853.
+// Mirrors the registry build tests and the host-compatibility resolution
+// tests from `capdag/src/bifaci/cartridge_repo.rs`: TEST7400-7403, TEST1849-1853.
 // =============================================================================
 
 final class CartridgeRepoTests: XCTestCase {
@@ -25,8 +25,7 @@ final class CartridgeRepoTests: XCTestCase {
                     url: "https://cartridges.machinefabric.com/\(pkgName)",
                     format: format
                 )
-            ],
-            package: nil
+            ]
         )
     }
 
@@ -63,46 +62,71 @@ final class CartridgeRepoTests: XCTestCase {
         )
     }
 
-    // MARK: - TEST1847
+    /// The data of version 1.2.3 of a cartridge with one build, written as
+    /// `build` (JSON).
+    private func versionWithBuild(_ build: String) throws -> CartridgeVersionData {
+        let json = #"{"releaseDate": "2026-01-01", "builds": ["# + build + "]}"
+        return try JSONDecoder().decode(CartridgeVersionData.self, from: Data(json.utf8))
+    }
 
-    // TEST1847: A build from a registry manifest published BEFORE `packages[]` existed carries only the legacy singular `package` (no `format`). It must still deserialize (a missing `packages` must not fail the whole parse) and `primary_package()` must fall back to that legacy package, so a registry not yet republished with the dual-write keeps installing. When `packages[]` is present it is preferred over the legacy field.
-    func test1847_cartridgeBuildLegacyPackageFallback() throws {
-        // Legacy-only: `package`, no `packages`.
-        let legacyJSON = """
-        {
-            "platform": "linux-x86_64",
-            "package": {
-                "name": "imagecartridge-1.0.0.pkg",
-                "url": "https://cartridges.machinefabric.com/imagecartridge-1.0.0.pkg",
-                "sha256": "abc123",
-                "size": 1000
-            }
+    /// What `validate` refused `data` with, as version 1.2.3 of pdfcartridge;
+    /// "taken" when it refused nothing.
+    private func refusal(_ data: CartridgeVersionData) -> String {
+        do {
+            try data.validate(cartridgeId: "pdfcartridge", version: "1.2.3")
+            return "taken"
+        } catch CartridgeRepoError.parseError(let message) {
+            return message
+        } catch {
+            return "not a parse error: \(error)"
         }
-        """.data(using: .utf8)!
-        let legacy = try JSONDecoder().decode(CartridgeBuild.self, from: legacyJSON)
-        XCTAssertTrue(legacy.packages.isEmpty)
-        let primary = try XCTUnwrap(legacy.primaryPackage(), "legacy package must be read as a fallback")
-        XCTAssertEqual(primary.name, "imagecartridge-1.0.0.pkg")
-        XCTAssertEqual(primary.format, "") // legacy object has no format
-        XCTAssertTrue(primary.url.hasSuffix("imagecartridge-1.0.0.pkg"))
+    }
 
-        // packages[] present: preferred over the legacy field, native format wins.
-        let modernJSON = """
-        {
-            "platform": "linux-x86_64",
-            "package": {
-                "name": "legacy.pkg", "url": "https://x/legacy.pkg",
-                "sha256": "dead", "size": 1
-            },
-            "packages": [
-                {"name": "c.rpm", "url": "https://x/c.rpm", "sha256": "a", "size": 2, "format": "rpm"},
-                {"name": "c.deb", "url": "https://x/c.deb", "sha256": "b", "size": 3, "format": "deb"}
-            ]
-        }
-        """.data(using: .utf8)!
-        let modern = try JSONDecoder().decode(CartridgeBuild.self, from: modernJSON)
-        // linux prefers deb over rpm; the legacy `package` is ignored.
-        XCTAssertEqual(modern.primaryPackage()?.name, "c.deb")
+    // MARK: - packages[] alone (TEST7400-7403)
+
+    // TEST7400: a build that declares no `packages[]` is refused, naming the cartridge, version, build and platform, whatever singular `package` it carries: nothing is installed from `package`.
+    func test7400_aBuildWithoutPackagesIsRefusedWhateverPackageItCarries() throws {
+        let onlyPackage = try versionWithBuild(#"""
+            {"platform": "linux-x86_64",
+             "package": {"name": "c-1.2.3.deb", "url": "https://x/c-1.2.3.deb", "sha256": "aa", "size": 1}}
+            """#)
+        XCTAssertNil(onlyPackage.builds[0].packages, "an absent packages[] is read as absent")
+        XCTAssertNil(onlyPackage.builds[0].primaryPackage(), "the singular package is read by no one")
+        XCTAssertEqual(refusal(onlyPackage), "Cartridge pdfcartridge v1.2.3: build[0] (linux-x86_64) declares no `packages`")
+    }
+
+    // TEST7401: a build whose `packages[]` is empty is refused, naming the cartridge, version, build and platform, whatever singular `package` it carries.
+    func test7401_aBuildWithEmptyPackagesIsRefused() throws {
+        let empty = try versionWithBuild(#"""
+            {"platform": "darwin-arm64", "packages": [],
+             "package": {"name": "c-1.2.3.pkg", "url": "https://x/c-1.2.3.pkg", "sha256": "aa", "size": 1}}
+            """#)
+        XCTAssertNil(empty.builds[0].primaryPackage(), "the singular package is read by no one")
+        XCTAssertEqual(refusal(empty), "Cartridge pdfcartridge v1.2.3: build[0] (darwin-arm64) ships no packages")
+    }
+
+    // TEST7402: a build carrying both `packages[]` and the singular `package` is installed from `packages[]`, the host's native format first; the singular `package` is not read.
+    func test7402_aBuildWithPackagesAndPackageUsesPackages() throws {
+        let both = try versionWithBuild(#"""
+            {"platform": "linux-x86_64",
+             "package": {"name": "legacy.deb", "url": "https://x/legacy.deb", "sha256": "dead", "size": 1},
+             "packages": [
+                 {"name": "c.rpm", "url": "https://x/c.rpm", "sha256": "a", "size": 2, "format": "rpm"},
+                 {"name": "c.deb", "url": "https://x/c.deb", "sha256": "b", "size": 3, "format": "deb"}
+             ]}
+            """#)
+        XCTAssertEqual(refusal(both), "taken")
+        XCTAssertEqual(both.builds[0].primaryPackage()?.name, "c.deb")
+    }
+
+    // TEST7403: a package that declares no `format` is refused, naming the cartridge, version, build, platform and package, rather than read as a format that is empty.
+    func test7403_aPackageWithoutFormatIsRefused() throws {
+        let noFormat = try versionWithBuild(#"""
+            {"platform": "linux-x86_64",
+             "packages": [{"name": "c.deb", "url": "https://x/c.deb", "sha256": "a", "size": 1}]}
+            """#)
+        XCTAssertNil(try XCTUnwrap(noFormat.builds[0].packages?.first).format, "an absent format is read as absent")
+        XCTAssertEqual(refusal(noFormat), "Cartridge pdfcartridge v1.2.3: build[0] (linux-x86_64) package[0] declares no `format`")
     }
 
     // MARK: - resolveForHost (TEST1849-1852)
@@ -163,7 +187,7 @@ final class CartridgeRepoTests: XCTestCase {
         XCTAssertTrue(r.reason?.contains("windows-x86_64") ?? false)
     }
 
-    // TEST1852: a host build whose packages[] is empty AND has no legacy `package` ships no installer; resolution must SKIP it (not resolve to an un-downloadable version) and fall through to an older usable version.
+    // TEST1852: a host build whose packages[] is empty ships no installer; resolution must SKIP it (not resolve to an un-downloadable version) and fall through to an older usable version.
     func test1852_resolveForHostSkipsBuildWithNoInstaller() {
         var cartridge = cartridgeWithVersions("c", [
             // Latest has a linux build entry but we strip its installer below.
@@ -173,7 +197,6 @@ final class CartridgeRepoTests: XCTestCase {
         // Make 2.0.0's linux build ship nothing installable.
         var v2 = cartridge.versions["2.0.0"]!
         v2.builds[0].packages = []
-        v2.builds[0].package = nil
         cartridge.versions["2.0.0"] = v2
 
         let r = cartridge.resolveForHost("linux-x86_64")

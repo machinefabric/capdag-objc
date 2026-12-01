@@ -43,12 +43,12 @@ public struct CartridgeDistributionInfo: Codable, Hashable, Sendable {
     public let size: UInt64
     public let url: String
     /// Installer format: "pkg" (macOS), "deb"/"rpm" (Linux),
-    /// "msi"/"exe" (Windows). Defaulted + skipped-when-empty so the legacy
-    /// singular `package` (which has no `format`) round-trips through this
-    /// same struct.
-    public let format: String
+    /// "msi"/"exe" (Windows). `nil` when the manifest does not declare it;
+    /// validation refuses that, and an empty one, naming the build and the
+    /// package.
+    public let format: String?
 
-    public init(name: String, sha256: String, size: UInt64, url: String, format: String = "") {
+    public init(name: String, sha256: String, size: UInt64, url: String, format: String?) {
         self.name = name
         self.sha256 = sha256
         self.size = size
@@ -66,7 +66,7 @@ public struct CartridgeDistributionInfo: Codable, Hashable, Sendable {
         sha256 = try c.decode(String.self, forKey: .sha256)
         size = try c.decode(UInt64.self, forKey: .size)
         url = try c.decode(String.self, forKey: .url)
-        format = try c.decodeIfPresent(String.self, forKey: .format) ?? ""
+        format = try c.decodeIfPresent(String.self, forKey: .format)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -75,9 +75,7 @@ public struct CartridgeDistributionInfo: Codable, Hashable, Sendable {
         try c.encode(sha256, forKey: .sha256)
         try c.encode(size, forKey: .size)
         try c.encode(url, forKey: .url)
-        if !format.isEmpty {
-            try c.encode(format, forKey: .format)
-        }
+        try c.encodeIfPresent(format, forKey: .format)
     }
 }
 
@@ -87,47 +85,39 @@ public struct CartridgeDistributionInfo: Codable, Hashable, Sendable {
 /// `primaryPackage()`.
 public struct CartridgeBuild: Codable, Hashable, Sendable {
     public let platform: String
-    /// Per-format installer list (`.pkg`/`.deb`/`.rpm`/`.msi`/`.exe`).
-    /// Defaulted so a registry manifest published before `packages[]`
-    /// existed (carrying only the legacy singular `package`) still
-    /// deserializes instead of failing the whole parse.
-    public var packages: [CartridgeDistributionInfo]
-    /// Legacy singular installer (`{name,url,sha256,size}`, no `format`).
-    /// Read here only as a fallback when `packages[]` is absent, so a
-    /// registry not yet republished with the dual-write keeps installing.
-    public var package: CartridgeDistributionInfo?
+    /// Per-format installer list (`.pkg`/`.deb`/`.rpm`/`.msi`/`.exe`): what
+    /// installs the build, and the only field read for it. `nil` when the
+    /// manifest does not declare it; validation refuses that by name, and an
+    /// empty list too. The singular `package` a registry writes beside it for
+    /// installed macOS apps is read by no one.
+    public var packages: [CartridgeDistributionInfo]?
 
-    public init(platform: String, packages: [CartridgeDistributionInfo] = [], package: CartridgeDistributionInfo? = nil) {
+    public init(platform: String, packages: [CartridgeDistributionInfo]?) {
         self.platform = platform
         self.packages = packages
-        self.package = package
     }
 
     enum CodingKeys: String, CodingKey {
-        case platform, packages, package
+        case platform, packages
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         platform = try c.decode(String.self, forKey: .platform)
-        packages = try c.decodeIfPresent([CartridgeDistributionInfo].self, forKey: .packages) ?? []
-        package = try c.decodeIfPresent(CartridgeDistributionInfo.self, forKey: .package)
+        packages = try c.decodeIfPresent([CartridgeDistributionInfo].self, forKey: .packages)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(platform, forKey: .platform)
-        try c.encode(packages, forKey: .packages)
-        if let package = package {
-            try c.encode(package, forKey: .package)
-        }
+        try c.encodeIfPresent(packages, forKey: .packages)
     }
 
     /// The installer package the host should use, preferring the platform's
-    /// native format. Falls back to the legacy singular `package` when
-    /// `packages[]` is empty (pre-dual-write manifests). Returns `nil` only
-    /// when the build ships no installer at all.
+    /// native format, from `packages[]` alone. `nil` when the build declares
+    /// no packages or an empty list, which a validated manifest never holds.
     public func primaryPackage() -> CartridgeDistributionInfo? {
+        guard let packages else { return nil }
         let os = platform.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
         let preference: [String]
         switch os {
@@ -141,7 +131,7 @@ public struct CartridgeBuild: Codable, Hashable, Sendable {
                 return pkg
             }
         }
-        return packages.first ?? package
+        return packages.first
     }
 }
 
@@ -177,6 +167,59 @@ public struct CartridgeVersionData: Codable, Hashable, Sendable {
         minAppVersion = try c.decodeIfPresent(String.self, forKey: .minAppVersion) ?? ""
         builds = try c.decode([CartridgeBuild].self, forKey: .builds)
         notesURL = try c.decodeIfPresent(String.self, forKey: .notesURL)
+    }
+
+    /// Refuse, naming what is wrong, version `version` of cartridge
+    /// `cartridgeId` when a field a registry must declare is missing: no
+    /// builds, a build with no platform, a build that declares no `packages`
+    /// or ships none, and a package with no name or that declares no
+    /// `format` or an empty one. Mirrors the reference's
+    /// `validate_version_data`.
+    public func validate(cartridgeId id: String, version: String) throws {
+        guard !builds.isEmpty else {
+            throw CartridgeRepoError.parseError("Cartridge \(id) v\(version): no builds")
+        }
+        for (i, build) in builds.enumerated() {
+            guard !build.platform.isEmpty else {
+                throw CartridgeRepoError.parseError("Cartridge \(id) v\(version): build[\(i)] missing platform")
+            }
+            guard let packages = build.packages else {
+                throw CartridgeRepoError.parseError(
+                    "Cartridge \(id) v\(version): build[\(i)] (\(build.platform)) declares no `packages`")
+            }
+            guard !packages.isEmpty else {
+                throw CartridgeRepoError.parseError(
+                    "Cartridge \(id) v\(version): build[\(i)] (\(build.platform)) ships no packages")
+            }
+            for (j, package) in packages.enumerated() {
+                guard !package.name.isEmpty else {
+                    throw CartridgeRepoError.parseError(
+                        "Cartridge \(id) v\(version): build[\(i)] (\(build.platform)) package[\(j)] missing name")
+                }
+                guard let format = package.format else {
+                    throw CartridgeRepoError.parseError(
+                        "Cartridge \(id) v\(version): build[\(i)] (\(build.platform)) package[\(j)] declares no `format`")
+                }
+                guard !format.isEmpty else {
+                    throw CartridgeRepoError.parseError(
+                        "Cartridge \(id) v\(version): build[\(i)] (\(build.platform)) package[\(j)] (\(package.name)) missing format")
+                }
+            }
+        }
+    }
+}
+
+/// Why cartridge registry data is refused. Mirrors the reference's
+/// `CartridgeRepoError::ParseError`.
+public enum CartridgeRepoError: Error, Equatable, CustomStringConvertible {
+    /// A registry's data does not hold what it must; the message names the
+    /// cartridge, version, build and field.
+    case parseError(String)
+
+    public var description: String {
+        switch self {
+        case .parseError(let message): return "Failed to parse registry response: \(message)"
+        }
     }
 }
 
@@ -332,9 +375,8 @@ public struct CartridgeInfo: Sendable {
             guard let build = buildForHost(version: ver, hostPlatform: hostPlatform) else {
                 continue
             }
-            // primaryPackage() returns nil only when the build ships no
-            // installer at all — a build entry with an empty packages[] and no
-            // legacy package. That is a malformed registry build; skip it
+            // primaryPackage() returns nil only when the build declares no
+            // packages or an empty list. That is a malformed registry build; skip it
             // rather than resolve to a version the host cannot actually
             // download, and keep scanning older versions for a usable one.
             guard let pkg = build.primaryPackage() else {
