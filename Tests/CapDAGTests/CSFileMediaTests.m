@@ -4,8 +4,9 @@
 //
 //  The file media types a file's extension names, from the whole manifest,
 //  and what a file is. Mirrors the Rust reference's tests/file_media.rs
-//  (TEST7177-7184), the registry's file media tests (TEST607-609) and its
-//  kept file types tests (TEST7186-7187).
+//  (TEST7177-7184), the registry's file media tests (TEST607-609, TEST7331),
+//  its kept file types tests (TEST7186-7187) and the detection tests of the
+//  complete kinds a file may be (TEST7332-7342).
 //
 //  A stub registry serves, at its `definition` location, every media
 //  definition of fabric manifest 13 that carries the `ext=` file-type tag,
@@ -20,6 +21,7 @@
 #import <XCTest/XCTest.h>
 #import <CommonCrypto/CommonDigest.h>
 #import "CSFabricRegistry.h"
+#import "CSCap.h"
 #import "CSCharter.h"
 #import "CSFileMediaDetection.h"
 #import "CSInputResolver.h"
@@ -694,6 +696,323 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     XCTAssertTrue([error.localizedDescription containsString:indexFile], @"names the file: %@", error);
     XCTAssertTrue([error.localizedDescription containsString:@"corrupt"], @"%@", error);
     XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:indexFile], @"the file is left for whoever reads the error");
+}
+
+#pragma mark - Complete kinds (Rust detection.rs: TEST7331-TEST7339)
+
+static NSString *const CSKindProse = @"media:enc=utf8;ext=txt;text=prose";
+static NSString *const CSKindPip = @"media:enc=utf8;ext=txt;text=pip-requirements";
+static NSString *const CSPipPattern = @"^(?:[A-Za-z0-9][A-Za-z0-9._-]*(?:[<>=!~]=?[^\\s]+)?\\s*(?:#.*)?\\n?)+$";
+static NSString *const CSKindTypeScript = @"media:enc=utf8;ext=typescript";
+static NSString *const CSKindTransportStream = @"media:ext=ts;video";
+static NSString *const CSKindJson = @"media:enc=utf8;ext=json;fmt=json";
+static NSString *const CSKindJsonRecord = @"media:enc=utf8;ext=json;fmt=json;record";
+static NSString *const CSKindJsonList = @"media:enc=utf8;ext=json;fmt=json;list";
+static NSString *const CSKindJsonRecords = @"media:enc=utf8;ext=json;fmt=json;list;record";
+
+- (CSMediaUrn *)kind:(NSString *)urn {
+    NSError *error = nil;
+    CSMediaUrn *parsed = [CSMediaUrn fromString:urn error:&error];
+    XCTAssertNotNil(parsed, @"%@", error);
+    return parsed;
+}
+
+- (NSArray<CSMediaUrn *> *)kinds:(NSArray<NSString *> *)urns {
+    NSMutableArray<CSMediaUrn *> *out = [NSMutableArray array];
+    for (NSString *urn in urns) [out addObject:[self kind:urn]];
+    return out;
+}
+
+- (CSFileMediaCandidate *)candidate:(NSString *)urn pattern:(nullable NSString *)pattern {
+    CSFileMediaCandidate *candidate = [CSFileMediaCandidate new];
+    candidate.urn = [self kind:urn];
+    candidate.validation = pattern ? @{@"pattern": pattern} : nil;
+    return candidate;
+}
+
+/// What stands, as text; a failure when the file is refused.
+- (NSArray<NSString *> *)standing:(NSString *)content
+                       candidates:(NSArray<CSFileMediaCandidate *> *)candidates
+                           owners:(NSArray<NSString *> *)owners
+                           claims:(NSArray<NSString *> *)claims {
+    NSString *failure = nil;
+    CSTwoKinds *refused = nil;
+    NSArray<CSMediaUrn *> *survivors = CSSurvivingCandidates([content dataUsingEncoding:NSUTF8StringEncoding], YES, candidates,
+                                                             [self kinds:owners], [self kinds:claims], &refused, &failure);
+    XCTAssertNil(refused, @"the file is not refused: %@ or %@", [refused.first toString], [refused.second toString]);
+    XCTAssertNotNil(survivors, @"%@", failure);
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (CSMediaUrn *urn in survivors) [out addObject:[urn toString]];
+    return out;
+}
+
+/// The two kinds that refuse the file, and whether its bytes prove both.
+- (NSArray *)refused:(NSString *)content
+          candidates:(NSArray<CSFileMediaCandidate *> *)candidates
+              owners:(NSArray<NSString *> *)owners
+              claims:(NSArray<NSString *> *)claims {
+    NSString *failure = nil;
+    CSTwoKinds *refused = nil;
+    NSArray<CSMediaUrn *> *survivors = CSSurvivingCandidates([content dataUsingEncoding:NSUTF8StringEncoding], YES, candidates,
+                                                             [self kinds:owners], [self kinds:claims], &refused, &failure);
+    XCTAssertNil(survivors, @"the file is refused");
+    XCTAssertNotNil(refused, @"the file is refused: %@", failure);
+    return @[[refused.first toString], [refused.second toString], @(refused.proven)];
+}
+
+- (CSFabricRegistry *)registryOfExtension:(NSString *)extension kinds:(NSArray<NSString *> *)kinds {
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    for (NSString *kind in kinds) {
+        NSError *seedError = nil;
+        XCTAssertTrue(([registry addMediaDef:@{@"urn": kind, @"title": kind, @"media_type": @"application/octet-stream",
+                                               @"extensions": @[extension]} error:&seedError]), @"%@", seedError);
+    }
+    return registry;
+}
+
+// TEST7331: an extension's file types are listed in the structural order of
+// their URNs, never by their text: of two equally specific types whose URNs'
+// text sorts the other way (`file-path` before `file;` as text, `file` before
+// `file-path` as a key), the one whose tags say less first comes first, and a
+// host that cannot ask takes it.
+- (void)test7331_fileTypesOfAnExtensionAreInStructuralOrder {
+    CSFabricRegistry *registry = [self registryOfExtension:@"foo"
+                                                     kinds:@[@"media:ext=foo;file-path;sample", @"media:ext=foo;file;sample"]];
+    NSMutableArray<NSString *> *urns = [NSMutableArray array];
+    for (NSString *urn in [self urnsOf:registry extension:@"foo"]) [urns addObject:[[self kind:urn] toString]];
+    NSString *first = [[self kind:@"media:ext=foo;file;sample"] toString];
+    NSString *second = [[self kind:@"media:ext=foo;file-path;sample"] toString];
+    XCTAssertEqual([second compare:first options:NSLiteralSearch], NSOrderedAscending, @"the URNs' text sorts the other way");
+    XCTAssertEqualObjects(urns, (@[first, second]));
+    NSError *error = nil;
+    XCTAssertEqualObjects(CSPrimaryMedia(urns, &error), first,
+                          @"of two equally specific types, the structurally first is the primary: %@", error);
+}
+
+// TEST7332: a `.txt` is presumed prose by its extension, and what its bytes
+// prove outweighs that presumption: content pip requirements' pattern matches
+// is pip requirements alone, and any other `.txt` (prose, empty) is prose
+// alone. The two are values of one key, so no file is both.
+- (void)test7332_aProvenKindOutweighsThePresumptionItIsDisjointFrom {
+    NSArray *candidates = @[[self candidate:CSKindProse pattern:nil], [self candidate:CSKindPip pattern:CSPipPattern]];
+    XCTAssertEqualObjects(([self standing:@"requests==2.31.0\nnumpy>=1.26\n" candidates:candidates owners:@[] claims:@[]]),
+                          @[CSKindPip], @"a requirements file is pip requirements alone");
+    for (NSString *prose in @[@"Dear reader, this is a note.\n", @""]) {
+        XCTAssertEqualObjects(([self standing:prose candidates:candidates owners:@[] claims:@[]]), @[CSKindProse],
+                              @"%@ is prose alone", prose);
+    }
+}
+
+// TEST7333: an owned candidate a consulted cartridge claims is proven, so the
+// presumption disjoint from it falls; unclaimed, it does not stand and the
+// presumption does.
+- (void)test7333_aClaimedCandidateMakesThePresumptionFall {
+    NSArray *candidates = @[[self candidate:CSKindProse pattern:nil], [self candidate:CSKindPip pattern:nil]];
+    XCTAssertEqualObjects(([self standing:@"requests\n" candidates:candidates owners:@[CSKindPip] claims:@[CSKindPip]]),
+                          @[CSKindPip]);
+    XCTAssertEqualObjects(([self standing:@"requests\n" candidates:candidates owners:@[CSKindPip] claims:@[]]),
+                          @[CSKindProse]);
+}
+
+// TEST7334: two candidates of one extension that no file is at once, neither
+// ruled nor owned, both stand on the extension alone: detection refuses the
+// file, naming both, rather than calling it two things.
+- (void)test7334_twoUnprovenDisjointCandidatesRefuseTheFile {
+    CSFabricRegistry *registry = [self registryOfExtension:@"ts" kinds:@[CSKindTypeScript, CSKindTransportStream]];
+    NSString *path = [self write:@"main.ts" content:@"export const x = 1;\n"];
+    NSError *error = nil;
+    XCTAssertNil([self detectWithoutAdapters:path registry:registry error:&error]);
+    XCTAssertEqual(error.code, CSInputResolverErrorTwoKinds, @"%@", error);
+    XCTAssertEqualObjects((@[error.userInfo[CSInputResolverFirstKindKey], error.userInfo[CSInputResolverSecondKindKey],
+                             error.userInfo[CSInputResolverProvenKey]]),
+                          (@[CSKindTypeScript, CSKindTransportStream, @NO]));
+    XCTAssertEqualObjects(error.localizedDescription, ([NSString stringWithFormat:
+        @"%@ could be '%@' or '%@': nothing in its bytes proves either, and no file is both",
+        path, CSKindTypeScript, CSKindTransportStream]));
+}
+
+// TEST7335: of two disjoint candidates of one extension, the one a consulted
+// cartridge owns and claims stands alone.
+- (void)test7335_aClaimSettlesTwoDisjointCandidates {
+    NSArray *candidates = @[[self candidate:CSKindTypeScript pattern:nil], [self candidate:CSKindTransportStream pattern:nil]];
+    XCTAssertEqualObjects(([self standing:@"G" candidates:candidates owners:@[CSKindTransportStream]
+                                   claims:@[CSKindTransportStream]]), @[CSKindTransportStream]);
+}
+
+// TEST7336: two disjoint candidates whose content rules the file both meets:
+// its evidence contradicts itself, and the file is refused, naming both as
+// proven.
+- (void)test7336_twoProvenDisjointCandidatesRefuseTheFile {
+    NSArray *candidates = @[[self candidate:CSKindProse pattern:@"."], [self candidate:CSKindPip pattern:CSPipPattern]];
+    XCTAssertEqualObjects(([self refused:@"requests\n" candidates:candidates owners:@[] claims:@[]]),
+                          (@[CSKindProse, CSKindPip, @YES]));
+}
+
+// TEST7337: a cartridge that owns two disjoint candidates and claims both
+// proves two things no file is: the file is refused, naming both as proven.
+- (void)test7337_aCartridgeClaimingTwoDisjointKindsRefusesTheFile {
+    NSArray *candidates = @[[self candidate:CSKindJsonList pattern:nil], [self candidate:CSKindJsonRecord pattern:nil]];
+    XCTAssertEqualObjects(([self refused:@"{}" candidates:candidates owners:@[CSKindJson]
+                                  claims:@[CSKindJsonRecord, CSKindJsonList]]),
+                          (@[CSKindJsonList, CSKindJsonRecord, @YES]));
+}
+
+// TEST7338: candidates and claims are complete kinds. With the four JSON file
+// types owned by an adapter of `media:enc=utf8;ext=json;fmt=json`, the claim of
+// a record proves the record alone: read complete, the bare JSON file type is
+// JSON that is neither a list nor a record, which a record is not, so it does
+// not stand.
+- (void)test7338_aClaimProvesOnlyTheKindItNames {
+    NSMutableArray *candidates = [NSMutableArray array];
+    for (NSString *urn in @[CSKindJson, CSKindJsonList, CSKindJsonRecords, CSKindJsonRecord]) {
+        [candidates addObject:[self candidate:urn pattern:nil]];
+    }
+    XCTAssertEqualObjects(([self standing:@"{\"a\": 1}" candidates:candidates owners:@[CSKindJson] claims:@[CSKindJsonRecord]]),
+                          @[CSKindJsonRecord]);
+}
+
+// TEST7339: before its content is read, a file of an extension may be any of
+// the extension's kinds: each, read complete, is a base, and every one is
+// listed, in the candidates' order.
+- (void)test7339_extensionMediaListsEveryKindOfTheExtension {
+    CSFabricRegistry *registry = [self registryOfExtension:@"json"
+                                                     kinds:@[CSKindJson, CSKindJsonRecord, CSKindJsonList, CSKindJsonRecords]];
+    NSError *error = nil;
+    XCTAssertEqualObjects([self extensionMedia:@"json" registry:registry error:&error],
+                          (@[CSKindJson, CSKindJsonList, CSKindJsonRecords, CSKindJsonRecord]), @"%@", error);
+}
+
+static NSString *const CSKindDatText = @"media:enc=utf8;ext=dat";
+static NSString *const CSKindDatBinary = @"media:ext=dat;packed";
+
+/// What stands of `bytes`, as text, and the refusal, if any.
+- (NSArray<NSString *> *)standingOfBytes:(NSData *)bytes
+                                   whole:(BOOL)whole
+                              candidates:(NSArray<CSFileMediaCandidate *> *)candidates
+                                 refused:(CSTwoKinds *_Nullable *_Nonnull)refused {
+    NSString *failure = nil;
+    NSArray<CSMediaUrn *> *survivors = CSSurvivingCandidates(bytes, whole, candidates, @[], @[], refused, &failure);
+    XCTAssertNil(failure);
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (CSMediaUrn *urn in survivors) [out addObject:[urn toString]];
+    return out;
+}
+
+// TEST7340: what a kind says of its encoding, its bytes show. A kind that says
+// enc=utf8 is refuted by bytes that are no UTF-8, whatever rules it declares,
+// so the other kind of its extension stands alone; UTF-8 bytes prove nothing,
+// and the two kinds, unproven, refuse the file. A character the read window of
+// a longer file divides at its end is the window's, not the encoding's; the
+// same cut ending a whole file is no UTF-8.
+- (void)test7340_aKindSayingUtf8IsRefutedByBytesThatAreNoUtf8 {
+    const uint8_t binaryBytes[] = {0xff, 0xfe, 0x00};
+    NSData *binary = [NSData dataWithBytes:binaryBytes length:sizeof binaryBytes];
+    NSArray *candidates = @[[self candidate:CSKindDatText pattern:nil], [self candidate:CSKindDatBinary pattern:nil]];
+    CSTwoKinds *refused = nil;
+    XCTAssertEqualObjects([self standingOfBytes:binary whole:YES candidates:candidates refused:&refused], @[CSKindDatBinary]);
+    XCTAssertNil(refused);
+    XCTAssertEqualObjects(([self refused:@"plain words" candidates:candidates owners:@[] claims:@[]]),
+                          (@[CSKindDatText, CSKindDatBinary, @NO]), @"UTF-8 bytes refute nothing and prove nothing");
+    NSArray *ruled = @[[self candidate:CSKindDatText pattern:@".*"], [self candidate:CSKindDatBinary pattern:nil]];
+    XCTAssertEqualObjects([self standingOfBytes:binary whole:YES candidates:ruled refused:&refused], @[CSKindDatBinary],
+                          @"a pattern the kind declares does not save it from bytes that are no UTF-8");
+    const uint8_t cutBytes[] = {'c', 'a', 'f', 0xc3};
+    NSData *cut = [NSData dataWithBytes:cutBytes length:sizeof cutBytes];
+    NSArray *textAlone = @[[self candidate:CSKindDatText pattern:nil]];
+    XCTAssertEqualObjects([self standingOfBytes:cut whole:NO candidates:textAlone refused:&refused], @[CSKindDatText],
+                          @"the window of a longer file divides a character at its end");
+    XCTAssertEqualObjects([self standingOfBytes:cut whole:YES candidates:textAlone refused:&refused], @[],
+                          @"a whole file ending in half a character is no UTF-8");
+}
+
+// TEST7341: through detection of real files: a UTF-8 file longer than the read
+// window, whose window ends inside a character, is detected as its UTF-8 kind;
+// the same window's bytes as a whole file end in half a character, are no
+// UTF-8, and are none of the extension's kinds.
+- (void)test7341_aCharacterTheWindowDividesIsTheWindows {
+    CSFabricRegistry *registry = [self registryOfExtension:@"dat" kinds:@[CSKindDatText]];
+    NSMutableData *longer = [NSMutableData dataWithLength:CSMaxContentInspectionBytes - 1];
+    memset(longer.mutableBytes, 'a', longer.length);
+    [longer appendData:[@"éb" dataUsingEncoding:NSUTF8StringEncoding]];
+    NSString *longPath = [self.filesDir stringByAppendingPathComponent:@"long.dat"];
+    XCTAssertTrue([longer writeToFile:longPath atomically:NO]);
+    NSError *error = nil;
+    CSFileMedia *found = [self detectWithoutAdapters:longPath registry:registry error:&error];
+    XCTAssertEqualObjects(found.media, @[CSKindDatText], @"a character the window divides is the window's: %@", error);
+    NSString *cutPath = [self.filesDir stringByAppendingPathComponent:@"cut.dat"];
+    XCTAssertTrue([[longer subdataWithRange:NSMakeRange(0, CSMaxContentInspectionBytes)] writeToFile:cutPath atomically:NO]);
+    error = nil;
+    XCTAssertNil([self detectWithoutAdapters:cutPath registry:registry error:&error]);
+    XCTAssertEqual(error.code, CSInputResolverErrorInspectionFailed, @"a whole file ending in half a character is no UTF-8: %@", error);
+}
+
+static NSString *const CSKindTSSource = @"media:code;enc=utf8;ext=typescript;typescript";
+static NSString *const CSKindTSStream = @"media:ext=ts;video";
+
+- (CSFileMediaCandidate *)candidate:(NSString *)urn signature:(NSDictionary *)signature {
+    CSFileMediaCandidate *candidate = [CSFileMediaCandidate new];
+    candidate.urn = [self kind:urn];
+    candidate.validation = @{@"signature": signature};
+    return candidate;
+}
+
+/// `packets` 188-byte packets, each opening with the sync byte 0x47 and filled
+/// with bytes that are no UTF-8.
+- (NSData *)transportStream:(NSUInteger)packets {
+    NSMutableData *stream = [NSMutableData dataWithLength:packets * 188];
+    memset(stream.mutableBytes, 0xff, stream.length);
+    for (NSUInteger p = 0; p < packets; p++) ((uint8_t *)stream.mutableBytes)[p * 188] = 0x47;
+    return stream;
+}
+
+// TEST7342: a byte signature is judged on a file's raw bytes: met when its
+// bytes stand at its offset and at every stride after it whose whole signature
+// the bytes read hold, unmet when one is missing or the bytes are shorter than
+// offset and signature. So of `.ts`'s two kinds, an MPEG transport stream is the
+// stream alone, a UTF-8 file is TypeScript, the presumption, alone, and bytes
+// that are neither are no kind of `.ts`. A malformed signature is an error
+// naming its definition and the field; a value is held to a signature by its
+// UTF-8 bytes.
+- (void)test7342_aByteSignatureTellsATransportStreamFromTypescript {
+    NSDictionary *ts = @{@"hex": @"47", @"offset": @0, @"stride": @188};
+    NSArray *candidates = @[[self candidate:CSKindTSSource pattern:nil], [self candidate:CSKindTSStream signature:ts]];
+    CSTwoKinds *refused = nil;
+    NSData *stream = [self transportStream:4];
+    XCTAssertEqualObjects([self standingOfBytes:stream whole:YES candidates:candidates refused:&refused], @[CSKindTSStream]);
+    NSMutableData *broken = [stream mutableCopy];
+    ((uint8_t *)broken.mutableBytes)[188 * 2] = 0x00;
+    XCTAssertEqualObjects([self standingOfBytes:broken whole:YES candidates:candidates refused:&refused], @[],
+                          @"a packet without its sync byte: neither a stream nor UTF-8");
+    NSData *partial = [[self transportStream:3] subdataWithRange:NSMakeRange(0, 188 * 2 + 40)];
+    XCTAssertEqualObjects([self standingOfBytes:partial whole:YES candidates:candidates refused:&refused], @[CSKindTSStream],
+                          @"a stream cut inside a packet is judged by what the bytes hold");
+    XCTAssertEqualObjects(([self standing:@"export const x = 1;\n" candidates:candidates owners:@[] claims:@[]]), @[CSKindTSSource]);
+    XCTAssertEqualObjects([self standingOfBytes:[NSData data] whole:YES
+                                     candidates:@[[self candidate:CSKindTSStream signature:ts]] refused:&refused], @[],
+                          @"bytes shorter than offset and signature do not hold it");
+    const uint8_t png[] = {0x89, 0x50, 0x4e, 0x47, 0x0d};
+    XCTAssertEqualObjects([self standingOfBytes:[NSData dataWithBytes:png length:sizeof png] whole:YES
+                                     candidates:@[[self candidate:CSKindTSStream signature:@{@"hex": @"89504e47", @"offset": @0}]]
+                                        refused:&refused], @[CSKindTSStream],
+                          @"without a stride the signature stands once, at its offset");
+    NSArray *malformed = @[@[@{@"hex": @"4g", @"offset": @0}, @"signature.hex '4g'"], @[@{@"hex": @"4", @"offset": @0}, @"signature.hex '4'"],
+                           @[@{@"hex": @"4A", @"offset": @0}, @"signature.hex '4A'"],
+                           @[@{@"hex": @"47", @"offset": @0, @"stride": @0}, @"signature.stride '0'"]];
+    for (NSArray *each in malformed) {
+        NSString *failure = nil;
+        XCTAssertNil(CSSurvivingCandidates(stream, YES, @[[self candidate:CSKindTSStream signature:each[0]]], @[], @[], &refused, &failure));
+        XCTAssertTrue([failure containsString:CSKindTSStream] && [failure containsString:each[1]], @"%@", failure);
+    }
+    NSError *error = nil;
+    CSMediaValidation *held = [CSMediaValidation validationWithDictionary:@{@"signature": @{@"hex": @"4d5a", @"offset": @0}} error:&error];
+    XCTAssertNotNil(held, @"%@", error);
+    NSData *expected = CSByteSignatureBytes(held.signature, NULL);
+    XCTAssertTrue(CSByteSignatureHeldBy(held.signature, expected, [@"MZ90" dataUsingEncoding:NSUTF8StringEncoding]),
+                  @"a string is held to it by its UTF-8 bytes");
+    XCTAssertFalse(CSByteSignatureHeldBy(held.signature, expected, [@"ZM" dataUsingEncoding:NSUTF8StringEncoding]));
+    XCTAssertEqualObjects(CSByteSignatureDescription(held.signature), @"signature '4d5a' at 0");
+    XCTAssertNil([CSMediaValidation validationWithDictionary:@{@"signature": @{@"hex": @"4A", @"offset": @0}} error:&error]);
+    XCTAssertTrue([error.localizedDescription containsString:@"signature.hex '4A'"], @"%@", error);
 }
 
 @end

@@ -451,6 +451,19 @@ const lungo_value *capdagFormal_adapter_choice_ambiguous_i(const lungo_value *v)
 /* Field j of CapDAG.Detect.AdapterChoice.ambiguous (borrowed). */
 const lungo_value *capdagFormal_adapter_choice_ambiguous_j(const lungo_value *v);
 
+/* Ordering */
+#define CAPDAGFORMAL_ORDERING_FINGERPRINT "27056bd6bf5edccf9f57e2ad4952250bf67b6ec769dd7676eefe3b5b2c5ad51f"
+lungo_type *capdagFormal_ordering_type(void);
+#define CAPDAGFORMAL_ORDERING_LT 0
+/* Ordering.lt; takes ownership of the fields. */
+lungo_value *capdagFormal_ordering_lt(void);
+#define CAPDAGFORMAL_ORDERING_EQ 1
+/* Ordering.eq; takes ownership of the fields. */
+lungo_value *capdagFormal_ordering_eq(void);
+#define CAPDAGFORMAL_ORDERING_GT 2
+/* Ordering.gt; takes ownership of the fields. */
+lungo_value *capdagFormal_ordering_gt(void);
+
 /* CapDAG.Detect.Candidate */
 #define CAPDAGFORMAL_CANDIDATE_FINGERPRINT "4f32e81f041605d2521bcb87cf59dbcd1544930c35b0b096f9fc30ead4908aac"
 lungo_type *capdagFormal_candidate_type(void);
@@ -928,6 +941,10 @@ int32_t capdagFormal_write(const lungo_value *over, const lungo_value *frame, lu
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_adapter_for(const lungo_value *keys, const lungo_value *base, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Detect.mediaOrder : TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Ordering */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_media_order(const lungo_value *a, const lungo_value *b, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Detect.mostSpecific : List TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_most_specific(const lungo_value *us, const lungo_value *u, lungo_value **result, lungo_error **error);
@@ -935,6 +952,14 @@ int32_t capdagFormal_most_specific(const lungo_value *us, const lungo_value *u, 
 /* CapDAG.Detect.primary : List TaggedUrn.Exec.Wf → Option Nat */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_primary(const lungo_value *us, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Detect.proven : List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_proven(const lungo_value *owners, const lungo_value *claims, const lungo_value *c, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Detect.refusal : List CapDAG.Detect.Candidate → List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → Option (Nat × Nat) */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_refusal(const lungo_value *cs, const lungo_value *owners, const lungo_value *claims, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Detect.stands : List CapDAG.Detect.Candidate → List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

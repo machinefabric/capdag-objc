@@ -3,7 +3,7 @@
 //  CapDAG
 //
 //  What a file is: the one detection every host runs. The rule is the proved
-//  model's (CapDAG.Detect: stands, mostSpecific, primary), called through the
+//  model's (CapDAG.Detect: stands, refusal, proven, mostSpecific, primary), called through the
 //  C API of the program generated from it; this file does the I/O the model is
 //  handed. See CSFileMediaDetection.h.
 //
@@ -11,6 +11,7 @@
 //
 
 #import "CSFileMediaDetection.h"
+#import "CSCap.h"
 #import "CSInputResolver.h"
 #import "CSFabricRegistry.h"
 #import "CSMediaUrn.h"
@@ -103,6 +104,15 @@ const NSUInteger CSMaxContentInspectionBytes = 100 * 1024;
 @implementation CSFileMediaCandidate
 @end
 
+@interface CSTwoKinds ()
+@property (nonatomic, strong, readwrite) CSMediaUrn *first;
+@property (nonatomic, strong, readwrite) CSMediaUrn *second;
+@property (nonatomic, readwrite) BOOL proven;
+@end
+
+@implementation CSTwoKinds
+@end
+
 #pragma mark - Errors
 
 static NSError *CSDetectionError(CSInputResolverError code, NSString *path, NSString *message,
@@ -159,7 +169,7 @@ static id _Nullable CSRule(NSDictionary *rules, NSString *key) {
 /// Does the definition declare any rule?
 static BOOL CSDeclaresRules(NSDictionary *_Nullable rules) {
     if (!rules) return NO;
-    for (NSString *key in @[@"pattern", @"min_length", @"max_length", @"allowed_values", @"min", @"max"]) {
+    for (NSString *key in @[@"pattern", @"min_length", @"max_length", @"allowed_values", @"min", @"max", @"signature"]) {
         if (CSRule(rules, key) != nil) return YES;
     }
     return NO;
@@ -201,6 +211,13 @@ static BOOL CSRulesAreOfTheirKinds(CSMediaUrn *urn, NSDictionary *rules, NSStrin
         *failure = CSRuleOfWrongKind(urn, @"pattern", @"a string");
         return NO;
     }
+    id signature = CSRule(rules, @"signature");
+    NSString *signatureProblem = nil;
+    if (signature && !CSByteSignatureBytes(signature, &signatureProblem)) {
+        *failure = [NSString stringWithFormat:@"the media definition '%@' declares an invalid signature: %@",
+                    [urn toString], signatureProblem];
+        return NO;
+    }
     id allowed = CSRule(rules, @"allowed_values");
     if (allowed) {
         BOOL strings = [allowed isKindOfClass:[NSArray class]];
@@ -215,13 +232,34 @@ static BOOL CSRulesAreOfTheirKinds(CSMediaUrn *urn, NSDictionary *rules, NSStrin
     return YES;
 }
 
+/// The content as UTF-8 text, decoded as a stream: a character the window of a
+/// longer file (`whole` NO) divides at its end is the window's, not the
+/// encoding's, and is left out. nil when the bytes are no UTF-8. Mirrors Rust
+/// `Content::text`.
+static NSString *_Nullable CSTextOfContent(NSData *content, BOOL whole) {
+    NSUInteger length = content.length;
+    if (!whole) {
+        const uint8_t *bytes = content.bytes;
+        for (NSUInteger back = 1; back <= 3 && back <= length; back++) {
+            uint8_t lead = bytes[length - back];
+            if ((lead & 0xC0) == 0x80) continue;
+            NSUInteger needed = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+            if (needed > back) length -= back;
+            break;
+        }
+    }
+    return [[NSString alloc] initWithData:[content subdataWithRange:NSMakeRange(0, length)] encoding:NSUTF8StringEncoding];
+}
+
 /// What the rules say of the content: YES with *outMet when they could be
 /// read, NO with *failure naming the definition when one is not a rule (an
 /// invalid pattern, or a rule of the wrong kind). Mirrors Rust `meets`.
-static BOOL CSMeets(NSData *content, CSMediaUrn *urn, NSDictionary *rules, BOOL *outMet, NSString **failure) {
+static BOOL CSMeets(NSData *content, BOOL whole, CSMediaUrn *urn, NSDictionary *rules, BOOL *outMet, NSString **failure) {
     *outMet = NO;
     if (!CSRulesAreOfTheirKinds(urn, rules, failure)) return NO;
-    NSString *text = [[NSString alloc] initWithData:content encoding:NSUTF8StringEncoding];
+    NSString *text = CSTextOfContent(content, whole);
+    id signature = CSRule(rules, @"signature");
+    if (signature && !CSByteSignatureHeldBy(signature, CSByteSignatureBytes(signature, NULL), content)) return YES;
 
     NSString *pattern = CSRule(rules, @"pattern");
     if (pattern) {
@@ -258,25 +296,34 @@ static BOOL CSMeets(NSData *content, CSMediaUrn *urn, NSDictionary *rules, BOOL 
 }
 
 /// What a candidate's rules say of the content, as the model takes it (owned),
-/// or NULL with *failure naming the definition.
-static lungo_value *_Nullable CSRulesVerdict(NSData *content, CSFileMediaCandidate *candidate, NSString **failure) {
+/// or NULL with *failure naming the definition. A kind that says its encoding
+/// is UTF-8 (`enc=utf8`) is refuted by bytes that are no UTF-8, whatever rules
+/// it declares: what a kind says of its encoding, its bytes show. That check
+/// refutes and never proves.
+static lungo_value *_Nullable CSRulesVerdict(NSData *content, BOOL whole, CSFileMediaCandidate *candidate,
+                                             NSString **failure) {
+    if ([[candidate.urn exactValue:@"enc"] isEqualToString:@"utf8"] && CSTextOfContent(content, whole) == nil) {
+        return capdagFormal_rules_unmet();
+    }
     if (!CSDeclaresRules(candidate.validation)) return capdagFormal_rules_unruled();
     BOOL met = NO;
-    if (!CSMeets(content, candidate.urn, candidate.validation, &met, failure)) return NULL;
+    if (!CSMeets(content, whole, candidate.urn, candidate.validation, &met, failure)) return NULL;
     return met ? capdagFormal_rules_met() : capdagFormal_rules_unmet();
 }
 
 #pragma mark - The decision
 
 NSArray<CSMediaUrn *> *_Nullable CSSurvivingCandidates(NSData *content,
+                                                       BOOL whole,
                                                        NSArray<CSFileMediaCandidate *> *candidates,
                                                        NSArray<CSMediaUrn *> *owners,
                                                        NSArray<CSMediaUrn *> *claims,
+                                                       CSTwoKinds *_Nullable *_Nonnull refused,
                                                        NSString *_Nullable *_Nonnull failure) {
     NSUInteger n = candidates.count;
     lungo_value **modelled = calloc(MAX(n, (NSUInteger)1), sizeof(lungo_value *));
     for (NSUInteger i = 0; i < n; i++) {
-        lungo_value *rules = CSRulesVerdict(content, candidates[i], failure);
+        lungo_value *rules = CSRulesVerdict(content, whole, candidates[i], failure);
         if (!rules) {
             for (NSUInteger j = 0; j < i; j++) lungo_value_free(modelled[j]);
             free(modelled);
@@ -290,6 +337,42 @@ NSArray<CSMediaUrn *> *_Nullable CSSurvivingCandidates(NSData *content,
     free(cloned);
     lungo_value *ownerList = CSDetectModelUrns(owners);
     lungo_value *claimList = CSDetectModelUrns(claims);
+
+    lungo_value *refusal = NULL;
+    lungo_error *refusalError = NULL;
+    if (capdagFormal_refusal(all, ownerList, claimList, &refusal, &refusalError) != LUNGO_OK) {
+        CSDetectModelFailed(@"decide whether two standing candidates refuse the file", refusalError);
+    }
+    const lungo_value *pair = lungo_value_get_option(refusal);
+    if (pair) {
+        uint64_t i = 0;
+        uint64_t j = 0;
+        if (!lungo_value_get_nat(lungo_value_first(pair), &i) || !lungo_value_get_nat(lungo_value_second(pair), &j) ||
+            i >= (uint64_t)n || j >= (uint64_t)n) {
+            @throw [NSException exceptionWithName:NSInternalInconsistencyException
+                                           reason:@"capdag: the model's refusal names no two positions of the candidates"
+                                         userInfo:nil];
+        }
+        lungo_value *provenResult = NULL;
+        lungo_error *provenError = NULL;
+        if (capdagFormal_proven(ownerList, claimList, modelled[i], &provenResult, &provenError) != LUNGO_OK) {
+            CSDetectModelFailed(@"decide whether the content proves a candidate", provenError);
+        }
+        CSTwoKinds *two = [[CSTwoKinds alloc] init];
+        two.first = candidates[(NSUInteger)i].urn;
+        two.second = candidates[(NSUInteger)j].urn;
+        two.proven = lungo_value_get_bool(provenResult);
+        lungo_value_free(provenResult);
+        lungo_value_free(refusal);
+        for (NSUInteger k = 0; k < n; k++) lungo_value_free(modelled[k]);
+        free(modelled);
+        lungo_value_free(all);
+        lungo_value_free(ownerList);
+        lungo_value_free(claimList);
+        *refused = two;
+        return nil;
+    }
+    lungo_value_free(refusal);
 
     NSMutableArray<CSMediaUrn *> *standing = [NSMutableArray array];
     for (NSUInteger i = 0; i < n; i++) {
@@ -374,6 +457,37 @@ NSString *_Nullable CSPrimaryMedia(NSArray<NSString *> *media, NSError *_Nullabl
     }
     lungo_value_free(result);
     return primary;
+}
+
+/// The candidates that stand with no rules read and no cartridge asked: the
+/// kinds a file of the extension may be.
+static NSArray<CSMediaUrn *> *CSStandingKinds(NSArray<CSFileMediaCandidate *> *candidates) {
+    NSUInteger n = candidates.count;
+    lungo_value **modelled = calloc(MAX(n, (NSUInteger)1), sizeof(lungo_value *));
+    for (NSUInteger i = 0; i < n; i++) {
+        modelled[i] = capdagFormal_candidate_mk(lungo_value_clone(candidates[i].urn.inner.formalValue),
+                                                capdagFormal_rules_unruled());
+    }
+    lungo_value **cloned = calloc(MAX(n, (NSUInteger)1), sizeof(lungo_value *));
+    for (NSUInteger i = 0; i < n; i++) cloned[i] = lungo_value_clone(modelled[i]);
+    lungo_value *all = CSDetectModelList(cloned, n);
+    free(cloned);
+    lungo_value *none = CSDetectModelUrns(@[]);
+    NSMutableArray<CSMediaUrn *> *kinds = [NSMutableArray array];
+    for (NSUInteger i = 0; i < n; i++) {
+        lungo_value *result = NULL;
+        lungo_error *error = NULL;
+        if (capdagFormal_stands(all, none, none, modelled[i], &result, &error) != LUNGO_OK) {
+            CSDetectModelFailed(@"decide whether a candidate stands", error);
+        }
+        if (lungo_value_get_bool(result)) [kinds addObject:candidates[i].urn];
+        lungo_value_free(result);
+    }
+    for (NSUInteger i = 0; i < n; i++) lungo_value_free(modelled[i]);
+    free(modelled);
+    lungo_value_free(all);
+    lungo_value_free(none);
+    return kinds;
 }
 
 #pragma mark - The I/O
@@ -559,7 +673,23 @@ void CSDetectFileMedia(NSString *path,
         NSMutableArray<CSMediaUrn *> *claims = [NSMutableArray array];
         CSConsultFrom(pairs, 0, path, invoker, [NSMutableSet set], owners, claims, ^{
             NSString *failure = nil;
-            NSArray<CSMediaUrn *> *survivors = CSSurvivingCandidates(content, candidates, owners, claims, &failure);
+            CSTwoKinds *refused = nil;
+            NSArray<CSMediaUrn *> *survivors =
+                CSSurvivingCandidates(content, content.length == sizeBytes, candidates, owners, claims, &refused, &failure);
+            if (refused) {
+                NSString *first = [refused.first toString];
+                NSString *second = [refused.second toString];
+                NSString *why = refused.proven ? @"its bytes prove both" : @"nothing in its bytes proves either";
+                completion(nil, CSDetectionError(CSInputResolverErrorTwoKinds, path,
+                    [NSString stringWithFormat:@"%@ could be '%@' or '%@': %@, and no file is both",
+                                               path, first, second, why],
+                    @{
+                        CSInputResolverFirstKindKey: first,
+                        CSInputResolverSecondKindKey: second,
+                        CSInputResolverProvenKey: @(refused.proven),
+                    }));
+                return;
+            }
             if (!survivors) {
                 completion(nil, CSInspectionFailed(path, failure));
                 return;
@@ -589,20 +719,7 @@ void CSExtensionMedia(NSString *extension,
             completion(nil, error);
             return;
         }
-        NSMutableArray<CSFileMediaCandidate *> *unread = [NSMutableArray arrayWithCapacity:candidates.count];
-        for (CSFileMediaCandidate *candidate in candidates) {
-            CSFileMediaCandidate *bare = [[CSFileMediaCandidate alloc] init];
-            bare.urn = candidate.urn;
-            [unread addObject:bare];
-        }
-        NSString *failure = nil;
-        NSArray<CSMediaUrn *> *bases = CSSurvivingCandidates([NSData data], unread, @[], @[], &failure);
-        if (!bases) {
-            @throw [NSException exceptionWithName:NSInternalInconsistencyException
-                                           reason:[NSString stringWithFormat:
-                                               @"candidates with no rules are decided without reading a pattern: %@", failure]
-                                         userInfo:nil];
-        }
+        NSArray<CSMediaUrn *> *bases = CSStandingKinds(candidates);
         NSMutableArray<NSString *> *media = [NSMutableArray arrayWithCapacity:bases.count];
         for (CSMediaUrn *urn in bases) [media addObject:[urn toString]];
         completion(media, nil);

@@ -1615,12 +1615,13 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
                 [bookends addObject:urn];
             }
         }
-        NSArray<CSMediaUrn *> *sorted = [bookends sortedArrayUsingComparator:^NSComparisonResult(CSMediaUrn *a, CSMediaUrn *b) {
-            return [a compareStructurally:b];
+        NSArray<CSMediaUrn *> *sorted = [bookends sortedArrayWithOptions:NSSortStable
+                                                           usingComparator:^NSComparisonResult(CSMediaUrn *a, CSMediaUrn *b) {
+            return [a structuralCompare:b];
         }];
         NSMutableArray<CSMediaUrn *> *distinct = [NSMutableArray arrayWithCapacity:sorted.count];
         for (CSMediaUrn *urn in sorted) {
-            if (distinct.lastObject == nil || [distinct.lastObject compareStructurally:urn] != NSOrderedSame) {
+            if (distinct.lastObject == nil || ![distinct.lastObject isEquivalentTo:urn]) {
                 [distinct addObject:urn];
             }
         }
@@ -1816,16 +1817,36 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
             [named addObject:definition];
         }
     }
+    // Each extension's definitions in the structural order of their URNs
+    // (-[CSMediaUrn structuralCompare:]), each kept once up to equivalence: the
+    // order a file's candidates are judged in, so which of two equally
+    // specific types a host that cannot ask takes is decided by what their
+    // URNs say, never by how they are spelled.
     NSMutableDictionary<NSString *, NSArray<NSDictionary *> *> *sorted = [NSMutableDictionary dictionaryWithCapacity:index.count];
     for (NSString *key in index) {
-        NSArray<NSDictionary *> *byUrn = [index[key] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            return literal(a[@"urn"], b[@"urn"]);
-        }];
-        NSMutableArray<NSDictionary *> *unique = [NSMutableArray arrayWithCapacity:byUrn.count];
-        for (NSDictionary *definition in byUrn) {
-            if (![[unique.lastObject objectForKey:@"urn"] isEqualToString:definition[@"urn"]]) {
-                [unique addObject:definition];
+        NSMutableArray<NSArray *> *parsed = [NSMutableArray arrayWithCapacity:index[key].count];
+        for (NSDictionary *definition in index[key]) {
+            NSError *parseError = nil;
+            CSMediaUrn *urn = [definition[@"urn"] isKindOfClass:[NSString class]]
+                ? [CSMediaUrn fromString:definition[@"urn"] error:&parseError] : nil;
+            if (!urn) {
+                [self finishFileMediaLoad:nil error:CSRegistryError(CSFabricRegistryErrorFileTypes, [NSString stringWithFormat:
+                    @"the file media definition '%@' of manifest v%u is not a media URN: %@",
+                    definition[@"urn"], self.manifestVersion,
+                    parseError.localizedDescription ?: @"it is not a string"], parseError)];
+                return;
             }
+            [parsed addObject:@[urn, definition]];
+        }
+        [parsed sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+            return [(CSMediaUrn *)a[0] structuralCompare:b[0]];
+        }];
+        NSMutableArray<NSDictionary *> *unique = [NSMutableArray arrayWithCapacity:parsed.count];
+        CSMediaUrn *last = nil;
+        for (NSArray *each in parsed) {
+            if (last && [last isEquivalentTo:each[0]]) continue;
+            [unique addObject:each[1]];
+            last = each[0];
         }
         sorted[key] = unique;
     }

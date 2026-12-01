@@ -569,6 +569,23 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
         }
     }
 
+    // A byte signature holds a string by its UTF-8 bytes; no other value bears one.
+    if (validation.signature) {
+        NSData *expected = CSByteSignatureBytes(validation.signature, NULL);
+        BOOL held = expected && [value isKindOfClass:[NSString class]] &&
+            CSByteSignatureHeldBy(validation.signature, expected, [(NSString *)value dataUsingEncoding:NSUTF8StringEncoding]);
+        if (!held) {
+            if (error) {
+                *error = [CSValidationError mediaDefValidationFailedError:capUrn
+                                                              argumentName:argDef.mediaUrn
+                                                                  mediaUrn:mediaUrn
+                                                            validationRule:CSByteSignatureDescription(validation.signature)
+                                                               actualValue:value];
+            }
+            return NO;
+        }
+    }
+
     return YES;
 }
 
@@ -859,6 +876,22 @@ NSString * const CSValidationErrorExpectedTypeKey = @"CSValidationErrorExpectedT
                 *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
                                                                         mediaUrn:mediaUrn
                                                                   validationRule:rule
+                                                                     actualValue:value];
+            }
+            return NO;
+        }
+    }
+
+    // A byte signature holds a string by its UTF-8 bytes; no other value bears one.
+    if (validation.signature) {
+        NSData *expected = CSByteSignatureBytes(validation.signature, NULL);
+        BOOL held = expected && [value isKindOfClass:[NSString class]] &&
+            CSByteSignatureHeldBy(validation.signature, expected, [(NSString *)value dataUsingEncoding:NSUTF8StringEncoding]);
+        if (!held) {
+            if (error) {
+                *error = [CSValidationError outputMediaDefValidationFailedError:capUrn
+                                                                        mediaUrn:mediaUrn
+                                                                  validationRule:CSByteSignatureDescription(validation.signature)
                                                                      actualValue:value];
             }
             return NO;

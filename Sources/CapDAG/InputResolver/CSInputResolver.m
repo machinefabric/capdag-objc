@@ -16,6 +16,9 @@
 NSErrorDomain const CSInputResolverErrorDomain = @"CSInputResolverErrorDomain";
 NSString * const CSInputResolverPathKey = @"CSInputResolverPath";
 NSString * const CSInputResolverExtensionKey = @"CSInputResolverExtension";
+NSString * const CSInputResolverFirstKindKey = @"CSInputResolverFirstKind";
+NSString * const CSInputResolverSecondKindKey = @"CSInputResolverSecondKind";
+NSString * const CSInputResolverProvenKey = @"CSInputResolverProven";
 
 #pragma mark - CSResolvedFile Implementation
 

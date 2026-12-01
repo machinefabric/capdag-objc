@@ -473,6 +473,18 @@ CSMediaDef * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
     if (validationDict && [validationDict isKindOfClass:[NSDictionary class]]) {
         NSError *validationError = nil;
         validation = [CSMediaValidation validationWithDictionary:validationDict error:&validationError];
+        if (!validation) {
+            if (error) {
+                *error = [NSError errorWithDomain:CSMediaDefErrorDomain
+                                             code:CSMediaDefErrorUnresolvableMediaUrn
+                                         userInfo:@{
+                    NSLocalizedDescriptionKey: [NSString stringWithFormat:@"media def '%@' declares validation that cannot be read: %@",
+                                                mediaUrn, validationError.localizedDescription],
+                    NSUnderlyingErrorKey: validationError,
+                }];
+            }
+            return nil;
+        }
     }
 
     NSDictionary *metadata = nil;

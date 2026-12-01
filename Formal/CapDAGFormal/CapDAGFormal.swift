@@ -1153,6 +1153,47 @@ extension AdapterChoice {
     }
 }
 
+/// Lean's Ordering.
+public enum Ordering {
+    /// Lean's Ordering.lt.
+    case lt
+    /// Lean's Ordering.eq.
+    case eq
+    /// Lean's Ordering.gt.
+    case gt
+}
+
+extension Ordering: Equatable {}
+
+extension Ordering {
+    /// The layout fingerprint of Lean's Ordering.
+    public static var lungoFingerprint: String { "27056bd6bf5edccf9f57e2ad4952250bf67b6ec769dd7676eefe3b5b2c5ad51f" }
+
+    /// Describes Ordering for polymorphic functions.
+    public static var lungoType: LungoType<Ordering> {
+        LungoType<Ordering>(
+            expr: Lungo.inductiveExpr(27),
+            encode: { w, v in
+                switch v {
+                case .lt:
+                    w.u32(0)
+                case .eq:
+                    w.u32(1)
+                case .gt:
+                    w.u32(2)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .lt
+                case 1: return .eq
+                case 2: return .gt
+                case let c: throw LungoMalformed("constructor index \(c) of Ordering")
+                }
+            })
+    }
+}
+
 /// Lean's CapDAG.Detect.Candidate.
 public struct Candidate {
     public let urn: TaggedUrnFormal.Wf
@@ -1171,7 +1212,7 @@ extension Candidate {
     /// Describes CapDAG.Detect.Candidate for polymorphic functions.
     public static var lungoType: LungoType<Candidate> {
         LungoType<Candidate>(
-            expr: Lungo.inductiveExpr(27),
+            expr: Lungo.inductiveExpr(28),
             encode: { w, v in
                 w.u32(0)
                 try LungoExternWf.lungoType.encode(&w, v.urn)
@@ -1207,7 +1248,7 @@ extension WfCap {
     /// Describes CapDAG.Exec.WfCap for polymorphic functions.
     public static var lungoType: LungoType<WfCap> {
         LungoType<WfCap>(
-            expr: Lungo.inductiveExpr(28),
+            expr: Lungo.inductiveExpr(29),
             encode: { w, v in
                 w.u32(0)
                 try LungoExternWf.lungoType.encode(&w, v.input)
@@ -1240,7 +1281,7 @@ extension Illegal {
     /// Describes CapDAG.Illegal for polymorphic functions.
     public static var lungoType: LungoType<Illegal> {
         LungoType<Illegal>(
-            expr: Lungo.inductiveExpr(29),
+            expr: Lungo.inductiveExpr(30),
             encode: { w, v in
                 switch v {
                 case .bareTop:
@@ -1280,7 +1321,7 @@ extension Effect {
     /// Describes CapDAG.Effect for polymorphic functions.
     public static var lungoType: LungoType<Effect> {
         LungoType<Effect>(
-            expr: Lungo.inductiveExpr(30),
+            expr: Lungo.inductiveExpr(31),
             encode: { w, v in
                 switch v {
                 case .unspecified:
@@ -1327,7 +1368,7 @@ extension WfQuery {
     /// Describes CapDAG.Exec.WfQuery for polymorphic functions.
     public static var lungoType: LungoType<WfQuery> {
         LungoType<WfQuery>(
-            expr: Lungo.inductiveExpr(31),
+            expr: Lungo.inductiveExpr(32),
             encode: { w, v in
                 w.u32(0)
                 try WfAsk.lungoType.encode(&w, v.input)
@@ -1364,7 +1405,7 @@ extension Grade {
     /// Describes CapDAG.Grade for polymorphic functions.
     public static var lungoType: LungoType<Grade> {
         LungoType<Grade>(
-            expr: Lungo.inductiveExpr(32),
+            expr: Lungo.inductiveExpr(33),
             encode: { w, v in
                 switch v {
                 case .exact:
@@ -1410,7 +1451,7 @@ extension RunPhase {
     /// Describes CapDAG.Run.Control.RunPhase for polymorphic functions.
     public static var lungoType: LungoType<RunPhase> {
         LungoType<RunPhase>(
-            expr: Lungo.inductiveExpr(33),
+            expr: Lungo.inductiveExpr(34),
             encode: { w, v in
                 switch v {
                 case .running:
@@ -1458,7 +1499,7 @@ extension RunOutcome {
     /// Describes CapDAG.Run.Control.RunOutcome for polymorphic functions.
     public static var lungoType: LungoType<RunOutcome> {
         LungoType<RunOutcome>(
-            expr: Lungo.inductiveExpr(34),
+            expr: Lungo.inductiveExpr(35),
             encode: { w, v in
                 switch v {
                 case .completed:
@@ -1509,7 +1550,7 @@ extension RunAsk {
     /// Describes CapDAG.Run.Control.RunAsk for polymorphic functions.
     public static var lungoType: LungoType<RunAsk> {
         LungoType<RunAsk>(
-            expr: Lungo.inductiveExpr(35),
+            expr: Lungo.inductiveExpr(36),
             encode: { w, v in
                 switch v {
                 case .interrupt:
@@ -1557,7 +1598,7 @@ extension RunNext {
     /// Describes CapDAG.Run.Control.RunNext for polymorphic functions.
     public static var lungoType: LungoType<RunNext> {
         LungoType<RunNext>(
-            expr: Lungo.inductiveExpr(36),
+            expr: Lungo.inductiveExpr(37),
             encode: { w, v in
                 w.u32(0)
                 try RunPhase.lungoType.encode(&w, v.phase)
@@ -1600,7 +1641,7 @@ extension StepState {
     /// Describes CapDAG.Run.Step.StepState for polymorphic functions.
     public static var lungoType: LungoType<StepState> {
         LungoType<StepState>(
-            expr: Lungo.inductiveExpr(37),
+            expr: Lungo.inductiveExpr(38),
             encode: { w, v in
                 switch v {
                 case .waiting:
@@ -1660,7 +1701,7 @@ extension StepReport {
     /// Describes CapDAG.Run.Step.StepReport for polymorphic functions.
     public static var lungoType: LungoType<StepReport> {
         LungoType<StepReport>(
-            expr: Lungo.inductiveExpr(38),
+            expr: Lungo.inductiveExpr(39),
             encode: { w, v in
                 switch v {
                 case .progress(let complete):
@@ -1708,7 +1749,7 @@ extension Constraint {
     /// Describes TaggedUrn.Constraint for polymorphic functions.
     public static var lungoType: LungoType<Constraint> {
         LungoType<Constraint>(
-            expr: Lungo.inductiveExpr(39),
+            expr: Lungo.inductiveExpr(40),
             encode: { w, v in
                 switch v {
                 case .missing:
@@ -1751,7 +1792,7 @@ extension Pool {
     /// Describes CapDAG.Bifaci.Pools.Pool for polymorphic functions.
     public static var lungoType: LungoType<Pool> {
         LungoType<Pool>(
-            expr: Lungo.inductiveExpr(40),
+            expr: Lungo.inductiveExpr(41),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.name)
@@ -1785,7 +1826,7 @@ extension Rules {
     /// Describes CapDAG.Detect.Rules for polymorphic functions.
     public static var lungoType: LungoType<Rules> {
         LungoType<Rules>(
-            expr: Lungo.inductiveExpr(41),
+            expr: Lungo.inductiveExpr(42),
             encode: { w, v in
                 switch v {
                 case .unruled:
@@ -1826,7 +1867,7 @@ extension WfAsk {
     /// Describes CapDAG.Exec.WfAsk for polymorphic functions.
     public static var lungoType: LungoType<WfAsk> {
         LungoType<WfAsk>(
-            expr: Lungo.inductiveExpr(42),
+            expr: Lungo.inductiveExpr(43),
             encode: { w, v in
                 switch v {
                 case .unknown:
@@ -1877,7 +1918,7 @@ extension RunAct {
     /// Describes CapDAG.Run.Control.RunAct for polymorphic functions.
     public static var lungoType: LungoType<RunAct> {
         LungoType<RunAct>(
-            expr: Lungo.inductiveExpr(43),
+            expr: Lungo.inductiveExpr(44),
             encode: { w, v in
                 switch v {
                 case .none:
@@ -1922,7 +1963,7 @@ extension Values {
     /// Describes TaggedUrn.Values for polymorphic functions.
     public static var lungoType: LungoType<Values> {
         LungoType<Values>(
-            expr: Lungo.inductiveExpr(44),
+            expr: Lungo.inductiveExpr(45),
             encode: { w, v in
                 switch v {
                 case .oneOf(let vs):
@@ -2419,6 +2460,17 @@ public func adapterFor(_ keys: [TaggedUrnFormal.Wf], _ base: TaggedUrnFormal.Wf)
         returns: .value(AdapterChoice.lungoType))
 }
 
+/// Lean's CapDAG.Detect.mediaOrder : TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Ordering
+public func mediaOrder(_ a: TaggedUrnFormal.Wf, _ b: TaggedUrnFormal.Wf) throws -> Ordering {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dDetect_dmediaOrder), typeArgs: [],
+        args: { w in
+            try LungoExternWf.lungoType.encode(&w, a)
+            try LungoExternWf.lungoType.encode(&w, b)
+        },
+        returns: .value(Ordering.lungoType))
+}
+
 /// Lean's CapDAG.Detect.mostSpecific : List TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Bool
 public func mostSpecific(_ us: [TaggedUrnFormal.Wf], _ u: TaggedUrnFormal.Wf) throws -> Bool {
     return try program.invoke(
@@ -2438,6 +2490,30 @@ public func primary(_ us: [TaggedUrnFormal.Wf]) throws -> LungoNat? {
             try Lungo.list(LungoExternWf.lungoType).encode(&w, us)
         },
         returns: .value(Lungo.option(Lungo.nat)))
+}
+
+/// Lean's CapDAG.Detect.proven : List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Bool
+public func proven(_ owners: [TaggedUrnFormal.Wf], _ claims: [TaggedUrnFormal.Wf], _ c: Candidate) throws -> Bool {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dDetect_dproven), typeArgs: [],
+        args: { w in
+            try Lungo.list(LungoExternWf.lungoType).encode(&w, owners)
+            try Lungo.list(LungoExternWf.lungoType).encode(&w, claims)
+            try Candidate.lungoType.encode(&w, c)
+        },
+        returns: .value(Lungo.bool))
+}
+
+/// Lean's CapDAG.Detect.refusal : List CapDAG.Detect.Candidate → List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → Option (Nat × Nat)
+public func refusal(_ cs: [Candidate], _ owners: [TaggedUrnFormal.Wf], _ claims: [TaggedUrnFormal.Wf]) throws -> (LungoNat, LungoNat)? {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dDetect_drefusal), typeArgs: [],
+        args: { w in
+            try Lungo.list(Candidate.lungoType).encode(&w, cs)
+            try Lungo.list(LungoExternWf.lungoType).encode(&w, owners)
+            try Lungo.list(LungoExternWf.lungoType).encode(&w, claims)
+        },
+        returns: .value(Lungo.option(Lungo.pair(Lungo.nat, Lungo.nat))))
 }
 
 /// Lean's CapDAG.Detect.stands : List CapDAG.Detect.Candidate → List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Bool
@@ -2955,18 +3031,18 @@ public let assuranceJSON = #"""
       "name": "CapDAG.Detect.Claimed",
       "kind": "lungo.model",
       "statement": "List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Prop",
-      "definition": "fun claims c => ∃ r, r ∈ claims ∧ TaggedUrn.refines r.urn c.urn.urn",
+      "definition": "fun claims c => ∃ r, r ∈ claims ∧ TaggedUrn.refinesBothClosed r.urn c.urn.urn",
       "package": "capdagFormal",
-      "fingerprint": "fe4a974ca9d2bc8bd67853439b9dd65ecb4c2be9fb37f98adea3b89d4f296996",
+      "fingerprint": "adf895842262df1676da6b0dc5ca5f3895324be90e62695e0a707927348ab654",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 81,
+          "line": 104,
           "column": 1
         },
         "end": {
-          "line": 84,
+          "line": 108,
           "column": 50
         }
       }
@@ -2975,19 +3051,39 @@ public let assuranceJSON = #"""
       "name": "CapDAG.Detect.Covers",
       "kind": "lungo.model",
       "statement": "List TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Nat → Prop",
-      "definition": "fun keys base i => ∃ k, keys[i]? = some k ∧ TaggedUrn.refines base.urn k.urn",
+      "definition": "fun keys base i => ∃ k, keys[i]? = some k ∧ TaggedUrn.refinesClosed base.urn k.urn",
       "package": "capdagFormal",
-      "fingerprint": "0d6ec43f9c62f387b282da20a95e1ef2091253c36cfb37d0e3d4bf1e074be357",
+      "fingerprint": "9b03154fe01f2d2ba75aab450e3e5aaf22b9b1259ca7dd0301c7d11e7d227911",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 333,
+          "line": 532,
           "column": 1
         },
         "end": {
-          "line": 337,
-          "column": 60
+          "line": 536,
+          "column": 56
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.Disjoint",
+      "kind": "lungo.model",
+      "statement": "TaggedUrn.Urn → TaggedUrn.Urn → Prop",
+      "definition": "fun a b => ¬CapDAG.Detect.Share a b",
+      "package": "capdagFormal",
+      "fingerprint": "25d54967b2b897d20a08bdc5264c18335d965b53b3aa531b7130392e18a10b3c",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 115,
+          "column": 1
+        },
+        "end": {
+          "line": 117,
+          "column": 47
         }
       }
     },
@@ -2997,27 +3093,7 @@ public let assuranceJSON = #"""
       "statement": "List CapDAG.Detect.Candidate → CapDAG.Detect.Candidate → Prop",
       "definition": "fun cs c => ∀ (o : CapDAG.Detect.Candidate), o ∈ cs → ¬CapDAG.Detect.Strictly c.urn.urn o.urn.urn",
       "package": "capdagFormal",
-      "fingerprint": "65bfde085f4449bcf4bfbf02ae114fc7c733ba44a1b32b76bb313ae5b4be2286",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Detect.lean",
-        "start": {
-          "line": 71,
-          "column": 1
-        },
-        "end": {
-          "line": 74,
-          "column": 43
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Detect.MostSpecific",
-      "kind": "lungo.model",
-      "statement": "List TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Prop",
-      "definition": "fun us u => ∀ (t : TaggedUrn.Exec.Wf), t ∈ us → ¬CapDAG.Detect.Strictly t.urn u.urn",
-      "package": "capdagFormal",
-      "fingerprint": "8832cde6be5a839010dc8a410973f0620bc95406ef5f4f2732b2dedfdf5c3899",
+      "fingerprint": "d0204faece84cab9ef064c48ebc1d33f6cb106e18258b76fecf28ea51b922f3c",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
@@ -3027,52 +3103,12 @@ public let assuranceJSON = #"""
         },
         "end": {
           "line": 96,
-          "column": 35
+          "column": 43
         }
       }
     },
     {
-      "name": "CapDAG.Detect.Owned",
-      "kind": "lungo.model",
-      "statement": "List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Prop",
-      "definition": "fun owners c => ∃ o, o ∈ owners ∧ TaggedUrn.refines c.urn.urn o.urn",
-      "package": "capdagFormal",
-      "fingerprint": "e7428d706ab8847945e526151c7fcdf6be12f3757eed9063edbc3e1193a65b38",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Detect.lean",
-        "start": {
-          "line": 76,
-          "column": 1
-        },
-        "end": {
-          "line": 79,
-          "column": 50
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Detect.Stands",
-      "kind": "lungo.model",
-      "statement": "List CapDAG.Detect.Candidate → List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Prop",
-      "definition": "fun cs owners claims c =>\n  c.rules ≠ CapDAG.Detect.Rules.unmet ∧\n    (CapDAG.Detect.Owned owners c → CapDAG.Detect.Claimed claims c) ∧\n      (¬CapDAG.Detect.Owned owners c → c.rules = CapDAG.Detect.Rules.met ∨ CapDAG.Detect.IsBase cs c)",
-      "package": "capdagFormal",
-      "fingerprint": "0c719a96c3f2c4afef959c9a78c39b4e351d7a0f06fdb7ad393fe1713ee887e0",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Detect.lean",
-        "start": {
-          "line": 86,
-          "column": 1
-        },
-        "end": {
-          "line": 91,
-          "column": 54
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Detect.Strictly",
+      "name": "CapDAG.Detect.KeyStrictly",
       "kind": "lungo.model",
       "statement": "TaggedUrn.Urn → TaggedUrn.Urn → Prop",
       "definition": "fun a b => TaggedUrn.refines a b ∧ ¬TaggedUrn.refines b a",
@@ -3082,11 +3118,131 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 67,
+          "line": 503,
           "column": 1
         },
         "end": {
-          "line": 69,
+          "line": 506,
+          "column": 86
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.MostSpecific",
+      "kind": "lungo.model",
+      "statement": "List TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Prop",
+      "definition": "fun us u => ∀ (t : TaggedUrn.Exec.Wf), t ∈ us → ¬CapDAG.Detect.Strictly t.urn u.urn",
+      "package": "capdagFormal",
+      "fingerprint": "7c1fc474481ec9d54f31d4c55b2a6b697cdc851ccf08bb86414ecc9c3dc47f44",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 135,
+          "column": 1
+        },
+        "end": {
+          "line": 138,
+          "column": 35
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.Owned",
+      "kind": "lungo.model",
+      "statement": "List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Prop",
+      "definition": "fun owners c => ∃ o, o ∈ owners ∧ TaggedUrn.refinesClosed c.urn.urn o.urn",
+      "package": "capdagFormal",
+      "fingerprint": "1a5ee25e736bc6cc252d24efb3164fad2dac6ff4796e1336c6df8e30447be6df",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 98,
+          "column": 1
+        },
+        "end": {
+          "line": 102,
+          "column": 46
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.Proven",
+      "kind": "lungo.model",
+      "statement": "List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Prop",
+      "definition": "fun owners claims c =>\n  c.rules ≠ CapDAG.Detect.Rules.unmet ∧\n    (CapDAG.Detect.Owned owners c → CapDAG.Detect.Claimed claims c) ∧\n      (¬CapDAG.Detect.Owned owners c → c.rules = CapDAG.Detect.Rules.met)",
+      "package": "capdagFormal",
+      "fingerprint": "b8c03a33c77c39049430d8976b19dbeeeae2ab3703dff169478e8885e65c4f35",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 119,
+          "column": 1
+        },
+        "end": {
+          "line": 125,
+          "column": 40
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.Share",
+      "kind": "lungo.model",
+      "statement": "TaggedUrn.Urn → TaggedUrn.Urn → Prop",
+      "definition": "fun a b => a.scheme = b.scheme ∧ ∀ (key : String), TaggedUrn.tagMeets (a.tag key).closed (b.tag key).closed = true",
+      "package": "capdagFormal",
+      "fingerprint": "c4a1285e0e2f7872ff13ec7a85e7cfeb526ff676203ee3bc635b1b9bb61b1b34",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 110,
+          "column": 1
+        },
+        "end": {
+          "line": 113,
+          "column": 85
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.Stands",
+      "kind": "lungo.model",
+      "statement": "List CapDAG.Detect.Candidate → List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → CapDAG.Detect.Candidate → Prop",
+      "definition": "fun cs owners claims c =>\n  c.rules ≠ CapDAG.Detect.Rules.unmet ∧\n    (CapDAG.Detect.Owned owners c → CapDAG.Detect.Claimed claims c) ∧\n      (¬CapDAG.Detect.Owned owners c →\n        c.rules = CapDAG.Detect.Rules.met ∨\n          CapDAG.Detect.IsBase cs c ∧\n            ¬∃ x, x ∈ cs ∧ CapDAG.Detect.Proven owners claims x ∧ CapDAG.Detect.Disjoint x.urn.urn c.urn.urn)",
+      "package": "capdagFormal",
+      "fingerprint": "a1497bb275cb1c3e4079ccc2936f2de44319019cfe5e993496aa8333d55192d5",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 127,
+          "column": 1
+        },
+        "end": {
+          "line": 133,
+          "column": 89
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.Strictly",
+      "kind": "lungo.model",
+      "statement": "TaggedUrn.Urn → TaggedUrn.Urn → Prop",
+      "definition": "fun a b => TaggedUrn.refinesBothClosed a b ∧ ¬TaggedUrn.refinesBothClosed b a",
+      "package": "capdagFormal",
+      "fingerprint": "1e6917cf318873a25249dabb5e8bf53b847f3960d8a329cdb3b9c51e8f0cf67e",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 88,
+          "column": 1
+        },
+        "end": {
+          "line": 91,
           "column": 83
         }
       }
@@ -6142,7 +6298,7 @@ public let assuranceJSON = #"""
         "CapDAG.Detect.adapterFor"
       ],
       "specifications": [],
-      "statement": "∀ (keys : List TaggedUrn.Exec.Wf) (base : TaggedUrn.Exec.Wf) (i j : Nat),\n  CapDAG.Detect.adapterFor keys base = CapDAG.Detect.AdapterChoice.ambiguous i j →\n    i ≠ j ∧\n      CapDAG.Detect.Covers keys base i ∧\n        CapDAG.Detect.Covers keys base j ∧\n          ∀ (ki kj : TaggedUrn.Exec.Wf),\n            keys[i]? = some ki →\n              keys[j]? = some kj → ¬CapDAG.Detect.Strictly ki.urn kj.urn ∧ ¬CapDAG.Detect.Strictly kj.urn ki.urn",
+      "statement": "∀ (keys : List TaggedUrn.Exec.Wf) (base : TaggedUrn.Exec.Wf) (i j : Nat),\n  CapDAG.Detect.adapterFor keys base = CapDAG.Detect.AdapterChoice.ambiguous i j →\n    i ≠ j ∧\n      CapDAG.Detect.Covers keys base i ∧\n        CapDAG.Detect.Covers keys base j ∧\n          ∀ (ki kj : TaggedUrn.Exec.Wf),\n            keys[i]? = some ki →\n              keys[j]? = some kj → ¬CapDAG.Detect.KeyStrictly ki.urn kj.urn ∧ ¬CapDAG.Detect.KeyStrictly kj.urn ki.urn",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -6154,16 +6310,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "d3f9b65884267c0ff672cd2e0c814ce1bf6b891192782eccaa379022dc553716",
+      "fingerprint": "8b1c41c2da24c4870c9fc83e09fa045702cecd9f12fbe3f7c412887798ee6444",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 553,
+          "line": 752,
           "column": 1
         },
         "end": {
-          "line": 587,
+          "line": 786,
           "column": 16
         }
       }
@@ -6187,16 +6343,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "87921c30021ce79bb60aebc69a442570df0ff15e5320d8970d181b554f6297c9",
+      "fingerprint": "dc712dc6d4c194046c90796eafabe00bb7ee2d6899fe757e9b6209d4e44bdf9a",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 521,
+          "line": 720,
           "column": 1
         },
         "end": {
-          "line": 551,
+          "line": 750,
           "column": 12
         }
       }
@@ -6220,16 +6376,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "c6c8442eaf8043422e2b7f583f21bca3cf7b117e78f710a0cab26810faa31154",
+      "fingerprint": "06dabe78a6f5767a7814af0f604b79bf05253ecac473a0c68837795ed494fd52",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 494,
+          "line": 693,
           "column": 1
         },
         "end": {
-          "line": 519,
+          "line": 718,
           "column": 14
         }
       }
@@ -6241,7 +6397,7 @@ public let assuranceJSON = #"""
         "CapDAG.Detect.stands"
       ],
       "specifications": [],
-      "statement": "∀ (cs : List CapDAG.Detect.Candidate) (claims : List TaggedUrn.Exec.Wf) (c : CapDAG.Detect.Candidate),\n  CapDAG.Detect.IsBase cs c → c.rules ≠ CapDAG.Detect.Rules.unmet → CapDAG.Detect.stands cs [] claims c = true",
+      "statement": "∀ (cs : List CapDAG.Detect.Candidate) (claims : List TaggedUrn.Exec.Wf) (c : CapDAG.Detect.Candidate),\n  CapDAG.Detect.IsBase cs c →\n    c.rules ≠ CapDAG.Detect.Rules.unmet →\n      (∀ (x : CapDAG.Detect.Candidate), x ∈ cs → x.rules ≠ CapDAG.Detect.Rules.met) →\n        CapDAG.Detect.stands cs [] claims c = true",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -6253,17 +6409,50 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "b7319bb150e2449fe8bdd40fee3e6369d6a39cae23061bc1efc0f287c9f57d61",
+      "fingerprint": "eb9c38abfcc899b828d389fa5ca3b50a7c3bc197bf69ebdcadb4c98b0726d0f5",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 306,
+          "line": 450,
           "column": 1
         },
         "end": {
-          "line": 314,
-          "column": 31
+          "line": 461,
+          "column": 29
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.mediaOrder_eq",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Detect.mediaOrder"
+      ],
+      "specifications": [],
+      "statement": "∀ (a b : TaggedUrn.Exec.Wf), CapDAG.Detect.mediaOrder a b = Ordering.eq → TaggedUrn.equivalent a.urn b.urn",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "4cb93d13fa3a0971f2566aadfe24cca4a023cab2562e2d68ddba8ac86c085d53",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 987,
+          "column": 1
+        },
+        "end": {
+          "line": 995,
+          "column": 32
         }
       }
     },
@@ -6286,16 +6475,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "af18e1f9d572798503c8308ce382fd2a85c0ec4db14774eb081a73b4bffc9a82",
+      "fingerprint": "761e0d1e05fdb5ac2a036c50e4476641fd86d0909d6a237d5a2941ac07be1ee9",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 316,
+          "line": 495,
           "column": 1
         },
         "end": {
-          "line": 320,
+          "line": 499,
           "column": 40
         }
       }
@@ -6321,17 +6510,83 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "f21da7a59be1a48aa4b0ea6f06bd5609e4eb7ef33afaec669d56fc5a41f627ef",
+      "fingerprint": "79d8cbc3141be7e4b0b1b600514a54a6a0dbdac254b4f1c2670c534d1bdfb881",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 167,
+          "line": 311,
           "column": 1
         },
         "end": {
-          "line": 175,
+          "line": 319,
           "column": 58
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.no_disjoint_presumption",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Detect.stands"
+      ],
+      "specifications": [],
+      "statement": "∀ (cs : List CapDAG.Detect.Candidate) (owners claims : List TaggedUrn.Exec.Wf) (c x : CapDAG.Detect.Candidate),\n  x ∈ cs →\n    CapDAG.Detect.Proven owners claims x →\n      CapDAG.Detect.Disjoint x.urn.urn c.urn.urn →\n        CapDAG.Detect.stands cs owners claims c = true → CapDAG.Detect.Proven owners claims c",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "dc1e7907bfceb7307bbdfbc60575edc622c55d81027e2aaadf4fc34af7ef6284",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 485,
+          "column": 1
+        },
+        "end": {
+          "line": 493,
+          "column": 77
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.presumption_yields",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Detect.stands"
+      ],
+      "specifications": [],
+      "statement": "∀ (cs : List CapDAG.Detect.Candidate) (owners claims : List TaggedUrn.Exec.Wf) (c x : CapDAG.Detect.Candidate),\n  x ∈ cs →\n    CapDAG.Detect.Proven owners claims x →\n      CapDAG.Detect.Disjoint x.urn.urn c.urn.urn →\n        ¬CapDAG.Detect.Proven owners claims c → CapDAG.Detect.stands cs owners claims c = false",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "0eb45288a0664e9d869d7c17c4f8991a9868c10fcca87e72da88886c03c94a17",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 463,
+          "column": 1
+        },
+        "end": {
+          "line": 476,
+          "column": 40
         }
       }
     },
@@ -6359,11 +6614,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 273,
+          "line": 417,
           "column": 1
         },
         "end": {
-          "line": 287,
+          "line": 431,
           "column": 30
         }
       }
@@ -6392,11 +6647,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 257,
+          "line": 401,
           "column": 1
         },
         "end": {
-          "line": 271,
+          "line": 415,
           "column": 27
         }
       }
@@ -6425,12 +6680,181 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 249,
+          "line": 393,
           "column": 1
         },
         "end": {
-          "line": 255,
+          "line": 399,
           "column": 42
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.proven_decides",
+      "relation": "lungo.decides",
+      "subjects": [
+        "CapDAG.Detect.proven"
+      ],
+      "specifications": [
+        "CapDAG.Detect.Proven"
+      ],
+      "statement": "∀ (owners claims : List TaggedUrn.Exec.Wf) (c : CapDAG.Detect.Candidate),\n  CapDAG.Detect.proven owners claims c = true ↔ CapDAG.Detect.Proven owners claims c",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "f31f5655de6af386814cda8a4c65b70f8c589d9101f57706ba51fe09c4c10803",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 245,
+          "column": 1
+        },
+        "end": {
+          "line": 264,
+          "column": 43
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.proven_stands",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Detect.stands"
+      ],
+      "specifications": [],
+      "statement": "∀ (cs : List CapDAG.Detect.Candidate) (owners claims : List TaggedUrn.Exec.Wf) (c : CapDAG.Detect.Candidate),\n  CapDAG.Detect.Proven owners claims c → CapDAG.Detect.stands cs owners claims c = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "e772768fbeba582198dd061377516604684bf7db4accb27782cc13e27e598740",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 478,
+          "column": 1
+        },
+        "end": {
+          "line": 483,
+          "column": 81
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.refusal_none",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Detect.refusal"
+      ],
+      "specifications": [],
+      "statement": "∀ (cs : List CapDAG.Detect.Candidate) (owners claims : List TaggedUrn.Exec.Wf),\n  CapDAG.Detect.refusal cs owners claims = none →\n    ∀ (i j : Nat) (a b : CapDAG.Detect.Candidate),\n      i ≠ j →\n        cs[i]? = some a →\n          cs[j]? = some b →\n            CapDAG.Detect.Stands cs owners claims a →\n              CapDAG.Detect.Stands cs owners claims b → CapDAG.Detect.Share a.urn.urn b.urn.urn",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "4a9efca63574ab439f01390b3d0f5c6a93089e29531a8169ce0b5bc155050423",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 853,
+          "column": 1
+        },
+        "end": {
+          "line": 866,
+          "column": 72
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.refusal_some",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Detect.refusal"
+      ],
+      "specifications": [],
+      "statement": "∀ (cs : List CapDAG.Detect.Candidate) (owners claims : List TaggedUrn.Exec.Wf) (i j : Nat),\n  CapDAG.Detect.refusal cs owners claims = some (i, j) →\n    ∃ a b,\n      cs[i]? = some a ∧\n        cs[j]? = some b ∧\n          CapDAG.Detect.Stands cs owners claims a ∧\n            CapDAG.Detect.Stands cs owners claims b ∧ CapDAG.Detect.Disjoint a.urn.urn b.urn.urn",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "68adcadb95feaa2f468ebd1f2275ec816dee76e267efc0c46abb4506bcd9bb6a",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 868,
+          "column": 1
+        },
+        "end": {
+          "line": 880,
+          "column": 11
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.shares_decides",
+      "relation": "lungo.decides",
+      "subjects": [
+        "CapDAG.Detect.shares"
+      ],
+      "specifications": [
+        "CapDAG.Detect.Share"
+      ],
+      "statement": "∀ (a b : TaggedUrn.Exec.Wf), CapDAG.Detect.shares a b = true ↔ CapDAG.Detect.Share a.urn b.urn",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "eedeb481465b9ed0833380781a4bfdbd535e0cbff35e169a0cbab8fa3f83bef3",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 200,
+          "column": 1
+        },
+        "end": {
+          "line": 205,
+          "column": 6
         }
       }
     },
@@ -6455,16 +6879,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "b1468c0380f48dadafb8565bf6d94eb3c523d8f865914998a390ddf5ee0987d3",
+      "fingerprint": "7b37e0f3df45b7e3f95e60d91421cf57a1981a432f8fc84cb83492e81c2c2ee3",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 141,
+          "line": 285,
           "column": 1
         },
         "end": {
-          "line": 161,
+          "line": 305,
           "column": 43
         }
       }
@@ -6488,17 +6912,17 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "05573b0613bcf36118c8af926e99ff859fc155cbd17afc2e01333fae96494a7a",
+      "fingerprint": "224c1e685c35ef0d54ba57a37ea5a8d24873b77efadb2137ceaceb76ee7ddc45",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 291,
+          "line": 435,
           "column": 1
         },
         "end": {
-          "line": 304,
-          "column": 32
+          "line": 448,
+          "column": 34
         }
       }
     },
@@ -10801,12 +11225,55 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 485,
+          "line": 684,
           "column": 1
         },
         "end": {
-          "line": 492,
+          "line": 691,
           "column": 34
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.mediaOrder",
+      "module": "CapDAG.Detect",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_lt",
+          "lean_nat_shiftr",
+          "lean_nat_sub",
+          "lean_string_compare",
+          "lean_string_dec_eq",
+          "lean_string_dec_lt"
+        ]
+      },
+      "claims": [
+        "CapDAG.Detect.mediaOrder_eq"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 925,
+          "column": 1
+        },
+        "end": {
+          "line": 927,
+          "column": 75
         }
       }
     },
@@ -10839,11 +11306,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 163,
+          "line": 307,
           "column": 1
         },
         "end": {
-          "line": 165,
+          "line": 309,
           "column": 36
         }
       }
@@ -10879,12 +11346,98 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 185,
+          "line": 329,
           "column": 1
         },
         "end": {
-          "line": 187,
+          "line": 331,
           "column": 66
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.proven",
+      "module": "CapDAG.Detect",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_dec_eq",
+          "lean_string_dec_eq",
+          "lean_string_dec_lt"
+        ]
+      },
+      "claims": [
+        "CapDAG.Detect.proven_decides"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 213,
+          "column": 1
+        },
+        "end": {
+          "line": 216,
+          "column": 86
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Detect.refusal",
+      "module": "CapDAG.Detect",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_array_get_size",
+          "lean_array_mk",
+          "lean_array_uget_borrowed",
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_lt",
+          "lean_nat_sub",
+          "lean_string_dec_eq",
+          "lean_string_dec_lt",
+          "lean_usize_dec_eq",
+          "lean_usize_of_nat",
+          "lean_usize_sub"
+        ]
+      },
+      "claims": [
+        "CapDAG.Detect.refusal_none",
+        "CapDAG.Detect.refusal_some"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Detect.lean",
+        "start": {
+          "line": 803,
+          "column": 1
+        },
+        "end": {
+          "line": 808,
+          "column": 44
         }
       }
     },
@@ -10909,6 +11462,9 @@ public let assuranceJSON = #"""
       },
       "claims": [
         "CapDAG.Detect.bases_stand",
+        "CapDAG.Detect.no_disjoint_presumption",
+        "CapDAG.Detect.presumption_yields",
+        "CapDAG.Detect.proven_stands",
         "CapDAG.Detect.stands_decides",
         "CapDAG.Detect.unproven_refinement_falls"
       ],
@@ -10919,12 +11475,12 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Detect.lean",
         "start": {
-          "line": 115,
+          "line": 218,
           "column": 1
         },
         "end": {
-          "line": 122,
-          "column": 68
+          "line": 226,
+          "column": 79
         }
       }
     },

@@ -50,7 +50,12 @@ typedef NS_ERROR_ENUM(CSInputResolverErrorDomain, CSInputResolverError) {
     CSInputResolverErrorUnknownExtension = 11,
     /// The fabric's file media types could not be loaded (the registry's
     /// error is under NSUnderlyingErrorKey)
-    CSInputResolverErrorFabricUnavailable = 12
+    CSInputResolverErrorFabricUnavailable = 12,
+    /// Two of the file's standing candidates are kinds no file is at once:
+    /// nothing in its bytes proves either, or its bytes prove both (the two
+    /// under CSInputResolverFirstKindKey and CSInputResolverSecondKindKey,
+    /// whether its bytes prove both under CSInputResolverProvenKey)
+    CSInputResolverErrorTwoKinds = 13
 };
 
 /// userInfo key of a CSInputResolverErrorDomain error about one file: its path
@@ -60,6 +65,13 @@ FOUNDATION_EXPORT NSString * const CSInputResolverPathKey;
 /// userInfo key of a CSInputResolverErrorUnknownExtension error: the file's
 /// extension, lowercased (NSString).
 FOUNDATION_EXPORT NSString * const CSInputResolverExtensionKey;
+
+/// userInfo keys of a CSInputResolverErrorTwoKinds error: the first and the
+/// second of the two kinds (NSString), and whether the file's bytes prove both
+/// (NSNumber, a BOOL).
+FOUNDATION_EXPORT NSString * const CSInputResolverFirstKindKey;
+FOUNDATION_EXPORT NSString * const CSInputResolverSecondKindKey;
+FOUNDATION_EXPORT NSString * const CSInputResolverProvenKey;
 
 #pragma mark - Content Structure
 

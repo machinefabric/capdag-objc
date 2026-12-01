@@ -29,6 +29,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, nullable) NSNumber *maxLength;
 @property (nonatomic, readonly, nullable) NSString *pattern;
 @property (nonatomic, readonly, nullable) NSArray<NSString *> *allowedValues;
+/// A byte signature (`hex`, `offset`, an optional `stride`), as the definition
+/// writes it: bytes a file of the type holds at a fixed place. A string value
+/// is held to it by its UTF-8 bytes, and no other value bears one.
+@property (nonatomic, readonly, nullable) NSDictionary *signature;
 
 + (instancetype)validationWithMin:(nullable NSNumber *)min
                               max:(nullable NSNumber *)max
@@ -36,7 +40,7 @@ NS_ASSUME_NONNULL_BEGIN
                         maxLength:(nullable NSNumber *)maxLength
                           pattern:(nullable NSString *)pattern
                     allowedValues:(nullable NSArray<NSString *> *)allowedValues;
-+ (instancetype)validationWithDictionary:(NSDictionary * _Nonnull)dictionary error:(NSError * _Nullable * _Nullable)error NS_SWIFT_NAME(init(dictionary:error:));
++ (nullable instancetype)validationWithDictionary:(NSDictionary * _Nonnull)dictionary error:(NSError * _Nullable * _Nullable)error NS_SWIFT_NAME(init(dictionary:error:));
 
 /**
  * Convert validation to dictionary representation
@@ -45,6 +49,22 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSDictionary * _Nonnull)toDictionary;
 
 @end
+
+/// A byte signature's bytes, or nil with *failure naming the field and what is
+/// wrong: `hex` an even number of lower-case hexadecimal digits, `offset` a
+/// whole number from 0, and `stride`, when it has one, a positive whole number.
+/// Mirrors Rust `ByteSignature::bytes`.
+FOUNDATION_EXPORT NSData *_Nullable CSByteSignatureBytes(id signature, NSString *_Nullable *_Nullable failure);
+
+/// Whether `content` holds a signature CSByteSignatureBytes reads (`expected`
+/// its bytes): its bytes at its offset and, with a stride, at every
+/// `offset + k·stride` whose whole signature `content` holds. Bytes shorter than
+/// offset and signature do not hold it. Mirrors Rust `ByteSignature::held_by`.
+FOUNDATION_EXPORT BOOL CSByteSignatureHeldBy(NSDictionary *signature, NSData *expected, NSData *content);
+
+/// How a signature is named where a value breaks it: "signature '<hex>' at
+/// <offset>[ every <stride>]".
+FOUNDATION_EXPORT NSString *CSByteSignatureDescription(NSDictionary *signature);
 
 #pragma mark - CSArgSource
 

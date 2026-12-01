@@ -356,6 +356,17 @@ static NSArray<CSMediaUrn *> *CSMediaUrnsOfModel(const lungo_value *list) {
     return urns;
 }
 
+- (NSComparisonResult)structuralCompare:(CSMediaUrn *)other {
+    lungo_value *result = NULL;
+    lungo_error *error = NULL;
+    if (capdagFormal_media_order(self.inner.formalValue, other.inner.formalValue, &result, &error) != LUNGO_OK) {
+        CSMediaUrnModelFailed(@"order two media types", error);
+    }
+    uint32_t which = lungo_value_ctor_index(result);
+    lungo_value_free(result);
+    return which == 0 ? NSOrderedAscending : which == 1 ? NSOrderedSame : NSOrderedDescending;
+}
+
 - (NSArray<CSMediaUrn *> *)splits {
     lungo_value *result = NULL;
     lungo_error *error = NULL;

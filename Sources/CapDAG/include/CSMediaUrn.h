@@ -123,6 +123,17 @@ FOUNDATION_EXPORT NSComparisonResult CSCompareCodePoints(NSString *a, NSString *
 /// Mirrors Rust: impl Ord for MediaUrn
 - (NSComparisonResult)compareStructurally:(CSMediaUrn *)other;
 
+/// The structural order of two media URNs, read from what they say and never
+/// from their text: the scheme, then the tags in key order, each by its key,
+/// then by its constraint's form in the truth table's order (`?k`, `k?=…`,
+/// `k=…|!`, `k`, `k!=…`, `k=…`, `!k`), then by its values as a sorted set; a URN
+/// whose tags are the beginning of another's stands first. Decided by the
+/// proved model (Detect.mediaOrder), whose mediaOrder_eq says two URNs it puts
+/// in one place are equivalent. Where media types are listed in a fixed order,
+/// they are put in this one.
+/// Mirrors Rust: MediaUrn::structural_cmp
+- (NSComparisonResult)structuralCompare:(CSMediaUrn *)other;
+
 // MARK: - Builders (mirror Rust MediaUrn builders)
 
 /// A new MediaUrn with an added or replaced tag. The key must be an identifier; the

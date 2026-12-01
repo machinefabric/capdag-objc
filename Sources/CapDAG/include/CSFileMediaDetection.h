@@ -6,26 +6,31 @@
 //
 //  A file's extension names the file media types the fabric declares for it
 //  (its candidates: every definition of the pinned manifest that carries the
-//  `ext=` file-type tag and lists the extension,
-//  -[CSFabricRegistry fileMediaForExtension:completion:]). Its content decides
-//  between them, by the proved model (capdag/formal/CapDAG/Detect.lean,
-//  generated into the CapDAGFormalProgram target):
+//  `ext=` file-type tag and lists the extension, in the structural order of
+//  their URNs, -[CSFabricRegistry fileMediaForExtension:completion:]). Each
+//  candidate is the kind a file may be, read complete: a key it does not name
+//  the file does not have. Its content decides between them, by the proved
+//  model (capdag/formal/CapDAG/Detect.lean, generated into the
+//  CapDAGFormalProgram target):
 //
 //  - a candidate whose definition declares validation rules the content fails
 //    never stands;
 //  - a candidate under a cartridge's content-inspection adapter stands only if
-//    a consulted cartridge claims the file as it or as something more specific
-//    (the adapter speaks for its whole domain);
+//    a consulted cartridge claims the file as it, or as a kind inside it (the
+//    adapter speaks for its whole domain);
 //  - any other candidate stands if the content met rules it declares, or if it
-//    is a base type of the extension: no other candidate is more general. A
-//    refinement (digitized text of a `.txt`, a JSON record of a `.json`) is a
-//    claim about the content, and an unproven claim is never made.
+//    is a base of the extension that no proven candidate is disjoint from: the
+//    extension presumes it, and what the bytes prove (rules met, or a
+//    cartridge's claim) outweighs that presumption.
 //
-//  Of what stands, each line of refinement keeps only its most specific
-//  member. A `list` tag stays: it says what the content is (a CSV file is a
-//  list of records), never how many values are in transit. What is left is
-//  what the file is; more than one is a genuine alternative a host may offer.
-//  CSPrimaryMedia picks the one a host that cannot ask uses.
+//  A file two of whose standing candidates no file can be at once is refused,
+//  naming both (CSInputResolverErrorTwoKinds): either nothing in its bytes
+//  proves either, or its bytes prove both. Of what stands, each line of
+//  refinement keeps only its most specific member. A `list` tag stays: it says
+//  what the content is (a CSV file is a list of records), never how many
+//  values are in transit. What is left is what the file is; more than one is a
+//  genuine alternative a host may offer. CSPrimaryMedia picks the one a host
+//  that cannot ask uses.
 //
 //  What this module does itself is the I/O the model is handed: reading the
 //  content, evaluating each definition's rules against it, and asking the
@@ -127,15 +132,29 @@ FOUNDATION_EXPORT const NSUInteger CSMaxContentInspectionBytes;
 @property (nonatomic, copy, nullable) NSDictionary *validation;
 @end
 
+/// Two standing candidates no file is both, for which detection refuses a
+/// file: both unproven, or both proven by its bytes.
+/// Mirrors Rust: TwoKinds
+@interface CSTwoKinds : NSObject
+@property (nonatomic, strong, readonly) CSMediaUrn *first;
+@property (nonatomic, strong, readonly) CSMediaUrn *second;
+/// Whether the file's bytes prove both; otherwise nothing proves either.
+@property (nonatomic, readonly) BOOL proven;
+@end
+
 /// The candidates that stand (the model's `stands`), in the candidates'
-/// order, given the consulted adapters' URNs and what their cartridges
-/// claimed; nil with `failure` set when a definition's rules cannot be read,
-/// naming it.
+/// order, given what was read of the file (`content`, at most the inspection
+/// window, and `whole`, whether it is the whole file), the consulted adapters'
+/// URNs and what their cartridges claimed. nil with `refused` set when two standing candidates are kinds no
+/// file is at once (the model's `refusal`); nil with `failure` set when a
+/// definition's rules cannot be read, naming it.
 /// Mirrors Rust: surviving_candidates
 NSArray<CSMediaUrn *> *_Nullable CSSurvivingCandidates(NSData *content,
+                                                       BOOL whole,
                                                        NSArray<CSFileMediaCandidate *> *candidates,
                                                        NSArray<CSMediaUrn *> *owners,
                                                        NSArray<CSMediaUrn *> *claims,
+                                                       CSTwoKinds *_Nullable *_Nonnull refused,
                                                        NSString *_Nullable *_Nonnull failure);
 
 /// Of what stands, the most specific member of each line of refinement (the
@@ -155,7 +174,8 @@ NSString *_Nullable CSPrimaryMedia(NSArray<NSString *> *media, NSError *_Nullabl
 /// error in CSInputResolverErrorDomain: NoExtension, UnknownExtension (the
 /// fabric declares no file type for the extension), FabricUnavailable (the
 /// fabric's file types could not be loaded; the reason says why), NotFound,
-/// PermissionDenied, IOError, or InspectionFailed (its content is none of the
+/// PermissionDenied, IOError, TwoKinds (two standing candidates are kinds no
+/// file is at once), or InspectionFailed (its content is none of the
 /// candidates, a definition declares an invalid validation pattern, or a
 /// definition has no valid URN).
 ///
@@ -169,12 +189,14 @@ void CSDetectFileMedia(NSString *path,
                        id<CSCartridgeAdapterInvoker> invoker,
                        void (^completion)(CSFileMedia *_Nullable found, NSError *_Nullable error));
 
-/// What a file with this extension is before its content is read: the
-/// extension's base types (no candidate is more general), in the candidates'
-/// order — the model's rule with no rules read and no cartridge asked. Hosts
-/// that name a file's media from its name alone use this, and CSPrimaryMedia
-/// when they need one. Errors as CSDetectFileMedia's, before any content is
-/// read. Mirrors Rust: extension_media
+/// What a file with this extension may be before its content is read: the
+/// kinds its extension names, in the candidates' order, each read complete.
+/// With no rules read and no cartridge asked, the model's rule keeps every
+/// base (`bases_stand`); a file of the extension is one of them, and their
+/// join is what it is known to be by its name. Hosts that name a file's media
+/// from its name alone use this, and CSPrimaryMedia when they need one. Errors
+/// as CSDetectFileMedia's, before any content is read. Mirrors Rust:
+/// extension_media
 void CSExtensionMedia(NSString *extension,
                       CSFabricRegistry *registry,
                       void (^completion)(NSArray<NSString *> *_Nullable media, NSError *_Nullable error));

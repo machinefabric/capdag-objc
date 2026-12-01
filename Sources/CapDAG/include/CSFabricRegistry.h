@@ -313,8 +313,9 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 
 /// The fabric's file types that are bookends: every media definition the
 /// pinned manifest publishes with an `ext` tag that lists file extensions
-/// (CSStoredMediaDefIsBookend), the types a file is detected as. In structural
-/// order. They are loaded as fileMediaForExtension:completion: loads them, so
+/// (CSStoredMediaDefIsBookend), the types a file is detected as, in the
+/// structural order of their URNs (-[CSMediaUrn structuralCompare:]), each once
+/// up to equivalence. They are loaded as fileMediaForExtension:completion: loads them, so
 /// a definition that cannot be had fails the call, naming each one and why. A
 /// definition that lists extensions and carries no `ext` tag is a bookend too,
 /// and is not among them. Mirrors Rust `file_type_bookends`.
@@ -363,7 +364,9 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// The file media types a file with this extension can be: every media
 /// definition (a spec dictionary) of the pinned manifest whose URN carries the
 /// `ext=` file-type tag and whose `extensions` list the extension (any case),
-/// in URN order. Empty when the fabric declares no file type for it. A
+/// in the structural order of their URNs (-[CSMediaUrn structuralCompare:]),
+/// each once up to equivalence. Empty when the fabric declares no file type
+/// for it. A
 /// definition without the `ext=` tag is content, never a file type, whatever
 /// extensions it lists.
 ///

@@ -10,7 +10,80 @@
 #import "CSMediaDef.h"
 #import "CSMediaUrn.h"
 
+#pragma mark - Byte signatures
+
+NSData *_Nullable CSByteSignatureBytes(id signature, NSString *_Nullable *_Nullable failure) {
+    NSString *problem = nil;
+    NSMutableData *bytes = nil;
+    if (![signature isKindOfClass:[NSDictionary class]]) {
+        problem = @"a signature is a table of hex, offset and an optional stride";
+    } else {
+        NSDictionary *fields = signature;
+        for (NSString *key in fields) {
+            if (![@[@"hex", @"offset", @"stride"] containsObject:key]) {
+                problem = [NSString stringWithFormat:@"a signature has no field '%@'", key];
+            }
+        }
+        id hex = fields[@"hex"];
+        id offset = fields[@"offset"];
+        id stride = fields[@"stride"];
+        BOOL lowerHex = [hex isKindOfClass:[NSString class]] && [hex length] > 0 && [hex length] % 2 == 0 &&
+            [hex rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"].invertedSet]
+                .location == NSNotFound;
+        BOOL wholeOffset = [offset isKindOfClass:[NSNumber class]] && [offset doubleValue] == floor([offset doubleValue]) &&
+            [offset doubleValue] >= 0;
+        BOOL goodStride = stride == nil || stride == [NSNull null] ||
+            ([stride isKindOfClass:[NSNumber class]] && [stride doubleValue] == floor([stride doubleValue]) &&
+             [stride doubleValue] >= 1);
+        if (problem) {
+        } else if (!lowerHex) {
+            problem = [NSString stringWithFormat:@"signature.hex '%@' is no bytes: an even number of hex digits, lower case", hex];
+        } else if (!wholeOffset) {
+            problem = [NSString stringWithFormat:@"signature.offset '%@' is no offset: a whole number, 0 or more", offset];
+        } else if (!goodStride) {
+            problem = [NSString stringWithFormat:@"signature.stride '%@' is no stride: a positive whole number", stride];
+        } else {
+            bytes = [NSMutableData dataWithCapacity:[hex length] / 2];
+            for (NSUInteger i = 0; i < [hex length]; i += 2) {
+                unsigned int value = 0;
+                [[NSScanner scannerWithString:[hex substringWithRange:NSMakeRange(i, 2)]] scanHexInt:&value];
+                uint8_t byte = (uint8_t)value;
+                [bytes appendBytes:&byte length:1];
+            }
+        }
+    }
+    if (problem && failure) *failure = problem;
+    return problem ? nil : bytes;
+}
+
+BOOL CSByteSignatureHeldBy(NSDictionary *signature, NSData *expected, NSData *content) {
+    NSUInteger offset = [signature[@"offset"] unsignedIntegerValue];
+    id strideValue = signature[@"stride"];
+    if (content.length < offset + expected.length) return NO;
+    const uint8_t *bytes = content.bytes;
+    if (strideValue == nil || strideValue == [NSNull null]) {
+        return memcmp(bytes + offset, expected.bytes, expected.length) == 0;
+    }
+    NSUInteger stride = [strideValue unsignedIntegerValue];
+    for (NSUInteger start = offset; start + expected.length <= content.length; start += stride) {
+        if (memcmp(bytes + start, expected.bytes, expected.length) != 0) return NO;
+    }
+    return YES;
+}
+
+NSString *CSByteSignatureDescription(NSDictionary *signature) {
+    id stride = signature[@"stride"];
+    if (stride == nil || stride == [NSNull null]) {
+        return [NSString stringWithFormat:@"signature '%@' at %@", signature[@"hex"], signature[@"offset"]];
+    }
+    return [NSString stringWithFormat:@"signature '%@' at %@ every %@", signature[@"hex"], signature[@"offset"], stride];
+}
+
 #pragma mark - CSMediaValidation Implementation
+
+@interface CSMediaValidation ()
+@property (nonatomic, readwrite, nullable) NSDictionary *signature;
+@end
 
 @implementation CSMediaValidation
 
@@ -30,7 +103,7 @@
     return validation;
 }
 
-+ (instancetype)validationWithDictionary:(NSDictionary *)dictionary error:(NSError **)error {
++ (nullable instancetype)validationWithDictionary:(NSDictionary *)dictionary error:(NSError **)error {
     NSNumber *min = dictionary[@"min"];
     NSNumber *max = dictionary[@"max"];
     NSNumber *minLength = dictionary[@"min_length"];
@@ -38,21 +111,37 @@
     NSString *pattern = dictionary[@"pattern"];
     NSArray<NSString *> *allowedValues = dictionary[@"allowed_values"];
 
-    return [self validationWithMin:min
-                               max:max
-                         minLength:minLength
-                         maxLength:maxLength
-                           pattern:pattern
-                     allowedValues:allowedValues];
+    CSMediaValidation *validation = [self validationWithMin:min
+                                                        max:max
+                                                  minLength:minLength
+                                                  maxLength:maxLength
+                                                    pattern:pattern
+                                              allowedValues:allowedValues];
+    id signature = dictionary[@"signature"];
+    if (signature && signature != [NSNull null]) {
+        NSString *failure = nil;
+        if (!CSByteSignatureBytes(signature, &failure)) {
+            if (error) {
+                *error = [NSError errorWithDomain:@"CSMediaValidation"
+                                             code:1
+                                         userInfo:@{NSLocalizedDescriptionKey: failure}];
+            }
+            return nil;
+        }
+        validation.signature = [signature copy];
+    }
+    return validation;
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    return [CSMediaValidation validationWithMin:self.min
-                                                max:self.max
-                                          minLength:self.minLength
-                                          maxLength:self.maxLength
-                                            pattern:self.pattern
-                                      allowedValues:self.allowedValues];
+    CSMediaValidation *copy = [CSMediaValidation validationWithMin:self.min
+                                                               max:self.max
+                                                         minLength:self.minLength
+                                                         maxLength:self.maxLength
+                                                           pattern:self.pattern
+                                                     allowedValues:self.allowedValues];
+    copy.signature = self.signature;
+    return copy;
 }
 
 - (void)encodeWithCoder:(NSCoder *)coder {
@@ -62,6 +151,7 @@
     [coder encodeObject:self.maxLength forKey:@"maxLength"];
     [coder encodeObject:self.pattern forKey:@"pattern"];
     [coder encodeObject:self.allowedValues forKey:@"allowedValues"];
+    [coder encodeObject:self.signature forKey:@"signature"];
 }
 
 - (nullable instancetype)initWithCoder:(NSCoder *)coder {
@@ -73,6 +163,9 @@
         _maxLength = [coder decodeObjectOfClass:[NSNumber class] forKey:@"maxLength"];
         _pattern = [coder decodeObjectOfClass:[NSString class] forKey:@"pattern"];
         _allowedValues = [coder decodeObjectOfClass:[NSArray class] forKey:@"allowedValues"];
+        _signature = [coder decodeObjectOfClasses:[NSSet setWithObjects:[NSDictionary class], [NSString class],
+                                                   [NSNumber class], nil]
+                                           forKey:@"signature"];
     }
     return self;
 }
@@ -88,6 +181,7 @@
     if (self.allowedValues && self.allowedValues.count > 0) {
         dict[@"allowed_values"] = self.allowedValues;
     }
+    if (self.signature) dict[@"signature"] = self.signature;
 
     return [dict copy];
 }
@@ -119,6 +213,9 @@
 
     if ((self.allowedValues == nil) != (other.allowedValues == nil)) return NO;
     if (self.allowedValues && ![self.allowedValues isEqualToArray:other.allowedValues]) return NO;
+
+    if ((self.signature == nil) != (other.signature == nil)) return NO;
+    if (self.signature && ![self.signature isEqualToDictionary:other.signature]) return NO;
 
     return YES;
 }

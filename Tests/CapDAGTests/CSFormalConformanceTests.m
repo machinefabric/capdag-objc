@@ -152,13 +152,14 @@
 
 // TEST7124: what a file is, decided through the detection module as a host
 // runs it: which candidates stand, given what their rules say of the content,
-// the consulted adapters and what their cartridges claimed; which of those
-// each line of refinement keeps; and which of the kept a host that cannot ask
-// takes. The content is one byte, so a rule of at least one byte is met and a
+// the consulted adapters and what their cartridges claimed; which two standing
+// candidates no file is both refuse the file, and whether its bytes prove
+// them; which of those that stand each line of refinement keeps; and which of
+// the kept a host that cannot ask takes. The content is one byte, so a rule of at least one byte is met and a
 // rule of at least two is not.
 - (void)test7124_detectionIsTheModels {
     NSArray *rows = [self modelTable][@"detect"];
-    XCTAssertEqual(rows.count, (NSUInteger)((9 + 81) * 2 * 4), @"every rule, owner and claim set over both lists");
+    XCTAssertEqual(rows.count, (NSUInteger)((9 + 81 + 9) * 2 * 4), @"every rule, owner and claim set over the three lists");
     NSData *content = [@"x" dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *rules = @{@"met": @{@"min_length": @1}, @"unmet": @{@"min_length": @2}};
     NSMutableArray *wrong = [NSMutableArray array];
@@ -173,8 +174,24 @@
             [candidates addObject:candidate];
         }
         NSString *failure = nil;
-        NSArray<CSMediaUrn *> *survivors = CSSurvivingCandidates(content, candidates, [self mediaOf:r[@"owners"]],
-                                                                 [self mediaOf:r[@"claims"]], &failure);
+        CSTwoKinds *refused = nil;
+        NSArray<CSMediaUrn *> *survivors = CSSurvivingCandidates(content, YES, candidates, [self mediaOf:r[@"owners"]],
+                                                                 [self mediaOf:r[@"claims"]], &refused, &failure);
+        id refusal = r[@"refusal"];
+        if (refused || refusal != [NSNull null]) {
+            if (!refused || refusal == [NSNull null]) {
+                [wrong addObject:[NSString stringWithFormat:@"%@: refused %@", r, refused]];
+                continue;
+            }
+            NSUInteger i = [refusal[0] unsignedIntegerValue];
+            NSUInteger j = [refusal[1] unsignedIntegerValue];
+            if (refused.first != candidates[i].urn || refused.second != candidates[j].urn ||
+                refused.proven != [r[@"proven"][i] boolValue]) {
+                [wrong addObject:[NSString stringWithFormat:@"%@: refused %@ or %@ (proven %d)", r,
+                                  [refused.first toString], [refused.second toString], refused.proven]];
+            }
+            continue;
+        }
         XCTAssertNotNil(survivors, @"%@", failure);
         NSMutableArray<NSNumber *> *stands = [NSMutableArray array];
         for (CSFileMediaCandidate *c in candidates) {
@@ -200,6 +217,28 @@
         NSString *expected = position == [NSNull null] ? nil : kept[[position unsignedIntegerValue]];
         if (!(primary == expected || [primary isEqualToString:expected])) {
             [wrong addObject:[NSString stringWithFormat:@"%@: primary %@", r, primary]];
+        }
+    }
+    XCTAssertEqual(wrong.count, 0u, @"%lu of %lu row(s) differ from the model, e.g. %@",
+                   (unsigned long)wrong.count, (unsigned long)rows.count,
+                   [wrong subarrayWithRange:NSMakeRange(0, MIN(8u, wrong.count))]);
+}
+
+// TEST7330: media URNs are put in the model's structural order, read from what
+// they say and never from their text: every pair of the media space, and two
+// URNs whose text sorts the other way from their keys, compare as the model
+// orders them.
+- (void)test7330_structuralOrderIsTheModels {
+    NSArray *rows = [self modelTable][@"media_order"];
+    XCTAssertGreaterThan(rows.count, 0u, @"the model's table has no media_order rows");
+    NSMutableArray *wrong = [NSMutableArray array];
+    for (NSDictionary *r in rows) {
+        CSMediaUrn *a = [self mediaOf:@[r[@"a"]]].firstObject;
+        CSMediaUrn *b = [self mediaOf:@[r[@"b"]]].firstObject;
+        NSComparisonResult order = [a structuralCompare:b];
+        NSString *got = order == NSOrderedAscending ? @"lt" : order == NSOrderedSame ? @"eq" : @"gt";
+        if (![got isEqualToString:r[@"order"]]) {
+            [wrong addObject:[NSString stringWithFormat:@"%@ vs %@: model %@, got %@", r[@"a"], r[@"b"], r[@"order"], got]];
         }
     }
     XCTAssertEqual(wrong.count, 0u, @"%lu of %lu row(s) differ from the model, e.g. %@",
