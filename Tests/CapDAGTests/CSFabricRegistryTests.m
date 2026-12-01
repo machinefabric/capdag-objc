@@ -23,6 +23,7 @@
 /// so TEST6396 can assert the normalisation contract and TEST0144 can assert
 /// the registry's pinned manifest version directly.
 @interface CSFabricRegistry (CSFabricRegistryTestsInternal)
+@property (nonatomic, strong) NSURLSession *session;
 - (nullable NSString *)normalizeCapUrn:(NSString *)urn error:(NSError *_Nullable *_Nullable)error;
 - (nullable NSString *)normalizeMediaUrn:(NSString *)urn error:(NSError *_Nullable *_Nullable)error;
 - (uint32_t)manifestVersion;
@@ -36,11 +37,57 @@
 - (nullable NSArray<NSString *> *)collectReferencedMediaUrnsForCap:(CSCap *)cap
                                                          references:(NSDictionary<NSString *, NSString *> *_Nullable *_Nullable)references
                                                               error:(NSError *_Nullable *_Nullable)error;
-- (BOOL)manifestHoldsShapes:(NSArray<NSString *> *)shapes
-                 references:(NSDictionary<NSString *, NSString *> *)references
-                  forCapUrn:(NSString *)capUrn
-                      error:(NSError *_Nullable *_Nullable)error;
 @end
+
+/// What the set-probe stub registry serves: the last three parts of a
+/// definition's path (`<kind>/<sha256 of its key>/<defver>.json`) → its body.
+/// Anything else is answered 404.
+static NSDictionary<NSString *, NSData *> *CSSetProbeBodies;
+/// How many times the stub was asked for each of those paths.
+static NSMutableDictionary<NSString *, NSNumber *> *CSSetProbeAsked;
+
+@interface CSSetProbeRegistryProtocol : NSURLProtocol
+@end
+
+@implementation CSSetProbeRegistryProtocol
++ (BOOL)canInitWithRequest:(NSURLRequest *)request { return YES; }
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
+- (void)startLoading {
+    NSArray<NSString *> *parts = self.request.URL.pathComponents;
+    NSString *key = parts.count >= 3
+        ? [[parts subarrayWithRange:NSMakeRange(parts.count - 3, 3)] componentsJoinedByString:@"/"]
+        : @"";
+    NSData *body = nil;
+    @synchronized ([CSSetProbeRegistryProtocol class]) {
+        CSSetProbeAsked[key] = @([CSSetProbeAsked[key] integerValue] + 1);
+        body = CSSetProbeBodies[key];
+    }
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL
+                                                              statusCode:body ? 200 : 404
+                                                             HTTPVersion:@"HTTP/1.1"
+                                                            headerFields:@{@"Content-Type": @"application/json"}];
+    [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    if (body) [self.client URLProtocol:self didLoadData:body];
+    [self.client URLProtocolDidFinishLoading:self];
+}
+- (void)stopLoading {}
+@end
+
+static NSString * const CSSetProbeProse = @"media:enc=utf8;text=prose";
+static NSString * const CSSetProbePipRequirements = @"media:enc=utf8;text=pip-requirements";
+static NSString * const CSSetProbeJson = @"media:enc=utf8;fmt=json";
+/// Prose or pip requirements content that is no file.
+static NSString * const CSSetProbeContent = @"media:enc=utf8;text=prose|pip-requirements;!ext";
+
+/// The body the set-probe registry serves for each media definition it holds.
+static NSDictionary<NSString *, NSDictionary *> *CSSetProbeMediaBodies(void) {
+    return @{
+        CSSetProbeProse: @{@"urn": CSSetProbeProse, @"version": @1, @"title": @"Prose", @"media_type": @"text/plain"},
+        CSSetProbePipRequirements: @{@"urn": CSSetProbePipRequirements, @"version": @1, @"title": @"Pip Requirements",
+                                     @"media_type": @"text/plain"},
+        CSSetProbeJson: @{@"urn": CSSetProbeJson, @"version": @1, @"title": @"JSON", @"media_type": @"application/json"},
+    };
+}
 
 // The per-cap URL at defver 1, from the charter's `definition` location of a
 // test registry — built through the registry's own object-path rule, as
@@ -157,11 +204,33 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
     XCTAssertEqualObjects([cap.capUrn outSpec], [[CSMediaUrn fromString:anyShape error:nil] toString]);
 }
 
-/// A registry pinned to manifest 12 that names the media definitions `listed`,
-/// and a cap taking prose or pip requirements content and giving JSON.
-- (CSFabricRegistry *)setProbeRegistryListing:(NSArray<NSString *> *)listed cap:(CSCap *_Nullable *_Nonnull)outCap {
+/// A cap taking prose or pip requirements content and giving JSON.
+- (CSCap *)setProbe {
+    NSError *error = nil;
+    CSCapUrn *urn = [CSCapUrn fromString:[NSString stringWithFormat:
+        @"cap:in=\"%@\";out=\"%@\";set-probe", CSSetProbeContent, CSSetProbeJson] error:&error];
+    XCTAssertNotNil(urn, @"%@", error);
+    CSCap *cap = [CSCap capWithUrn:urn title:@"Set probe" aliases:@[@"set-probe"]];
+    cap.version = 1;
+    [cap addArg:[CSCapArg argWithMediaUrn:CSSetProbeContent name:@"input" required:YES
+                                  sources:@[[CSArgSource stdinSourceWithMediaUrn:CSSetProbeContent]]]];
+    [cap addOutput:[CSCapOutput outputWithMediaUrn:CSSetProbeJson name:@"output" outputDescription:@"out"]];
+    return cap;
+}
+
+/// A registry pinned to manifest 12 whose manifest names the set probe and the
+/// media definitions `listed`, with a cache folder of its own (removed when
+/// the test ends), fetching from a stub that serves the set probe and the
+/// media definitions `served`. `outCapUrn` is the set probe's canonical URN.
+- (CSFabricRegistry *)setProbeRegistryServing:(NSArray<NSString *> *)served
+                                      listing:(NSArray<NSString *> *)listed
+                                       capUrn:(NSString *_Nullable *_Nonnull)outCapUrn {
     NSString *unique = [[NSUUID UUID].UUIDString lowercaseString];
     NSString *slug = [NSString stringWithFormat:@"registry-tests-7350-%@", unique];
+    NSString *folder = [[CSFabricRegistry capdagCacheRoot] stringByAppendingPathComponent:slug];
+    [self addTeardownBlock:^{
+        [[NSFileManager defaultManager] removeItemAtPath:folder error:nil];
+    }];
     CSCharter *charter = [CSFabricRegistry
         publisherLayoutCharterForAnchor:[NSString stringWithFormat:@"https://127.0.0.1:9/%@", slug]
                                    slug:slug];
@@ -170,64 +239,141 @@ static NSString *_Nullable buildRegistryURL(NSString *urn) {
                  config:[CSFabricRegistryConfig configWithAnchor:charter.anchor]
         manifestVersion:12
    bootstrapFromNetwork:NO];
-    NSMutableDictionary *media = [NSMutableDictionary dictionary];
-    for (NSString *each in listed) media[[[CSMediaUrn fromString:each error:nil] toString]] = @1;
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    config.protocolClasses = @[[CSSetProbeRegistryProtocol class]];
+    registry.session = [NSURLSession sessionWithConfiguration:config];
+
     NSError *error = nil;
-    XCTAssertTrue(([registry ingestManifestDictionary:@{@"version": @12, @"previous": @11, @"caps": @{},
+    CSCap *cap = [self setProbe];
+    NSString *capKey = [registry normalizeCapUrn:[cap.capUrn toString] error:&error];
+    XCTAssertNotNil(capKey, @"%@", error);
+    NSMutableDictionary<NSString *, NSData *> *bodies = [NSMutableDictionary dictionary];
+    bodies[[NSString stringWithFormat:@"caps/%@/1.json", [registry sha256HexForString:capKey]]] =
+        [NSJSONSerialization dataWithJSONObject:[cap toDictionary] options:0 error:nil];
+    NSDictionary<NSString *, NSDictionary *> *mediaBodies = CSSetProbeMediaBodies();
+    for (NSString *urn in served) {
+        NSString *key = [registry normalizeMediaUrn:urn error:&error];
+        XCTAssertNotNil(key, @"%@", error);
+        bodies[[NSString stringWithFormat:@"media/%@/1.json", [registry sha256HexForString:key]]] =
+            [NSJSONSerialization dataWithJSONObject:mediaBodies[urn] options:0 error:nil];
+    }
+    @synchronized ([CSSetProbeRegistryProtocol class]) {
+        CSSetProbeBodies = [bodies copy];
+        CSSetProbeAsked = [NSMutableDictionary dictionary];
+    }
+
+    NSMutableDictionary *media = [NSMutableDictionary dictionary];
+    for (NSString *each in listed) media[[registry normalizeMediaUrn:each error:nil]] = @1;
+    XCTAssertTrue(([registry ingestManifestDictionary:@{@"version": @12, @"previous": @11, @"caps": @{capKey: @1},
                                                         @"media": media, @"aliases": @{}, @"dims": @{}}
                                                 error:&error]), @"%@", error);
-    NSString *content = @"media:enc=utf8;text=prose|pip-requirements;!ext";
-    CSCapUrn *urn = [CSCapUrn fromString:[NSString stringWithFormat:
-        @"cap:in=\"%@\";out=\"media:enc=utf8;fmt=json\";set-probe", content] error:&error];
-    XCTAssertNotNil(urn, @"%@", error);
-    CSCap *cap = [CSCap capWithUrn:urn title:@"Set probe" aliases:@[@"set-probe"]];
-    [cap addArg:[CSCapArg argWithMediaUrn:content name:@"input" required:YES
-                                  sources:@[[CSArgSource stdinSourceWithMediaUrn:content]]]];
-    [cap addOutput:[CSCapOutput outputWithMediaUrn:@"media:enc=utf8;fmt=json" name:@"output" outputDescription:@"out"]];
-    *outCap = cap;
+    *outCapUrn = capKey;
     return registry;
 }
 
+/// The cap getCapWithUrn:completion: gives, or nil with *error saying why.
+- (nullable CSCap *)getCap:(NSString *)urn of:(CSFabricRegistry *)registry error:(NSError **)error {
+    XCTestExpectation *done = [self expectationWithDescription:[NSString stringWithFormat:@"get %@", urn]];
+    __block CSCap *held = nil;
+    __block NSError *failure = nil;
+    [registry getCapWithUrn:urn completion:^(CSCap *cap, NSError *e) {
+        held = cap;
+        failure = e;
+        [done fulfill];
+    }];
+    [self waitForExpectations:@[done] timeout:30];
+    if (error) *error = failure;
+    return held;
+}
+
+/// How many times the stub was asked for the definition of `key` (a cap or
+/// media URN's canonical text) of `kind` (`caps` or `media`).
+- (NSUInteger)askedFor:(NSString *)key kind:(NSString *)kind of:(CSFabricRegistry *)registry {
+    NSString *path = [NSString stringWithFormat:@"%@/%@/1.json", kind, [registry sha256HexForString:key]];
+    @synchronized ([CSSetProbeRegistryProtocol class]) {
+        return [CSSetProbeAsked[path] unsignedIntegerValue];
+    }
+}
+
+/// How many requests the stub was asked in all.
+- (NSUInteger)askedInAll {
+    NSUInteger total = 0;
+    @synchronized ([CSSetProbeRegistryProtocol class]) {
+        for (NSNumber *count in CSSetProbeAsked.allValues) total += count.unsignedIntegerValue;
+    }
+    return total;
+}
+
 // TEST7350: a cap naming a set of values (prose or pip requirements content)
-// is held with the definition of each shape of its base: its media footprint
-// is the prose and the pip requirements definitions, and a manifest holding
-// both holds every shape.
+// is held with the definition of each shape of its base: the registry fetches
+// the prose and the pip requirements definitions, each once, and the cap keeps
+// its URN as written.
 - (void)test7350_ACapNamingASetOfValuesIsHeldWithEachShape {
-    CSCap *cap = nil;
-    CSFabricRegistry *registry = [self setProbeRegistryListing:@[@"media:enc=utf8;text=prose",
-                                                                 @"media:enc=utf8;text=pip-requirements",
-                                                                 @"media:enc=utf8;fmt=json"]
-                                                           cap:&cap];
+    NSString *capUrn = nil;
+    CSFabricRegistry *registry = [self setProbeRegistryServing:@[CSSetProbeProse, CSSetProbePipRequirements, CSSetProbeJson]
+                                                       listing:@[CSSetProbeProse, CSSetProbePipRequirements, CSSetProbeJson]
+                                                        capUrn:&capUrn];
     NSError *error = nil;
-    NSDictionary<NSString *, NSString *> *references = nil;
-    NSArray<NSString *> *shapes = [registry collectReferencedMediaUrnsForCap:cap references:&references error:&error];
+    NSArray<NSString *> *shapes = [registry collectReferencedMediaUrnsForCap:[self setProbe] references:NULL error:&error];
     XCTAssertNotNil(shapes, @"%@", error);
     XCTAssertEqualObjects([NSSet setWithArray:shapes],
-        ([NSSet setWithArray:@[@"media:enc=utf8;text=pip-requirements", @"media:enc=utf8;text=prose",
-                               @"media:enc=utf8;fmt=json"]]));
+        ([NSSet setWithArray:@[CSSetProbePipRequirements, CSSetProbeProse, CSSetProbeJson]]));
     XCTAssertEqual(shapes.count, 3u, @"each once: %@", shapes);
-    NSString *content = [[CSMediaUrn fromString:@"media:enc=utf8;text=prose|pip-requirements;!ext" error:nil] toString];
-    XCTAssertEqualObjects(references[@"media:enc=utf8;text=prose"], content);
-    XCTAssertEqualObjects(references[@"media:enc=utf8;text=pip-requirements"], content);
-    XCTAssertTrue([registry manifestHoldsShapes:shapes references:references forCapUrn:@"cap:set-probe" error:&error],
+
+    CSCap *held = [self getCap:capUrn of:registry error:&error];
+    XCTAssertNotNil(held, @"the cap is held: %@", error.localizedDescription);
+    XCTAssertEqualObjects([held.capUrn inSpec], [[CSMediaUrn fromString:CSSetProbeContent error:nil] toString],
+        @"the cap keeps its URN as written");
+    XCTAssertTrue([registry capExists:capUrn], @"the cap is held");
+    XCTAssertEqualObjects([registry getCachedMediaDef:CSSetProbeProse error:&error][@"title"], @"Prose", @"%@", error);
+    XCTAssertEqualObjects([registry getCachedMediaDef:CSSetProbePipRequirements error:&error][@"title"], @"Pip Requirements",
         @"%@", error);
+    XCTAssertEqual([self askedFor:CSSetProbeProse kind:@"media" of:registry], 1u, @"the prose definition is fetched once");
+    XCTAssertEqual([self askedFor:CSSetProbePipRequirements kind:@"media" of:registry], 1u,
+        @"the pip requirements definition is fetched once");
+    XCTAssertEqual([self askedFor:CSSetProbeJson kind:@"media" of:registry], 1u, @"the JSON definition is fetched once");
+    XCTAssertEqual([self askedFor:capUrn kind:@"caps" of:registry], 1u, @"the cap is fetched once");
+    XCTAssertEqual([self askedInAll], 4u, @"the cap and its three media definitions, each once");
+}
+
+// TEST8505: a media URN naming a set of values resolves, from the cache, to
+// the definition of each shape of its base, in the shapes' order, and is
+// titled by each joined with " or ", as the publisher titles a cap side; a URN
+// naming one kind is titled by its one definition, and a URN with a shape the
+// registry has no definition of has no title.
+- (void)test8505_ASetOfValuesIsTitledByEachShape {
+    NSString *capUrn = nil;
+    CSFabricRegistry *registry = [self setProbeRegistryServing:@[CSSetProbeProse, CSSetProbePipRequirements, CSSetProbeJson]
+                                                       listing:@[CSSetProbeProse, CSSetProbePipRequirements, CSSetProbeJson]
+                                                        capUrn:&capUrn];
+    NSError *error = nil;
+    XCTAssertNotNil([self getCap:capUrn of:registry error:&error], @"%@", error.localizedDescription);
+    NSArray<NSDictionary *> *definitions = [registry getCachedShapeDefs:CSSetProbeContent error:&error];
+    XCTAssertNotNil(definitions, @"%@", error);
+    XCTAssertEqualObjects([definitions valueForKey:@"urn"], (@[CSSetProbePipRequirements, CSSetProbeProse]));
+    XCTAssertEqualObjects([registry getCachedMediaTitle:CSSetProbeContent error:&error], @"Pip Requirements or Prose",
+        @"%@", error);
+    XCTAssertEqualObjects([registry getCachedMediaTitle:CSSetProbeProse error:&error], @"Prose", @"%@", error);
+    error = nil;
+    XCTAssertNil([registry getCachedMediaTitle:@"media:enc=utf8;text=prose|absent-kind" error:&error]);
+    XCTAssertNotNil(error, @"a shape with no definition has no title");
 }
 
 // TEST7351: a manifest holding the prose definition and not the pip
-// requirements one refuses a cap naming both, naming the shape it lacks.
+// requirements one refuses a cap naming both, naming the shape it lacks, and
+// the cap is not held.
 - (void)test7351_AShapeTheManifestLacksIsRefusedByName {
-    CSCap *cap = nil;
-    CSFabricRegistry *registry = [self setProbeRegistryListing:@[@"media:enc=utf8;text=prose", @"media:enc=utf8;fmt=json"]
-                                                           cap:&cap];
+    NSString *capUrn = nil;
+    CSFabricRegistry *registry = [self setProbeRegistryServing:@[CSSetProbeProse, CSSetProbeJson]
+                                                       listing:@[CSSetProbeProse, CSSetProbeJson]
+                                                        capUrn:&capUrn];
     NSError *error = nil;
-    NSDictionary<NSString *, NSString *> *references = nil;
-    NSArray<NSString *> *shapes = [registry collectReferencedMediaUrnsForCap:cap references:&references error:&error];
-    XCTAssertNotNil(shapes, @"%@", error);
-    XCTAssertFalse([registry manifestHoldsShapes:shapes references:references forCapUrn:@"cap:set-probe" error:&error]);
-    NSString *content = [[CSMediaUrn fromString:@"media:enc=utf8;text=prose|pip-requirements;!ext" error:nil] toString];
+    XCTAssertNil([self getCap:capUrn of:registry error:&error], @"the cap is refused");
+    NSString *reference = [[CSMediaUrn fromString:CSSetProbeContent error:nil] toString];
     XCTAssertEqualObjects(error.localizedDescription, ([NSString stringWithFormat:
-        @"cap 'cap:set-probe' references media URN '%@', whose shape 'media:enc=utf8;text=pip-requirements' is not in manifest v12",
-        content]));
+        @"cap '%@' references media URN '%@', whose shape '%@' is not in manifest v12",
+        capUrn, reference, CSSetProbePipRequirements]));
+    XCTAssertFalse([registry capExists:capUrn], @"the cap is not held");
 }
 
 // TEST1899: a media def resolves to the charter's `definition` location at the

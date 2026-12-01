@@ -16,7 +16,6 @@
 #import <Foundation/Foundation.h>
 #import "CSMediaUrn.h"
 
-@class CSCapUrn;
 @class CSMediaValidation;
 @class CSFabricRegistry;
 @class CSDimRef;
@@ -28,8 +27,23 @@ FOUNDATION_EXPORT NSErrorDomain const CSMediaDefErrorDomain;
 
 /// Error codes for MediaDef operations
 typedef NS_ERROR_ENUM(CSMediaDefErrorDomain, CSMediaDefError) {
+    /// A shape of the media URN's base has no definition at hand, or the
+    /// definition held for it cannot be read. The userInfo names the URN
+    /// (`CSMediaDefErrorMediaUrnKey`) and, for a shape with no definition at
+    /// hand, the shape (`CSMediaDefErrorShapeKey`); the registry's account is
+    /// the underlying error.
     CSMediaDefErrorUnresolvableMediaUrn = 1,
+    /// The media URN does not parse. The userInfo names it
+    /// (`CSMediaDefErrorMediaUrnKey`).
+    CSMediaDefErrorMalformedMediaUrn = 2,
 };
+
+/// userInfo key of a `CSMediaDefErrorDomain` error: the media URN that was
+/// resolved (NSString).
+FOUNDATION_EXPORT NSString * const CSMediaDefErrorMediaUrnKey;
+/// userInfo key of a `CSMediaDefErrorUnresolvableMediaUrn` error: the shape of
+/// the URN's base that has no definition at hand (NSString, canonical).
+FOUNDATION_EXPORT NSString * const CSMediaDefErrorShapeKey;
 
 // ============================================================================
 // BUILT-IN MEDIA URN CONSTANTS
@@ -193,7 +207,8 @@ FOUNDATION_EXPORT NSString *CSGetProfileURL(NSString *profileName);
  */
 @interface CSMediaDef : NSObject
 
-/// The media URN identifier (e.g., "media:document;ext=pdf")
+/// The URN of the definition (e.g., "media:document;ext=pdf"): the shape it
+/// was resolved for, in canonical form.
 @property (nonatomic, readonly, nullable) NSString *mediaUrn;
 
 /// The MIME content type (e.g., "application/json", "image/png")
@@ -341,22 +356,32 @@ FOUNDATION_EXPORT NSString *CSGetProfileURL(NSString *profileName);
 // ============================================================================
 
 /**
- * Resolve a media URN to a MediaDef
+ * Resolve a media URN a cap names to the definitions it is held with: the
+ * definition of each shape of its base, in the shapes' order. Mirrors Rust
+ * `resolve_media_urn`.
  *
- * Resolution algorithm:
- * 1. Iterate mediaDefs array and find by URN
- * 2. If not found: FAIL HARD
+ * This is the single resolution path for every lookup of a cap's media URN.
+ * The base (`-[CSMediaUrn referenceBase]`) sets aside every tag that lets its
+ * key be absent (`!k`, `?k`, `k?=v`, `k=a|b|!`), and a base naming a set of
+ * values at a key names one kind for each value (`-[CSMediaUrn splits]`), so
+ * `media:enc=utf8;text=prose|pip-requirements;!ext` resolves to the prose
+ * definition and the pip requirements definition, and a URN naming one kind
+ * to its one definition. Each CSMediaDef carries its definition's URN
+ * (`mediaUrn`). A value of the URN is a value of some one of them.
  *
  * @param mediaUrn The media URN (e.g., "media:enc=utf8")
- * @param registry The unified `CSFabricRegistry` to resolve through.
- *   The registry's in-memory media-def cache is the only source —
- *   there is no inline-spec fallback.
- * @param error Error if media URN cannot be resolved
- * @return The resolved MediaDef or nil on error
+ * @param registry The unified `CSFabricRegistry` to resolve through. Its
+ *   in-memory media-def cache is the only source (`getCachedMediaDef:error:`);
+ *   nothing is fetched.
+ * @param error `CSMediaDefErrorMalformedMediaUrn` when the URN does not parse;
+ *   `CSMediaDefErrorUnresolvableMediaUrn` naming the shape the registry has
+ *   no definition of at hand (its account as the underlying error), or a
+ *   definition that cannot be read.
+ * @return The definition of each shape, or nil on error
  */
-CSMediaDef * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
-                                          CSFabricRegistry *registry,
-                                          NSError * _Nullable * _Nullable error);
+NSArray<CSMediaDef *> * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
+                                                    CSFabricRegistry *registry,
+                                                    NSError * _Nullable * _Nullable error);
 
 /**
  * Check if a media URN is text-representable: it guarantees an `enc=`
@@ -476,24 +501,5 @@ BOOL CSMediaUrnIsLiveFeed(NSString *mediaUrn);
  * @return YES if the media URN has the 'model-spec' marker tag
  */
 BOOL CSMediaUrnIsModelSpec(NSString *mediaUrn);
-
-/**
- * Helper functions for working with MediaDef in CapUrn
- */
-@interface CSMediaDef (CapUrn)
-
-/**
- * Extract MediaDef from a CapUrn's 'out' tag (a media URN), resolved
- * through the unified `CSFabricRegistry`.
- * @param capUrn The cap URN to extract from
- * @param registry The unified `CSFabricRegistry`
- * @param error Error if media URN not found or resolution fails
- * @return The resolved MediaDef or nil if not found
- */
-+ (nullable instancetype)fromCapUrn:(CSCapUrn *)capUrn
-                           registry:(CSFabricRegistry *)registry
-                              error:(NSError * _Nullable * _Nullable)error;
-
-@end
 
 NS_ASSUME_NONNULL_END

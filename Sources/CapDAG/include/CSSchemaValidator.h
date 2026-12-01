@@ -107,8 +107,13 @@ typedef NS_ENUM(NSInteger, CSSchemaValidationErrorType) {
 + (instancetype)validatorWithResolver:(id<CSSchemaResolver>)resolver;
 
 /**
- * Validate an argument value against its schema, resolved through the
- * unified `CSFabricRegistry`.
+ * Validate an argument value against the schemas its media URN resolves to
+ * through the unified `CSFabricRegistry`: the definition of each shape of its
+ * base (CSResolveMediaUrn). The value passes when one of them takes it; a
+ * definition declaring no schema takes every value. A value none takes is a
+ * `CSSchemaValidationErrorTypeMediaValidation` error whose `validationErrors`
+ * hold one entry for each definition, naming it; a URN that cannot be
+ * resolved is the resolution's error.
  */
 - (BOOL)validateArgument:(CSCapArg *)argument
                withValue:(id)value
@@ -116,13 +121,20 @@ typedef NS_ENUM(NSInteger, CSSchemaValidationErrorType) {
                    error:(NSError **)error;
 
 /**
- * Validate an output value against its schema, resolved through the
- * unified `CSFabricRegistry`.
+ * Validate an output value against the schemas its media URN resolves to,
+ * as an argument is validated (`CSSchemaValidationErrorTypeOutputValidation`
+ * when none takes it).
  */
 - (BOOL)validateOutput:(CSCapOutput *)output
              withValue:(id)value
               registry:(CSFabricRegistry *)registry
                  error:(NSError **)error;
+
+/**
+ * Why `schema` refuses `value`: one entry for each of its errors, empty when
+ * it takes it.
+ */
+- (NSArray<NSString *> *)schemaErrorsOfValue:(id)value schema:(NSDictionary *)schema;
 
 /**
  * Validate all arguments for a capability against schemas resolved
