@@ -43,12 +43,34 @@ float CSMapProgress(float childProgress, float base, float weight) {
     };
 }
 
-- (CSProgressMapper *)subMapperWithBase:(float)subBase weight:(float)subWeight {
-    float newBase = self.base + subBase * self.weight;
-    float newWeight = subWeight * self.weight;
+- (nullable CSProgressMapper *)subMapperWithBase:(float)subBase
+                                          weight:(float)subWeight
+                                           error:(NSError **)error {
+    NSString *names[] = {@"sub_base", @"sub_weight"};
+    float values[] = {subBase, subWeight};
+    for (int i = 0; i < 2; i++) {
+        if (isnan(values[i])) {
+            if (error) {
+                NSString *description = [NSString stringWithFormat:
+                    @"a progress sub-range's %@ is NaN, which is not a number", names[i]];
+                *error = [NSError errorWithDomain:CSProgressRangeErrorDomain
+                                             code:CSProgressRangeErrorNotANumber
+                                         userInfo:@{NSLocalizedDescriptionKey: description,
+                                                    CSProgressRangeArgumentKey: names[i]}];
+            }
+            return nil;
+        }
+    }
+    float base = fminf(1.0f, fmaxf(0.0f, subBase));
+    float weight = fminf(fminf(1.0f, fmaxf(0.0f, subWeight)), 1.0f - base);
     return [[CSProgressMapper alloc] initWithParent:self.parent
-                                               base:newBase
-                                             weight:newWeight];
+                                               base:CSMapProgress(base, self.base, self.weight)
+                                             weight:weight * self.weight];
 }
 
 @end
+
+// MARK: - ProgressRangeError
+
+NSErrorDomain const CSProgressRangeErrorDomain = @"CSProgressRangeErrorDomain";
+NSString * const CSProgressRangeArgumentKey = @"CSProgressRangeArgument";

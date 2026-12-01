@@ -1250,7 +1250,7 @@ extension StreamingAPITests {
             let (result, forwarded) = forwardLog(log)
             XCTAssertEqual(try result.get(), Data("payload".utf8), fixture)
             XCTAssertEqual(forwarded.count, 1, fixture)
-            XCTAssertEqual(try forwarded[0].logRecord(), .progress(progress: 0.5, message: ""), fixture)
+            XCTAssertEqual(try XCTUnwrap(forwarded.first, fixture).logRecord(), .progress(progress: 0.5, message: ""), fixture)
         }
     }
 

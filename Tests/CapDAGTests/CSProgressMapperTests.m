@@ -119,13 +119,62 @@
 
     // Sub-mapper maps [0, 1] to the second half of parent's range
     // sub_base=0.5, sub_weight=0.5 → [0.2 + 0.5*0.6, 0.2 + (0.5+0.5)*0.6] = [0.5, 0.8]
-    CSProgressMapper *sub = [mapper subMapperWithBase:0.5f weight:0.5f];
+    NSError *error = nil;
+    CSProgressMapper *sub = [mapper subMapperWithBase:0.5f weight:0.5f error:&error];
+    XCTAssertNotNil(sub, @"%@", error);
     [sub report:0.0f capUrn:@"" message:@"sub_start"];
     [sub report:1.0f capUrn:@"" message:@"sub_end"];
 
     XCTAssertEqual(reported.count, 2u);
     XCTAssertEqualWithAccuracy(reported[0].floatValue, 0.5f, 0.001f, @"Sub start maps to 0.5");
     XCTAssertEqualWithAccuracy(reported[1].floatValue, 0.8f, 0.001f, @"Sub end maps to 0.8");
+}
+
+// TEST7395: a sub-mapper's part is clamped to its parent's range: its start and length each to [0, 1], and its length to what remains after its start, so no part reports outside its parent; a NaN start or length is refused, naming it.
+- (void)test7395_progress_sub_range_lies_within_its_parent {
+    NSMutableArray<NSNumber *> *reported = [NSMutableArray array];
+    CSCapProgressFn parent = ^(float p, NSString *capUrn, NSString *msg) {
+        [reported addObject:@(p)];
+    };
+    // Over [0.2, 0.8].
+    CSProgressMapper *mapper = [[CSProgressMapper alloc] initWithParent:parent base:0.2f weight:0.6f];
+    float cases[][4] = {
+        // sub_base, sub_weight, child, expected
+        {1.5f, 2.0f, 0.0f, 0.8f},
+        {1.5f, 2.0f, 1.0f, 0.8f},
+        {-0.5f, 0.5f, 0.0f, 0.2f},
+        {-0.5f, 0.5f, 1.0f, 0.5f},
+        {0.8f, 0.5f, 0.0f, 0.68f},
+        {0.8f, 0.5f, 1.0f, 0.8f},
+        {0.5f, INFINITY, 1.0f, 0.8f},
+        {-INFINITY, 0.25f, 1.0f, 0.35f},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        float subBase = cases[i][0], subWeight = cases[i][1], child = cases[i][2], expected = cases[i][3];
+        [reported removeAllObjects];
+        NSError *error = nil;
+        CSProgressMapper *sub = [mapper subMapperWithBase:subBase weight:subWeight error:&error];
+        XCTAssertNotNil(sub, @"subMapper(%f, %f): %@", subBase, subWeight, error);
+        [sub report:child capUrn:@"" message:@""];
+        XCTAssertEqual(reported.count, 1u);
+        float got = reported[0].floatValue;
+        XCTAssertEqualWithAccuracy(got, expected, 1e-6f,
+            @"subMapper(%f, %f) maps %f to %f, not %f", subBase, subWeight, child, got, expected);
+        XCTAssertGreaterThanOrEqual(got, 0.2f - 1e-6f, @"%f lies within the parent's [0.2, 0.8]", got);
+        XCTAssertLessThanOrEqual(got, 0.8f + 1e-6f, @"%f lies within the parent's [0.2, 0.8]", got);
+    }
+    NSString *arguments[] = {@"sub_base", @"sub_weight"};
+    float nanCases[][2] = {{NAN, 0.5f}, {0.5f, NAN}};
+    for (int i = 0; i < 2; i++) {
+        NSError *error = nil;
+        CSProgressMapper *sub = [mapper subMapperWithBase:nanCases[i][0] weight:nanCases[i][1] error:&error];
+        XCTAssertNil(sub, @"a NaN %@ must be refused", arguments[i]);
+        XCTAssertEqualObjects(error.domain, CSProgressRangeErrorDomain);
+        XCTAssertEqual(error.code, CSProgressRangeErrorNotANumber);
+        XCTAssertEqualObjects(error.userInfo[CSProgressRangeArgumentKey], arguments[i]);
+        XCTAssertEqualObjects(error.localizedDescription,
+            ([NSString stringWithFormat:@"a progress sub-range's %@ is NaN, which is not a number", arguments[i]]));
+    }
 }
 
 // TEST915: Per-group subdivision produces monotonic, bounded progress for N groups Uses pre-computed boundaries (same pattern as production code) to guarantee monotonicity regardless of f32 rounding.
