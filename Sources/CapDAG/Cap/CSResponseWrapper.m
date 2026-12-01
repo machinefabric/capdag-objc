@@ -89,35 +89,41 @@
         return YES;
     }
 
-    // Resolve the mediaUrn to determine expected type
+    // The output's media URN resolves to the definition of each shape of its
+    // base; the response is the output's when it is a value of some one of
+    // them.
     NSError *resolveError = nil;
-    CSMediaDef *mediaDef = CSResolveMediaUrn(output.mediaUrn, registry, &resolveError);
-    if (!mediaDef) {
-        // FAIL HARD on unresolvable spec ID
+    NSArray<CSMediaDef *> *definitions = CSResolveMediaUrn(output.mediaUrn, registry, &resolveError);
+    if (!definitions) {
+        // FAIL HARD on an unresolvable media URN
         if (error) {
-            NSString *message = [NSString stringWithFormat:@"Cannot resolve spec ID '%@' for output: %@",
+            NSString *message = [NSString stringWithFormat:@"Cannot resolve the media URN '%@' of the output: %@",
                                output.mediaUrn, resolveError.localizedDescription];
             *error = [NSError errorWithDomain:@"CSResponseWrapper"
                                          code:1004
-                                     userInfo:@{NSLocalizedDescriptionKey: message}];
+                                     userInfo:@{NSLocalizedDescriptionKey: message,
+                                                NSUnderlyingErrorKey: resolveError}];
         }
         return NO;
     }
 
-    // For binary outputs, check type compatibility.
-    // A media is text-representable iff it carries enc=; otherwise it is bytes.
+    // For binary outputs, check type compatibility: binary data is a value of
+    // a definition that declares no encoding (a media is text-representable
+    // iff it carries enc=; otherwise it is bytes).
     if (self.contentType == CSResponseContentTypeBinary) {
-        if (CSMediaUrnHasEncoding(mediaDef.mediaUrn)) {
-            if (error) {
-                NSString *message = [NSString stringWithFormat:@"Cap %@ expects %@ output but received binary data",
-                                   [cap urnString], output.mediaUrn];
-                *error = [NSError errorWithDomain:@"CSResponseWrapper"
-                                             code:1002
-                                         userInfo:@{NSLocalizedDescriptionKey: message}];
+        for (CSMediaDef *definition in definitions) {
+            if (!CSMediaUrnHasEncoding(definition.mediaUrn)) {
+                return YES;
             }
-            return NO;
         }
-        return YES;
+        if (error) {
+            NSString *message = [NSString stringWithFormat:@"Cap %@ expects %@ output but received binary data",
+                               [cap urnString], output.mediaUrn];
+            *error = [NSError errorWithDomain:@"CSResponseWrapper"
+                                         code:1002
+                                     userInfo:@{NSLocalizedDescriptionKey: message}];
+        }
+        return NO;
     }
 
     // For text/JSON outputs, validate the content
@@ -141,12 +147,6 @@
                                          userInfo:@{NSLocalizedDescriptionKey: message}];
             }
             return NO;
-        }
-
-        // If the media def has a schema, validate against it
-        if (mediaDef.schema) {
-            // Schema validation would go here
-            // For now, skip detailed schema validation
         }
     }
 
@@ -180,34 +180,45 @@
         return NO;
     }
 
-    // Resolve the mediaUrn - fail hard if resolution fails
+    // The output's media URN resolves to the definition of each shape of its
+    // base; the response matches when it matches some one of them. Fail hard
+    // when the URN cannot be resolved.
     NSError *resolveError = nil;
-    CSMediaDef *mediaDef = CSResolveMediaUrn(outputDef.mediaUrn, registry, &resolveError);
-    if (!mediaDef) {
+    NSArray<CSMediaDef *> *definitions = CSResolveMediaUrn(outputDef.mediaUrn, registry, &resolveError);
+    if (!definitions) {
         if (error) {
-            NSString *message = [NSString stringWithFormat:@"Failed to resolve output spec ID '%@' for cap '%@': %@",
+            NSString *message = [NSString stringWithFormat:@"Failed to resolve the media URN '%@' of the output of cap '%@': %@",
                                outputDef.mediaUrn, [cap urnString], resolveError.localizedDescription];
             *error = [NSError errorWithDomain:@"CSResponseWrapper"
                                          code:1006
-                                     userInfo:@{NSLocalizedDescriptionKey: message}];
+                                     userInfo:@{NSLocalizedDescriptionKey: message,
+                                                NSUnderlyingErrorKey: resolveError}];
         }
         return NO;
     }
 
-    switch (self.contentType) {
-        case CSResponseContentTypeJson:
-            // JSON response matches outputs with record marker (internal key-value structure) or json tag
-            return [mediaDef isRecord] || [mediaDef isJSON];
+    for (CSMediaDef *definition in definitions) {
+        BOOL matches = NO;
+        switch (self.contentType) {
+            case CSResponseContentTypeJson:
+                // JSON response matches outputs with record marker (internal key-value structure) or json tag
+                matches = [definition isRecord] || [definition isJSON];
+                break;
 
-        case CSResponseContentTypeText:
-            // Text response matches text-representable (enc=) outputs that are
-            // opaque (no internal structure)
-            return CSMediaUrnHasEncoding(mediaDef.mediaUrn) && [mediaDef isOpaque];
+            case CSResponseContentTypeText:
+                // Text response matches text-representable (enc=) outputs that are
+                // opaque (no internal structure)
+                matches = CSMediaUrnHasEncoding(definition.mediaUrn) && [definition isOpaque];
+                break;
 
-        case CSResponseContentTypeBinary:
-            // Binary response matches non-text-representable (no enc=) outputs
-            return !CSMediaUrnHasEncoding(mediaDef.mediaUrn);
+            case CSResponseContentTypeBinary:
+                // Binary response matches non-text-representable (no enc=) outputs
+                matches = !CSMediaUrnHasEncoding(definition.mediaUrn);
+                break;
+        }
+        if (matches) return YES;
     }
+    return NO;
 }
 
 @end

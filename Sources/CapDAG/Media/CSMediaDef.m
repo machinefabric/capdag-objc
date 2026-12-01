@@ -12,6 +12,8 @@
 @import TaggedUrn;
 
 NSErrorDomain const CSMediaDefErrorDomain = @"CSMediaDefErrorDomain";
+NSString * const CSMediaDefErrorMediaUrnKey = @"CSMediaDefErrorMediaUrn";
+NSString * const CSMediaDefErrorShapeKey = @"CSMediaDefErrorShape";
 
 // ============================================================================
 // BUILT-IN MEDIA URN CONSTANTS
@@ -409,37 +411,11 @@ BOOL CSMediaUrnIsModelSpec(NSString *mediaUrn) {
 // MEDIA URN RESOLUTION
 // ============================================================================
 
-CSMediaDef * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
-                                          CSFabricRegistry *registry,
-                                          NSError * _Nullable * _Nullable error) {
-    if (!registry) {
-        if (error) {
-            *error = [NSError errorWithDomain:CSMediaDefErrorDomain
-                                         code:CSMediaDefErrorUnresolvableMediaUrn
-                                     userInfo:@{NSLocalizedDescriptionKey:
-                                                    [NSString stringWithFormat:@"Cannot resolve media URN '%@': no registry provided", mediaUrn]}];
-        }
-        return nil;
-    }
-
-    // The registry's own account of why the def is not at hand — absent, its
-    // fetch refused, or not fetched yet — travels as the underlying error,
-    // and the message says it rather than "not in registry".
-    NSError *lookupError = nil;
-    NSDictionary *def = [registry getCachedMediaDef:mediaUrn error:&lookupError];
-    if (!def) {
-        if (error) {
-            NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:
-                [NSString stringWithFormat:@"Cannot resolve media URN '%@': %@", mediaUrn, lookupError.localizedDescription]
-                                                                         forKey:NSLocalizedDescriptionKey];
-            if (lookupError) info[NSUnderlyingErrorKey] = lookupError;
-            *error = [NSError errorWithDomain:CSMediaDefErrorDomain
-                                         code:CSMediaDefErrorUnresolvableMediaUrn
-                                     userInfo:info];
-        }
-        return nil;
-    }
-
+/// The CSMediaDef of the stored definition `def` the registry holds for
+/// `shape`, or nil with an error naming the definition when it cannot be read:
+/// a dims entry this capdag does not know, validation it cannot read, or no
+/// media type.
+static CSMediaDef * _Nullable CSMediaDefOfStored(NSDictionary *def, NSString *shape, NSError * _Nullable * _Nullable error) {
     NSString *mediaType = def[@"media_type"] ?: def[@"mediaType"];
     NSString *profileUri = def[@"profile_uri"] ?: def[@"profileUri"];
     NSDictionary *schema = def[@"schema"];
@@ -456,7 +432,7 @@ CSMediaDef * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
     // does not know is refused, never dropped.
     NSError *dimsError = nil;
     NSArray<CSDimRef *> *dims = [CSDimRef refsFromField:def[@"dims"]
-                                                  owner:[NSString stringWithFormat:@"media def '%@'", mediaUrn]
+                                                  owner:[NSString stringWithFormat:@"media def '%@'", shape]
                                                   error:&dimsError];
     if (!dims) {
         if (error) {
@@ -479,7 +455,7 @@ CSMediaDef * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
                                              code:CSMediaDefErrorUnresolvableMediaUrn
                                          userInfo:@{
                     NSLocalizedDescriptionKey: [NSString stringWithFormat:@"media def '%@' declares validation that cannot be read: %@",
-                                                mediaUrn, validationError.localizedDescription],
+                                                shape, validationError.localizedDescription],
                     NSUnderlyingErrorKey: validationError,
                 }];
             }
@@ -504,7 +480,7 @@ CSMediaDef * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
             *error = [NSError errorWithDomain:CSMediaDefErrorDomain
                                          code:CSMediaDefErrorUnresolvableMediaUrn
                                      userInfo:@{NSLocalizedDescriptionKey:
-                                                    [NSString stringWithFormat:@"Media URN '%@' has invalid spec: missing media_type", mediaUrn]}];
+                                                    [NSString stringWithFormat:@"media def '%@' has no media_type", shape]}];
         }
         return nil;
     }
@@ -518,32 +494,58 @@ CSMediaDef * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
                                            validation:validation
                                              metadata:metadata
                                            extensions:extensions];
-    spec.mediaUrn = mediaUrn;
+    spec.mediaUrn = shape;
     spec.dims = dims;
     return spec;
 }
 
-// ============================================================================
-// CAP URN EXTENSION
-// ============================================================================
-
-@implementation CSMediaDef (CapUrn)
-
-+ (nullable instancetype)fromCapUrn:(CSCapUrn *)capUrn
-                           registry:(CSFabricRegistry *)registry
-                              error:(NSError * _Nullable * _Nullable)error {
-    NSString *mediaUrn = [capUrn getOutSpec];
-
-    if (!mediaUrn) {
+NSArray<CSMediaDef *> * _Nullable CSResolveMediaUrn(NSString *mediaUrn,
+                                                    CSFabricRegistry *registry,
+                                                    NSError * _Nullable * _Nullable error) {
+    NSError *parseError = nil;
+    CSMediaUrn *parsed = [CSMediaUrn fromString:mediaUrn error:&parseError];
+    if (!parsed) {
         if (error) {
+            NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{
+                NSLocalizedDescriptionKey: [NSString stringWithFormat:@"media URN '%@' does not parse: %@",
+                                            mediaUrn, parseError.localizedDescription],
+                CSMediaDefErrorMediaUrnKey: mediaUrn,
+            }];
+            if (parseError) info[NSUnderlyingErrorKey] = parseError;
             *error = [NSError errorWithDomain:CSMediaDefErrorDomain
-                                         code:CSMediaDefErrorUnresolvableMediaUrn
-                                     userInfo:@{NSLocalizedDescriptionKey: @"no 'out' media URN found in cap URN"}];
+                                         code:CSMediaDefErrorMalformedMediaUrn
+                                     userInfo:info];
         }
         return nil;
     }
 
-    return CSResolveMediaUrn(mediaUrn, registry, error);
+    NSMutableArray<CSMediaDef *> *definitions = [NSMutableArray array];
+    for (CSMediaUrn *shapeUrn in [[parsed referenceBase] splits]) {
+        NSString *shape = [shapeUrn toString];
+        // The registry's own account of why the definition is not at hand —
+        // absent, its fetch refused, or not fetched yet — travels as the
+        // underlying error, and the message says it.
+        NSError *lookupError = nil;
+        NSDictionary *def = [registry getCachedMediaDef:shape error:&lookupError];
+        if (!def) {
+            if (error) {
+                NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{
+                    NSLocalizedDescriptionKey: [NSString stringWithFormat:@"media URN '%@' has no definition of its shape '%@': %@",
+                                                mediaUrn, shape, lookupError.localizedDescription],
+                    CSMediaDefErrorMediaUrnKey: mediaUrn,
+                    CSMediaDefErrorShapeKey: shape,
+                }];
+                if (lookupError) info[NSUnderlyingErrorKey] = lookupError;
+                *error = [NSError errorWithDomain:CSMediaDefErrorDomain
+                                             code:CSMediaDefErrorUnresolvableMediaUrn
+                                         userInfo:info];
+            }
+            return nil;
+        }
+        CSMediaDef *definition = CSMediaDefOfStored(def, shape, error);
+        if (!definition) return nil;
+        [definitions addObject:definition];
+    }
+    return definitions;
 }
 
-@end

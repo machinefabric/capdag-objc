@@ -33,6 +33,18 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     return registry;
 }
 
+/// The one definition a media URN naming one kind resolves to: nil when the
+/// resolution failed (its error says why), and raised when it gave more than
+/// one, since a URN of one kind resolves to one definition.
+static CSMediaDef *_Nullable soleDefinition(NSArray<CSMediaDef *> *_Nullable definitions) {
+    if (definitions == nil) return nil;
+    if (definitions.count != 1) {
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"a URN of one kind resolves to one definition, not %lu", (unsigned long)definitions.count];
+    }
+    return definitions.firstObject;
+}
+
 @implementation CSCapTests
 
 // TEST0108: Cap creation
@@ -439,25 +451,25 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     } error:&seedError]), @"%@", seedError);
 
     // Custom spec
-    CSMediaDef *resolved = CSResolveMediaUrn(@"media:custom-output", registry, &error);
+    CSMediaDef *resolved = soleDefinition(CSResolveMediaUrn(@"media:custom-output", registry, &error));
     XCTAssertNotNil(resolved, @"Should resolve custom URN through registry: %@", error);
     XCTAssertEqualObjects(resolved.contentType, @"application/json");
     XCTAssertNotNil(resolved.schema);
 
     // Text spec
-    CSMediaDef *resolvedText = CSResolveMediaUrn(@"media:text-input", registry, &error);
+    CSMediaDef *resolvedText = soleDefinition(CSResolveMediaUrn(@"media:text-input", registry, &error));
     XCTAssertNotNil(resolvedText, @"Should resolve text URN through registry: %@", error);
     XCTAssertEqualObjects(resolvedText.contentType, @"text/plain");
 
     // Standard spec
-    CSMediaDef *resolvedFromArray = CSResolveMediaUrn(CSMediaString, registry, &error);
+    CSMediaDef *resolvedFromArray = soleDefinition(CSResolveMediaUrn(CSMediaString, registry, &error));
     XCTAssertNotNil(resolvedFromArray, @"Should resolve standard URN through registry: %@", error);
     XCTAssertEqualObjects(resolvedFromArray.contentType, @"text/plain");
 
     // Unseeded URN fails hard. Surfacing the failure is the only
     // honest behaviour — fallbacks would hide the real issue.
     error = nil;
-    CSMediaDef *unknown = CSResolveMediaUrn(@"unknown:spec.v1", registry, &error);
+    CSMediaDef *unknown = soleDefinition(CSResolveMediaUrn(@"unknown:spec.v1", registry, &error));
     XCTAssertNil(unknown, @"Unseeded URN should fail to resolve");
     XCTAssertNotNil(error, @"Failure must set an error");
 }
@@ -1056,7 +1068,7 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     ];
 
     NSError *error;
-    CSMediaDef *resolved = CSResolveMediaUrn(@"media:enc=utf8;doc-test", registryWithSpecs(mediaDefs), &error);
+    CSMediaDef *resolved = soleDefinition(CSResolveMediaUrn(@"media:enc=utf8;doc-test", registryWithSpecs(mediaDefs), &error));
     XCTAssertNotNil(resolved, @"Resolution must succeed: %@", error);
     XCTAssertEqualObjects(resolved.documentation, body, @"documentation must propagate into CSMediaDef");
     // The short description must remain distinct from the long markdown
@@ -1067,7 +1079,7 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     NSArray<NSDictionary *> *noDocSpecs = @[
         @{ @"urn": @"media:enc=utf8;doc-test", @"media_type": @"text/plain", @"title": @"No Doc" }
     ];
-    CSMediaDef *noDoc = CSResolveMediaUrn(@"media:enc=utf8;doc-test", registryWithSpecs(noDocSpecs), &error);
+    CSMediaDef *noDoc = soleDefinition(CSResolveMediaUrn(@"media:enc=utf8;doc-test", registryWithSpecs(noDocSpecs), &error));
     XCTAssertNotNil(noDoc);
     XCTAssertNil(noDoc.documentation, @"Missing documentation must resolve to nil");
 
@@ -1075,7 +1087,7 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     NSArray<NSDictionary *> *emptyDocSpecs = @[
         @{ @"urn": @"media:enc=utf8;doc-test", @"media_type": @"text/plain", @"title": @"Empty", @"documentation": @"" }
     ];
-    CSMediaDef *emptyDoc = CSResolveMediaUrn(@"media:enc=utf8;doc-test", registryWithSpecs(emptyDocSpecs), &error);
+    CSMediaDef *emptyDoc = soleDefinition(CSResolveMediaUrn(@"media:enc=utf8;doc-test", registryWithSpecs(emptyDocSpecs), &error));
     XCTAssertNotNil(emptyDoc);
     XCTAssertNil(emptyDoc.documentation, @"Empty string in documentation must collapse to nil");
 }

@@ -19,17 +19,43 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
     CSValidationErrorTypeUnknownCap,
     CSValidationErrorTypeMissingRequiredArgument,
     CSValidationErrorTypeUnknownArgument,
+    /// The value given an argument is no value of its type: no definition of
+    /// a shape of the argument's media URN takes it (`refusals`).
     CSValidationErrorTypeInvalidArgumentType,
     CSValidationErrorTypeMediaValidationFailed,
-    CSValidationErrorTypeMediaDefValidationFailed,
+    /// The cap's output is no value of its type: no definition of a shape of
+    /// the output's media URN takes it (`refusals`).
     CSValidationErrorTypeInvalidOutputType,
     CSValidationErrorTypeOutputValidationFailed,
-    CSValidationErrorTypeOutputMediaDefValidationFailed,
     CSValidationErrorTypeInvalidCapSchema,
     CSValidationErrorTypeTooManyArguments,
     CSValidationErrorTypeJSONParseError,
     CSValidationErrorTypeSchemaValidationFailed,
 };
+
+/// Why one media definition refuses a value: the definition, and the schema
+/// errors or the validation rule the value broke. Exactly one of
+/// `schemaErrors` and `validationRule` is set. Its `description` is
+/// "media def '<urn>' schema: <errors joined by ', '>" or
+/// "media def '<urn>' rule '<rule>'". Mirrors Rust `MediaDefRefusal`.
+@interface CSMediaDefRefusal : NSObject
+
+/// The URN of the definition that refused the value.
+@property (nonatomic, readonly, copy) NSString *mediaUrn;
+/// What the value does not match: the definition's JSON schema, or the type
+/// its profile and its encoding name. nil for a rule refusal.
+@property (nonatomic, readonly, copy, nullable) NSArray<NSString *> *schemaErrors;
+/// The validation rule of the definition the value breaks. nil for a schema
+/// refusal.
+@property (nonatomic, readonly, copy, nullable) NSString *validationRule;
+
+/// The value does not match the definition's schema: `schemaErrors` is not
+/// empty.
++ (instancetype)schemaRefusalOfMediaUrn:(NSString *)mediaUrn schemaErrors:(NSArray<NSString *> *)schemaErrors;
+/// The value breaks one of the definition's validation rules.
++ (instancetype)ruleRefusalOfMediaUrn:(NSString *)mediaUrn validationRule:(NSString *)validationRule;
+
+@end
 
 /// Validation error information
 @interface CSValidationError : NSError
@@ -39,37 +65,41 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
 @property (nonatomic, readonly, copy, nullable) NSString *argumentName;
 @property (nonatomic, readonly, copy, nullable) NSString *validationRule;
 @property (nonatomic, readonly, strong, nullable) id actualValue;
-@property (nonatomic, readonly, copy, nullable) NSString *actualType;
-@property (nonatomic, readonly, copy, nullable) NSString *expectedType;
+/// The media URN an argument or output expects, for
+/// `CSValidationErrorTypeInvalidArgumentType` and
+/// `CSValidationErrorTypeInvalidOutputType`.
+@property (nonatomic, readonly, copy, nullable) NSString *expectedMediaUrn;
+/// Each definition's refusal of the value, one for every shape of the
+/// expected media URN, for `CSValidationErrorTypeInvalidArgumentType` and
+/// `CSValidationErrorTypeInvalidOutputType`.
+@property (nonatomic, readonly, copy, nullable) NSArray<CSMediaDefRefusal *> *refusals;
 
 + (instancetype)unknownCapError:(NSString *)capUrn;
 + (instancetype)missingRequiredArgumentError:(NSString *)capUrn argumentName:(NSString *)argumentName;
 + (instancetype)unknownArgumentError:(NSString *)capUrn argumentName:(NSString *)argumentName;
+/// The value given an argument is a value of none of the definitions its
+/// media URN resolves to: "Cap '<cap>' argument '<argument>' expects media
+/// '<media>', and the value <value> is a value of none of its definitions:
+/// <refusals joined by '; '>".
 + (instancetype)invalidArgumentTypeError:(NSString *)capUrn
                             argumentName:(NSString *)argumentName
-                            expectedType:(NSString *)expectedType
-                              actualType:(NSString *)actualType
-                             actualValue:(id)actualValue;
+                        expectedMediaUrn:(NSString *)expectedMediaUrn
+                             actualValue:(id)actualValue
+                                refusals:(NSArray<CSMediaDefRefusal *> *)refusals;
 + (instancetype)mediaValidationFailedError:(NSString *)capUrn
                                  argumentName:(NSString *)argumentName
                                validationRule:(NSString *)validationRule
                                   actualValue:(id)actualValue;
-+ (instancetype)mediaDefValidationFailedError:(NSString *)capUrn
-                                  argumentName:(NSString *)argumentName
-                                      mediaUrn:(NSString *)mediaUrn
-                                validationRule:(NSString *)validationRule
-                                   actualValue:(id)actualValue;
+/// The cap's output is a value of none of the definitions its media URN
+/// resolves to: "Cap '<cap>' output expects media '<media>', and the value
+/// <value> is a value of none of its definitions: <refusals joined by '; '>".
 + (instancetype)invalidOutputTypeError:(NSString *)capUrn
-                          expectedType:(NSString *)expectedType
-                            actualType:(NSString *)actualType
-                           actualValue:(id)actualValue;
+                      expectedMediaUrn:(NSString *)expectedMediaUrn
+                           actualValue:(id)actualValue
+                              refusals:(NSArray<CSMediaDefRefusal *> *)refusals;
 + (instancetype)outputValidationFailedError:(NSString *)capUrn
                              validationRule:(NSString *)validationRule
                                 actualValue:(id)actualValue;
-+ (instancetype)outputMediaDefValidationFailedError:(NSString *)capUrn
-                                            mediaUrn:(NSString *)mediaUrn
-                                      validationRule:(NSString *)validationRule
-                                         actualValue:(id)actualValue;
 + (instancetype)invalidCapSchemaError:(NSString *)capUrn issue:(NSString *)issue;
 + (instancetype)tooManyArgumentsError:(NSString *)capUrn 
                           maxExpected:(NSInteger)maxExpected 
@@ -87,7 +117,16 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
 @interface CSInputValidator : NSObject
 
 /// Validate positional arguments against cap input schema, resolving
-/// referenced media URNs through the unified `CSFabricRegistry`.
+/// referenced media URNs through the unified `CSFabricRegistry`. An
+/// argument's media URN resolves to the definition of each shape of its base
+/// (CSResolveMediaUrn), and a value is the argument's when some one of them
+/// takes it: a definition takes a value that has the type its profile and
+/// its encoding name, matches its JSON schema, and keeps its validation
+/// rules. A value none takes is refused once
+/// (`CSValidationErrorTypeInvalidArgumentType`, with each definition's
+/// refusal). Every definition is judged, so a definition whose rules are
+/// malformed refuses the call (`CSValidationErrorTypeInvalidCapSchema`,
+/// naming it) whichever definition takes the value.
 + (BOOL)validateArguments:(NSArray * _Nonnull)arguments
                       cap:(CSCap * _Nonnull)cap
                  registry:(CSFabricRegistry * _Nonnull)registry
@@ -106,7 +145,10 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
 @interface CSOutputValidator : NSObject
 
 /// Validate output against cap output schema, resolving through the
-/// unified `CSFabricRegistry`.
+/// unified `CSFabricRegistry`: the output is held to the main output's media
+/// URN as an argument's value is held to its URN
+/// (`CSValidationErrorTypeInvalidOutputType` when no definition of a shape
+/// takes it).
 + (BOOL)validateOutput:(id _Nonnull)output
                    cap:(CSCap * _Nonnull)cap
               registry:(CSFabricRegistry * _Nonnull)registry
@@ -178,7 +220,10 @@ FOUNDATION_EXPORT BOOL CSIsValidDefinitionName(NSString * _Nullable name);
                  error:(NSError * _Nullable * _Nullable)error;
 
 /// Validate binary output against a cap's output schema, resolving
-/// through the unified `CSFabricRegistry`.
+/// through the unified `CSFabricRegistry`: the bytes are the output's when
+/// the definition of some shape of the main output's media URN takes them —
+/// one that declares no encoding, and whose `min` and `max` hold the byte
+/// count (`CSValidationErrorTypeInvalidOutputType` when none does).
 - (BOOL)validateBinaryOutput:(NSData * _Nonnull)outputData
                       capUrn:(NSString * _Nonnull)capUrn
                     registry:(CSFabricRegistry * _Nonnull)registry

@@ -104,7 +104,8 @@ typedef NS_ERROR_ENUM(CSFabricRegistryErrorDomain, CSFabricRegistryCapsErrorCode
 
 /// The code of the error that says a stored media definition is not one this
 /// library reads (domain `CSFabricRegistryErrorDomain`; the reference's
-/// ParseError): its `extensions` is not a list of strings.
+/// ParseError): its `extensions` is not a list of strings, or its `title` is
+/// not a non-empty string.
 typedef NS_ERROR_ENUM(CSFabricRegistryErrorDomain, CSFabricRegistryMediaDefErrorCode) {
     CSFabricRegistryErrorMediaDefInvalid = 1066,
 };
@@ -206,6 +207,9 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// folder, and its locations are where every object is fetched from.
 @property (nonatomic, readonly) CSCharter *charter;
 
+/// The fabric manifest version this registry is pinned to.
+@property (nonatomic, readonly) uint32_t manifestVersion;
+
 /// Initialize with default configuration.
 - (instancetype)init;
 
@@ -274,6 +278,18 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 
 /// Validate a local cap against its canonical definition.
 - (void)validateCap:(CSCap *)cap completion:(void (^)(NSError * _Nullable error))completion;
+
+/// Why `cap` cannot be held under the pinned manifest: one line for each
+/// shape of a media URN it names that the manifest holds no definition of,
+/// "cap '<c>' references media URN '<m>', whose shape '<s>' is not in manifest
+/// v<N>", as fetching the cap from the registry refuses it. Empty when every
+/// shape is published. A cap a cartridge declares itself (a development
+/// cartridge's) names the fabric's types, so it is held to this before it is
+/// used. Nil, with the error naming it, when a media URN the cap names does
+/// not parse. Synchronous, network-free. Mirrors Rust `unpublished_shapes`.
+- (nullable NSArray<NSString *> *)unpublishedShapesForCap:(CSCap *)cap
+                                                    error:(NSError *_Nullable *_Nullable)error
+    NS_SWIFT_NAME(unpublishedShapes(for:));
 
 /// Check whether a cap URN is currently in the in-memory cap cache.
 /// Synchronous, network-free.
@@ -344,6 +360,23 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// the status and the manifest version), or it has not been fetched
 /// (`Pending`).
 - (nullable NSDictionary *)getCachedMediaDef:(NSString *)urn error:(NSError * _Nullable * _Nullable)error;
+
+/// The cached definitions a media URN resolves to: the definition of each
+/// shape of its base (`-[CSMediaUrn referenceBase]`, cut by
+/// `-[CSMediaUrn splits]`), in the shapes' order. A URN naming one kind gives
+/// one; `media:enc=utf8;text=prose|pip-requirements;!ext` gives the pip
+/// requirements definition and the prose definition. Synchronous, never
+/// touches the network. A URN that does not parse is an error naming it; a
+/// shape not at hand is what getCachedMediaDef:error: says of it. Mirrors Rust
+/// `get_cached_shape_defs`.
+- (nullable NSArray<NSDictionary *> *)getCachedShapeDefs:(NSString *)urn error:(NSError * _Nullable * _Nullable)error;
+
+/// The title of a media URN, as a cap side is titled: the title of each
+/// definition it resolves to (getCachedShapeDefs:error:), joined by " or ".
+/// A definition whose `title` is not a string, or is empty, is a
+/// `CSFabricRegistryErrorMediaDefInvalid` error naming it. Mirrors Rust
+/// `get_cached_media_title`.
+- (nullable NSString *)getCachedMediaTitle:(NSString *)urn error:(NSError * _Nullable * _Nullable)error;
 
 /// Insert a media def directly into the in-memory cache and register it in
 /// the manifest at its declared version. Used for tests and for hydrating from
