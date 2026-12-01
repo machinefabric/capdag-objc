@@ -101,13 +101,13 @@ from ops import DryContext, Op, OpMetadata, WetContext
 # always one of them: a hallucinated label is impossible by construction, and
 # this cartridge does not have to defend against one.
 CLASSIFY_CAP = (
-    'cap:classify;constrained;in="media:enc=utf8;plain-text";language=en;'
+    'cap:classify;constrained;in="media:enc=utf8;text=prose";language=en;'
     'out="media:enc=utf8;fmt=json;record;semantic-judgment"'
 )
 
 # The item being classified, and the allowed labels — both addressed by MEDIA
 # URN, which is how a peer call names its arguments.
-CLASSIFY_ITEM_MEDIA = "media:enc=utf8;plain-text"
+CLASSIFY_ITEM_MEDIA = "media:enc=utf8;text=prose"
 CLASSIFY_LABELS_MEDIA = "media:enc=utf8;label-set"
 
 LABELS = "positive,neutral,negative"
@@ -223,7 +223,7 @@ def build_manifest() -> CapManifest:
 
     return CapManifest(
         name="__CARTRIDGE_NAME__",
-        version="1.245.2637",
+        version="1.247.2662",
         channel="nightly",          # 'nightly' or 'release'; nightly for dev.
         registry_url=None,           # None => dev cartridge (installed locally).
         description="Classify a piece of text as positive, neutral, or negative.",
@@ -351,11 +351,11 @@ use std::sync::Arc;
 /// always one of them: a hallucinated label is impossible by construction, and
 /// this cartridge does not have to defend against one.
 const CLASSIFY_CAP: &str =
-    r#"cap:classify;constrained;in="media:enc=utf8;plain-text";language=en;out="media:enc=utf8;fmt=json;record;semantic-judgment""#;
+    r#"cap:classify;constrained;in="media:enc=utf8;text=prose";language=en;out="media:enc=utf8;fmt=json;record;semantic-judgment""#;
 
 /// The item being classified, and the allowed labels — both addressed by MEDIA
 /// URN, which is how a peer call names its arguments.
-const CLASSIFY_ITEM_MEDIA: &str = "media:enc=utf8;plain-text";
+const CLASSIFY_ITEM_MEDIA: &str = "media:enc=utf8;text=prose";
 const CLASSIFY_LABELS_MEDIA: &str = "media:enc=utf8;label-set";
 
 const LABELS: &str = "positive,neutral,negative";
@@ -529,7 +529,7 @@ async fn main() -> Result<()> {
                 contents: #"""
 [package]
 name = "__CARTRIDGE_NAME__"
-version = "1.245.2637"
+version = "1.247.2662"
 edition = "2021"
 
 [dependencies]
@@ -538,7 +538,7 @@ anyhow = "1.0"
 # which is unpublishable, and cargo requires a version requirement on every
 # dependency. The tag is stamped from capdag's own version.txt, so it tracks
 # what capdag's next release tags instead of drifting until someone notices.
-capdag = { git = "https://github.com/machinefabric/capdag-rs", tag = "v1.1098.443" }
+capdag = { git = "https://github.com/machinefabric/capdag-rs", tag = "v1.1131.547" }
 ciborium = "0.2"
 serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }
@@ -558,7 +558,7 @@ tokio = { version = "1.0", features = ["full"] }
 # They pin which fabric manifest and which cartridge registry regime this
 # cartridge is compiled against, and they must match the capdag version above.
 [env]
-MFR_FABRIC_MANIFEST_VERSION = "16"
+MFR_FABRIC_MANIFEST_VERSION = "17"
 MFR_CARTRIDGE_REGISTRY_VERSION = "4"
 
 """#,
@@ -688,12 +688,12 @@ import (
 // The labels are token-level constrained to the set we pass, so the answer is
 // always one of them: a hallucinated label is impossible by construction, and
 // this cartridge does not have to defend against one.
-const classifyCap = `cap:classify;constrained;in="media:enc=utf8;plain-text";language=en;out="media:enc=utf8;fmt=json;record;semantic-judgment"`
+const classifyCap = `cap:classify;constrained;in="media:enc=utf8;text=prose";language=en;out="media:enc=utf8;fmt=json;record;semantic-judgment"`
 
 // The item being classified, and the allowed labels — both addressed by MEDIA
 // URN, which is how a peer call names its arguments.
 const (
-	classifyItemMedia   = "media:enc=utf8;plain-text"
+	classifyItemMedia   = "media:enc=utf8;text=prose"
 	classifyLabelsMedia = "media:enc=utf8;label-set"
 	labels              = "positive,neutral,negative"
 )
@@ -832,7 +832,7 @@ func buildManifest() *bifaci.CapManifest {
 
 	return capdag.NewCapManifest(
 		"__CARTRIDGE_NAME__",
-		"1.245.2637",
+		"1.247.2662",
 		"nightly", // 'nightly' or 'release'; nightly for dev.
 		nil,       // nil => dev cartridge (installed locally).
 		"Classify a piece of text as positive, neutral, or negative.",
@@ -870,7 +870,7 @@ go 1.21
 // always ahead of the newest tag -- asked for one no tag satisfies and
 // resolved whatever older one it could, so every fix to the mirror stayed
 // invisible to the stub suite until a release happened to catch up.
-require github.com/machinefabric/capdag-go v1.654.0
+require github.com/machinefabric/capdag-go v1.672.170
 
 """#,
                 executable: false
@@ -980,12 +980,12 @@ import Ops
 /// always one of them: a hallucinated label is impossible by construction, and
 /// this cartridge does not have to defend against one.
 let classifyCap =
-    "cap:classify;constrained;in=\"media:enc=utf8;plain-text\";language=en;"
+    "cap:classify;constrained;in=\"media:enc=utf8;text=prose\";language=en;"
     + "out=\"media:enc=utf8;fmt=json;record;semantic-judgment\""
 
 /// The item being classified, and the allowed labels — both addressed by MEDIA
 /// URN, which is how a peer call names its arguments.
-let classifyItemMedia = "media:enc=utf8;plain-text"
+let classifyItemMedia = "media:enc=utf8;text=prose"
 let classifyLabelsMedia = "media:enc=utf8;label-set"
 
 let labels = "positive,neutral,negative"
@@ -1111,7 +1111,7 @@ func buildManifest() -> Manifest {
 
     return Manifest(
         name: "__CARTRIDGE_NAME__",
-        version: "1.245.2637",
+        version: "1.247.2662",
         channel: "nightly",   // 'nightly' or 'release'; nightly for dev.
         registryURL: nil,     // nil => dev cartridge (installed locally).
         description: "Classify a piece of text as positive, neutral, or negative.",
@@ -1147,7 +1147,7 @@ let package = Package(
         .macOS(.v13)
     ],
     dependencies: [
-        .package(url: "https://github.com/machinefabric/capdag-objc.git", from: "1.739.0"),
+        .package(url: "https://github.com/machinefabric/capdag-objc.git", from: "1.748.90"),
         .package(url: "https://github.com/jowharshamshiri/ops-objc.git", from: "1.19.17"),
     ],
     targets: [
