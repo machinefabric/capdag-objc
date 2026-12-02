@@ -228,7 +228,8 @@ private enum FeedTake {
     /// `on_overrun = fail` fired: the loss IS the outcome, surface it as
     /// the stream's terminal error.
     case failed(String)
-    /// Drained and finished (producer done, or the tap was closed).
+    /// Finished: the producer is done and the ring drained, or the tap was
+    /// closed, which ends the stream with what the ring still holds undelivered.
     case done
 }
 
@@ -356,6 +357,15 @@ private final class FeedShared: @unchecked Sendable {
                 failure = nil
                 return .failed(message)
             }
+            if let deadline = deadline, Date() >= deadline, !closed {
+                closed = true
+                condition.broadcast()
+            }
+            // Closed: no item more is taken; what the ring still holds is
+            // not delivered, and the stream ends.
+            if closed {
+                return .done
+            }
             if !ring.isEmpty {
                 let entry = ring.removeFirst()
                 let dropped = droppedSinceDelivery
@@ -363,12 +373,7 @@ private final class FeedShared: @unchecked Sendable {
                 condition.broadcast()
                 return .item(entry.item, seq: entry.seq, droppedSinceDelivery: dropped)
             }
-            if producerDone || closed {
-                return .done
-            }
-            if let deadline = deadline, Date() >= deadline {
-                closed = true
-                condition.broadcast()
+            if producerDone {
                 return .done
             }
             condition.wait(until: Date().addingTimeInterval(FEEDER_POLL_INTERVAL))
@@ -439,8 +444,10 @@ public final class LiveFeedHandle: @unchecked Sendable {
     }
 
     /// Close the tap: the provider's next `push` returns false, the feeder
-    /// drains what was already captured, and the stream ends — the drain
-    /// path of a stopped run.
+    /// takes no item more from the ring, and the stream ends at once — what
+    /// the ring still holds is not delivered, so every reader of the feed
+    /// gets the same items. An overrun failure recorded before the close
+    /// still ends the stream as its error.
     public func close() {
         shared.close()
     }
@@ -661,7 +668,7 @@ public func openFeed(
             }
             switch shared.take(deadline: deadline) {
             case .done:
-                // Drained + done → the stream ends.
+                // Done, or closed → the stream ends.
                 delivery.finish()
                 return
             case .failed(let message):

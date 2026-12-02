@@ -227,10 +227,50 @@ final class LiveFeedTests: XCTestCase {
         XCTAssertEqual(delivered, 3, "the stop condition bounds the feed exactly")
     }
 
+    // TEST7432: closing a feed ends its stream at once: the items the feeder took before the close are delivered, in order, and none of those its ring still held, so every reader of the feed gets the same items.
+    func test7432_aClosedFeedDeliversNothingItsRingStillHolds() throws {
+        struct Captured: LiveFeedProvider {
+            let count: UInt64
+            let kept: KeptSink
+            func open(selector: LiveFeedSelector, sink: LiveFeedSink) throws -> StreamMeta? {
+                for index in 0..<count {
+                    XCTAssertTrue(sink.push(LiveFeedItem(payload: [UInt8(index)], ptsUs: index, captureTsUs: index)))
+                }
+                // The producer goes on: its feed is ended by the close alone.
+                kept.sink = sink
+                return nil
+            }
+        }
+        final class KeptSink: @unchecked Sendable { var sink: LiveFeedSink? }
+        let captured: UInt64 = 40
+        let heldBack = 8  // the feed's delivery queue
+        let providers = LiveFeedProviders()
+        let kept = KeptSink()
+        providers.register(pattern: "media:live;ring-test", provider: Captured(count: captured, kept: kept))
+        let opened = try openFeed(providers: providers, referenceUrn: "media:live;ring-test", selector: LiveFeedSelector())
+        // The reader is held back: the feeder fills the delivery queue and
+        // waits, the rest of what was captured still in the ring.
+        Thread.sleep(forTimeInterval: 0.2)
+        opened.handle.close()
+
+        var delivered: [UInt8] = []
+        while let item = opened.items.next() {
+            let (value, _) = try item.get()
+            guard case .byteString(let bytes) = value else {
+                return XCTFail("a captured item is its bytes, got \(value)")
+            }
+            delivered.append(contentsOf: bytes)
+        }
+        XCTAssertLessThanOrEqual(delivered.count, heldBack + 1, "only what the feeder took before the close is delivered, got \(delivered.count) of \(captured)")
+        XCTAssertEqual(delivered, (0..<UInt8(delivered.count)).map { $0 }, "in order from the first")
+        withExtendedLifetime(kept) {}
+    }
+
     // TEST8132: stop = close the tap — closing the feed's handle ends the
-    // stream cleanly mid-capture; what was already captured drains, then the
-    // stream ends without error (the drain path of a stopped run).
-    func test8132_handleCloseStopsFeedAndDrains() throws {
+    // stream cleanly mid-capture: what the feeder took before the close is
+    // delivered, nothing more is taken from its ring, and the stream ends
+    // without error.
+    func test8132_handleCloseStopsFeed() throws {
         let (ctx, _, handles) = try makeContext()
         let package = demuxLiveReference(
             ctx: ctx,
@@ -247,10 +287,10 @@ final class LiveFeedTests: XCTestCase {
         XCTAssertEqual(handles.count, 1)
         handles.all()[0].close()
 
-        // The stream must END (not hang, not error) — drain then done.
+        // The stream must END (not hang, not error).
         let deadline = Date().addingTimeInterval(5)
         while let item = iterator.next() {
-            _ = try item.get()  // drained items are clean
+            _ = try item.get()  // delivered items are clean
             XCTAssertLessThan(Date(), deadline, "a closed feed must end promptly")
         }
     }
