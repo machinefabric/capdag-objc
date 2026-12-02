@@ -528,12 +528,22 @@ public protocol LiveFeedProvider: Sendable {
     func open(selector: LiveFeedSelector, sink: LiveFeedSink) throws -> StreamMeta?
 }
 
+/// What a live output a cartridge opens does with what a run gives it (13.2
+/// §Live outputs): handed the selector record naming the feed to open and
+/// the items, each the item's bytes, in order, as the run gives them, it
+/// writes them out and returns when the items end; what it throws fails the
+/// run, naming the output.
+public typealias LiveOutputOpener = @Sendable (LiveFeedSelector, AnyIterator<[UInt8]>) throws -> Void
+
 /// Registered providers: reference-URN pattern → provider. First
 /// registered pattern that ACCEPTS the incoming reference URN wins;
 /// registration order is deliberate (a cartridge may register a more
 /// specific device provider before the generic family).
 public final class LiveFeedProviders: @unchecked Sendable {
     private var entries: [(pattern: CSMediaUrn, provider: any LiveFeedProvider)] = []
+    /// The live outputs a cartridge opens (13.2 §Live outputs): every
+    /// reference a pattern accepts is a feed that takes its content.
+    private var outputs: [(pattern: CSMediaUrn, contentUrn: String, opener: LiveOutputOpener)] = []
     private let lock = NSLock()
     /// Runtime-wide overrun total (heartbeat `overruns_total`).
     fileprivate let overrunCounter = OverrunCounter()
@@ -562,8 +572,76 @@ public final class LiveFeedProviders: @unchecked Sendable {
             )
         }
         lock.lock()
+        defer { lock.unlock() }
+        if let output = outputs.first(where: { Self.overlaps($0.pattern, patternUrn) }) {
+            preconditionFailure(
+                "BUG: live-feed provider pattern '\(pattern)' covers references the live output "
+                + "'\(output.pattern.toString())' covers: one reference has one opener"
+            )
+        }
         entries.append((pattern: patternUrn, provider: provider))
-        lock.unlock()
+    }
+
+    private static func overlaps(_ a: CSMediaUrn, _ b: CSMediaUrn) -> Bool {
+        a.conforms(to: b) || b.conforms(to: a)
+    }
+
+    /// Register a live output: every reference `pattern` accepts is a feed
+    /// that takes `contentUrn`, written by `opener`. Refused, naming why,
+    /// when `pattern` is no live reference, when `contentUrn` is one, and
+    /// when a provider or another output covers a reference it covers: one
+    /// reference has one opener.
+    public func registerOutput(pattern: String, contentUrn: String, opener: @escaping LiveOutputOpener) throws {
+        let patternUrn: CSMediaUrn
+        do {
+            patternUrn = try CSMediaUrn.fromString(pattern)
+        } catch {
+            throw CartridgeRuntimeError.handlerError("live family '\(pattern)' is not a valid media URN: \(error)")
+        }
+        guard CSMediaUrnIsLiveFeed(patternUrn.toString()) else {
+            throw CartridgeRuntimeError.handlerError(
+                "live family '\(pattern)' does not carry the `live` marker: only a live reference names a family"
+            )
+        }
+        let content: CSMediaUrn
+        do {
+            content = try CSMediaUrn.fromString(contentUrn)
+        } catch {
+            throw CartridgeRuntimeError.handlerError(
+                "live family '\(pattern)' takes '\(contentUrn)', which is not a valid media URN: \(error)"
+            )
+        }
+        if CSMediaUrnIsLiveFeed(content.toString()) {
+            throw CartridgeRuntimeError.handlerError(
+                "live family '\(pattern)' takes '\(contentUrn)', which is itself a live reference: a feed carries content"
+            )
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        let registered = entries.map { $0.pattern } + outputs.map { $0.pattern }
+        if let existing = registered.first(where: { Self.overlaps($0, patternUrn) }) {
+            throw CartridgeRuntimeError.handlerError(
+                "live family '\(pattern)' covers references '\(existing.toString())', registered already, "
+                + "covers too: one reference has one opener"
+            )
+        }
+        outputs.append((pattern: patternUrn, contentUrn: contentUrn, opener: opener))
+    }
+
+    /// Whether `reference` is a live output this runtime registered: a run
+    /// writes to it, so it is never opened as a source.
+    public func isOutput(_ reference: CSMediaUrn) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return outputs.contains { reference.conforms(to: $0.pattern) }
+    }
+
+    /// The opener of the live output `reference` names, and the content it
+    /// takes; nil when no registered output covers it.
+    public func output(for reference: CSMediaUrn) -> (opener: LiveOutputOpener, contentUrn: String)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return outputs.first { reference.conforms(to: $0.pattern) }.map { ($0.opener, $0.contentUrn) }
     }
 
     fileprivate func find(_ reference: CSMediaUrn) -> (any LiveFeedProvider)? {
@@ -631,6 +709,11 @@ public func openFeed(
     } catch {
         throw CartridgeRuntimeError.handlerError(
             "live-feed reference URN '\(referenceUrn)' is not a valid media URN: \(error)"
+        )
+    }
+    if providers.isOutput(reference) {
+        throw CartridgeRuntimeError.handlerError(
+            "live reference '\(referenceUrn)' is a live output: a run writes to it, and it is never opened as a source"
         )
     }
     guard let provider = providers.find(reference) else {
@@ -814,9 +897,12 @@ internal final class LiveFeedContext: @unchecked Sendable {
     /// The URN arrives off the wire, so it is parse-guarded first: an
     /// unparseable URN is simply not a live reference (the demux's own
     /// validation rejects it downstream), never a raised exception.
+    /// A live output's reference is its selector record, which the
+    /// output's opener cap is given as an argument (13.2 §Live outputs): it
+    /// is no reference opened as a source.
     func isLiveFeed(_ mediaUrn: String) -> Bool {
         guard let parsed = try? CSMediaUrn.fromString(mediaUrn) else { return false }
-        return CSMediaUrnIsLiveFeed(parsed.toString())
+        return CSMediaUrnIsLiveFeed(parsed.toString()) && !providers.isOutput(parsed)
     }
 
     /// The cap's arg declaring this reference — matched by the encapsulated

@@ -3468,6 +3468,98 @@ public struct IdentityOp: Op, Sendable {
     }
 }
 
+/// The handler of a live output's `opened_by` cap (13.2 §Live outputs): its
+/// call is given the output's selector record under the output's reference
+/// and the content to write on its main input. The output is opened with the
+/// selector, given each item of the main input as it comes, and the call
+/// gives nothing (`media:void`); an output that fails fails the call, naming
+/// it. (matches Rust LiveOutputOp)
+public struct LiveOutputOp: Op, Sendable {
+    public typealias Output = Void
+    let reference: String
+    let opener: LiveOutputOpener
+
+    public init(reference: String, opener: @escaping LiveOutputOpener) {
+        self.reference = reference
+        self.opener = opener
+    }
+
+    private func failed(_ what: String) -> CartridgeRuntimeError {
+        .handlerError("live output '\(reference)': \(what)")
+    }
+
+    public func perform(dry: DryContext, wet: WetContext) async throws {
+        let req = try wet.getRequired(CborRequest.self, for: WET_KEY_REQUEST)
+        let input = try req.takeInput()
+        // The selector and the content come as two streams, in either order;
+        // the content is held, unread, until the selector has come. The
+        // selector is the stream labelled with a live reference: what a live
+        // output takes is never one.
+        var content: InputStream?
+        var selector: LiveFeedSelector?
+        while content == nil || selector == nil {
+            guard let next = input.nextStream() else {
+                throw failed("its call ended before both its selector and its content came")
+            }
+            let stream: InputStream
+            do {
+                stream = try next.get()
+            } catch {
+                throw failed("\(error)")
+            }
+            let urn = try CSMediaUrn.fromString(stream.mediaUrn)
+            if CSMediaUrnIsLiveFeed(urn.toString()) {
+                if selector != nil {
+                    throw failed("its call gives a second selector, under '\(urn.toString())'")
+                }
+                let record: Data
+                switch try stream.collectValue() {
+                case .utf8String(let text): record = Data(text.utf8)
+                case .byteString(let bytes): record = Data(bytes)
+                case let other: throw failed("its selector is \(other), not a selector record")
+                }
+                do {
+                    selector = try LiveFeedSelector.parse(record)
+                } catch {
+                    throw failed("\(error)")
+                }
+            } else if content != nil {
+                throw failed("its call gives a second content stream, '\(urn.toString())'")
+            } else {
+                content = stream
+            }
+        }
+        var chunks = content!.makeIterator()
+        var broken: Error?
+        let items = AnyIterator<[UInt8]> {
+            guard broken == nil, let next = chunks.next() else { return nil }
+            switch next {
+            case .failure(let error):
+                broken = error
+                return nil
+            case .success(let (value, _)):
+                switch value {
+                case .byteString(let bytes): return bytes
+                case .utf8String(let text): return Array(text.utf8)
+                default: return value.encode()
+                }
+            }
+        }
+        do {
+            try opener(selector!, items)
+        } catch {
+            throw failed("\(error)")
+        }
+        if let broken {
+            throw failed("\(broken)")
+        }
+    }
+
+    public func metadata() -> OpMetadata {
+        OpMetadata.builder("LiveOutputOp").description("Writes the items a run gives to a live output the cartridge opens").build()
+    }
+}
+
 /// Standard discard handler — terminal morphism. Drains all input, produces nothing.
 public struct DiscardOp: Op, Sendable {
     public typealias Output = Void
@@ -5236,6 +5328,25 @@ public final class CartridgeRuntime: @unchecked Sendable {
     /// `live` marker — an off-family pattern would never be resolved.
     public func registerLiveFeedProvider(pattern: String, provider: any LiveFeedProvider) {
         liveFeedProviders.register(pattern: pattern, provider: provider)
+    }
+
+    /// Register a live output this cartridge opens (13.2 §Live outputs):
+    /// every reference `pattern` accepts is a feed that takes `contentUrn`,
+    /// written by `opener`, and `openerCapUrn` — the output's `opened_by`
+    /// cap — is served by handing the opener the selector record its call is
+    /// given as its reference argument and the items of its main input as
+    /// they come. Refused, naming why, when `pattern` is no live reference,
+    /// when `contentUrn` is one, and when a provider or another output
+    /// covers a reference the pattern covers.
+    /// (matches Rust CartridgeRuntime::register_live_output)
+    public func registerLiveOutput(
+        pattern: String,
+        contentUrn: String,
+        openerCapUrn: String,
+        opener: @escaping LiveOutputOpener
+    ) throws {
+        try liveFeedProviders.registerOutput(pattern: pattern, contentUrn: contentUrn, opener: opener)
+        try registerFactory(capUrn: openerCapUrn, factory: { AnyOp(LiveOutputOp(reference: pattern, opener: opener)) })
     }
 
     /// Capture-edge overruns across every feed this runtime opened (12.5

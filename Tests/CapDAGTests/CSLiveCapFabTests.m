@@ -1309,4 +1309,44 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
     }
 }
 
+// TEST7439: a route ends on a live output's content when what it gives is
+// wholly inside that content and arrives as a sequence: a CSV file's JSON
+// records, a sequence, reach the live output taking JSON records, marked as
+// feeding it, with no file type; JSON that may be anything (not wholly
+// records) does not; one record, not a sequence, does not.
+- (void)test7439_aRouteEndsOnALiveOutputsContentAsASequence {
+    NSString *csvText = @"media:enc=utf8;ext=csv;fmt=csv;list;record";
+    NSString *recordText = @"media:enc=utf8;fmt=json;record";
+    NSString *anyJson = @"media:enc=utf8;fmt=json";
+    NSString *one = @"media:enc=utf8;fmt=json;one-record;record";
+    CSMediaUrn *(^media)(NSString *) = ^CSMediaUrn *(NSString *text) { return [CSMediaUrn fromString:text error:nil]; };
+    CSCap *(^sequenceOf)(CSCap *) = ^CSCap *(CSCap *cap) {
+        [cap setOutputs:@[[[CSCapOutput outputWithMediaUrn:[cap.capUrn getOutSpec] name:@"output" outputDescription:@"o"] outputAsSequence:YES]]];
+        return cap;
+    };
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph addCap:sequenceOf(makeTestCap(csvText, recordText, @"rows", @"Rows"))];
+    [graph addCap:sequenceOf(makeTestCap(csvText, anyJson, @"jsonify", @"Jsonify"))];
+    [graph addCap:makeTestCap(csvText, one, @"first-row", @"First row")];
+    [graph setBookends:@[media(csvText)]];
+    CSMediaUrn *socket = media(@"media:live;socket");
+    [graph setLiveOutputs:@[@[socket, media(recordText)]]];
+
+    NSArray<CSReachableTargetInfo *> *targets = [self admitted:^NSArray *(NSError **error) {
+        return [graph getReachableTargetsFromSource:media(csvText) maxDepth:4 isSequence:NO error:error];
+    }];
+    XCTAssertEqual(targets.count, 1u, @"only the records, a sequence, end on the output");
+    XCTAssertTrue([media(targets.firstObject.mediaUrn) isEquivalentTo:media(recordText)]);
+    XCTAssertTrue([media(targets.firstObject.output) isEquivalentTo:socket], @"marked as feeding the output");
+    XCTAssertEqual(targets.firstObject.bookends.count, 0u, @"with no file type");
+    XCTAssertTrue([graph arrivesAt:media(recordText) isSequence:YES target:media(recordText)]);
+    XCTAssertFalse([graph arrivesAt:media(recordText) isSequence:NO target:media(recordText)], @"one value does not end on a live output");
+    XCTAssertFalse([graph arrivesAt:media(anyJson) isSequence:YES target:media(anyJson)]);
+    // A target naming the output is its content, reached only by a route
+    // ending on it.
+    XCTAssertTrue([graph arrivesAt:media(recordText) isSequence:YES target:socket]);
+    XCTAssertFalse([graph arrivesAt:media(recordText) isSequence:NO target:socket]);
+    XCTAssertFalse([graph arrivesAt:media(csvText) isSequence:YES target:socket], @"a file type is no route to the output");
+}
+
 @end

@@ -52,7 +52,12 @@ typedef NS_ENUM(NSInteger, CSStrandStepType) {
 /// types it ends on, in structural order: one, or one for each shape it may have.
 @interface CSReachableTargetInfo : NSObject
 @property (nonatomic, copy) NSString *mediaUrn;
+/// The file types the target ends on, in structural order; empty for a
+/// target that ends on a live output alone.
 @property (nonatomic, copy) NSArray<NSString *> *bookends;
+/// The live output the target feeds, by its reference: a route reaching it
+/// as a sequence ends on that output's content. Nil when it feeds none.
+@property (nonatomic, copy, nullable) NSString *output;
 @property (nonatomic, copy) NSString *displayName;
 @property (nonatomic, assign) NSUInteger minDepth;
 @property (nonatomic, assign) NSUInteger maxDepth;

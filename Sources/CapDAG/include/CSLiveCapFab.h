@@ -236,6 +236,26 @@ typedef NS_ENUM(NSInteger, CSLiveMachinePlanEdgeType) {
 /// told. Mirrors Rust: LiveCapFab::set_live_contents
 - (void)setLiveContents:(NSArray<CSMediaUrn *> *)contents;
 
+/// The fabric's live outputs, each `@[reference, content]`
+/// (-[CSFabricRegistry liveOutputDefs:]). A route may end on one's content as
+/// a sequence. A graph knows none until it is told.
+/// Mirrors Rust: LiveCapFab::set_live_outputs
+- (void)setLiveOutputs:(NSArray<NSArray<CSMediaUrn *> *> *)outputs;
+
+/// The live output a route ending at `node` feeds, by its reference: the one
+/// live output whose content `node`, read complete, is wholly inside. Nil
+/// when no output's content holds it, or when several do: a node inside
+/// different outputs' contents is a step on the way.
+/// Mirrors Rust: LiveCapFab::output_fed
+- (nullable CSMediaUrn *)outputFed:(CSMediaUrn *)node;
+
+/// Whether a route arrives at `target` at `node`, holding a sequence when
+/// `isSequence`: the node is inside the target and ends a plan, all one way:
+/// it ends on bookends, or, arriving as a sequence, it is wholly inside one
+/// live output's content (outputFed:).
+/// Mirrors Rust: LiveCapFab::arrives
+- (BOOL)arrivesAt:(CSMediaUrn *)node isSequence:(BOOL)isSequence target:(CSMediaUrn *)target;
+
 /// Whether a plan may begin on `source`, and how: `*isSequence` is the
 /// cardinality the caller asks for, and is set to the one to plan with. The one
 /// place a source is admitted: every search asks it before anything is

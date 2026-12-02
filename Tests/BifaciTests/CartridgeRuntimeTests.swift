@@ -2336,3 +2336,123 @@ private func streamToInputPackage(_ stream: AsyncStream<Frame>) -> InputPackage 
     // Use the demuxMultiStream function from CartridgeRuntime
     return demuxMultiStream(frameIterator: frameIterator)
 }
+
+/// Live outputs a cartridge opens (13.2 §Live outputs). Mirrors the
+/// same-numbered tests in capdag/src/bifaci/live_feed.rs and
+/// cartridge_runtime.rs.
+@available(macOS 10.15.4, iOS 13.4, *)
+final class LiveOutputTests: XCTestCase {
+    private let record = "media:enc=utf8;fmt=json;record"
+    private let socket = "media:live;socket"
+
+    private func refusal(_ body: () throws -> Void) -> String {
+        do {
+            try body()
+        } catch {
+            return "\(error)"
+        }
+        XCTFail("expected a refusal")
+        return ""
+    }
+
+    // TEST7437: a live output is registered as a source family is, and apart
+    // from every source: one a provider covers is refused, naming both; an
+    // output's reference is never opened as a source; its opener and content
+    // are the output's.
+    func test7437_aLiveOutputIsRegisteredApartFromEverySource() throws {
+        let providers = LiveFeedProviders()
+        let opener: LiveOutputOpener = { _, items in
+            XCTAssertNil(items.next())
+        }
+        try providers.registerOutput(pattern: socket, contentUrn: record, opener: opener)
+        XCTAssertTrue(refusal {
+            try providers.registerOutput(pattern: "media:live;socket;fast", contentUrn: record, opener: opener)
+        }.contains("one reference has one opener"))
+        XCTAssertTrue(refusal {
+            try providers.registerOutput(pattern: MEDIA_LIVE_SYNTHETIC, contentUrn: record, opener: opener)
+        }.contains("one reference has one opener"), "the synthetic provider covers it")
+        XCTAssertTrue(refusal {
+            try providers.registerOutput(pattern: "media:socket", contentUrn: record, opener: opener)
+        }.contains("does not carry the `live` marker"))
+        XCTAssertTrue(refusal {
+            try providers.registerOutput(pattern: "media:live;speaker", contentUrn: "media:live;other", opener: opener)
+        }.contains("is itself a live reference"))
+
+        let reference = try CSMediaUrn.fromString(socket)
+        XCTAssertTrue(providers.isOutput(reference))
+        XCTAssertFalse(providers.isOutput(try CSMediaUrn.fromString(MEDIA_LIVE_SYNTHETIC)))
+        XCTAssertEqual(providers.output(for: reference)?.contentUrn, record)
+        XCTAssertTrue(refusal {
+            _ = try openFeed(providers: providers, referenceUrn: socket, selector: try LiveFeedSelector.parse(Data()))
+        }.contains("is a live output"))
+    }
+
+    // TEST7438: a live output's opener cap writes what its call is given to
+    // the output: its selector, given as the output's reference argument
+    // after the content began, opens the output, and each item of its main
+    // input reaches the output, in order, as it comes; an output that fails
+    // fails the call, naming the output.
+    func test7438_aLiveOutputsCallWritesEachItemToItInOrder() throws {
+        let call = { (items: [[UInt8]]) -> InputPackage in
+            let rid = MessageId.newUUID()
+            var frames: [Frame] = [Frame.streamStart(reqId: rid, streamId: "content", mediaUrn: self.record)]
+            for (index, item) in items.enumerated() {
+                let payload = Data(CBOR.byteString(item).encode())
+                frames.append(Frame.chunk(
+                    reqId: rid, streamId: "content", seq: UInt64(index), payload: payload,
+                    chunkIndex: UInt64(index), checksum: Frame.computeChecksum(payload)))
+            }
+            frames.append(Frame.streamEnd(reqId: rid, streamId: "content", chunkCount: UInt64(items.count)))
+            let selector = Data(CBOR.utf8String(#"{"device":"port-9"}"#).encode())
+            frames.append(Frame.streamStart(reqId: rid, streamId: "socket", mediaUrn: self.socket))
+            frames.append(Frame.chunk(
+                reqId: rid, streamId: "socket", seq: 0, payload: selector,
+                chunkIndex: 0, checksum: Frame.computeChecksum(selector)))
+            frames.append(Frame.streamEnd(reqId: rid, streamId: "socket", chunkCount: 1))
+            frames.append(Frame.end(id: rid))
+            var index = 0
+            return demuxMultiStream(frameIterator: AnyIterator<Frame> {
+                guard index < frames.count else { return nil }
+                defer { index += 1 }
+                return frames[index]
+            })
+        }
+
+        final class Written: @unchecked Sendable {
+            let lock = NSLock()
+            var items: [[UInt8]] = []
+            var devices: [String?] = []
+        }
+        let written = Written()
+        let opener: LiveOutputOpener = { selector, items in
+            written.lock.lock()
+            written.devices.append(selector.device)
+            written.lock.unlock()
+            for item in items {
+                written.lock.lock()
+                written.items.append(item)
+                written.lock.unlock()
+            }
+        }
+        let socket = self.socket
+        try invokeOp(
+            { AnyOp(LiveOutputOp(reference: socket, opener: opener)) },
+            input: call([Array("one".utf8), Array("two".utf8), Array("three".utf8)]),
+            output: createCollectingOutputStream(collector: OutputCollector()))
+        XCTAssertEqual(written.devices, ["port-9"], "opened with the call's selector")
+        XCTAssertEqual(written.items, [Array("one".utf8), Array("two".utf8), Array("three".utf8)], "each item, in order")
+
+        struct Refused: Error, CustomStringConvertible {
+            var description: String { "the socket refused the connection" }
+        }
+        let failing: LiveOutputOpener = { _, _ in throw Refused() }
+        let refused = refusal {
+            try invokeOp(
+                { AnyOp(LiveOutputOp(reference: socket, opener: failing)) },
+                input: call([Array("one".utf8)]),
+                output: createCollectingOutputStream(collector: OutputCollector()))
+        }
+        XCTAssertTrue(refused.contains("live output 'media:live;socket'"), refused)
+        XCTAssertTrue(refused.contains("the socket refused the connection"), refused)
+    }
+}

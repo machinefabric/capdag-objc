@@ -128,6 +128,10 @@
 /// definition's metadata.content), in structural order: a plan begins on one
 /// as a sequence (admitsSource:isSequence:error:).
 @property (nonatomic, strong) NSArray<CSMediaUrn *> *liveContents;
+/// Each live output of the fabric, `@[reference, content]` (a live output
+/// definition's metadata.content), in reference order: a route whose node is
+/// wholly inside one output's content, arriving as a sequence, ends there.
+@property (nonatomic, strong) NSArray<NSArray<CSMediaUrn *> *> *liveOutputs;
 /// Cached identity URN for skip checks
 @property (nonatomic, strong, nullable) CSCapUrn *identityUrn;
 - (BOOL)canFollowForEach:(CSLiveMachinePlanEdge *)edge;
@@ -187,6 +191,7 @@ NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
     graph.bookendNodes = @{};
     graph.knownBookends = @[];
     graph.liveContents = @[];
+    graph.liveOutputs = @[];
     // Parse identity URN once
     NSError *error = nil;
     graph.identityUrn = [CSCapUrn fromString:CSCapIdentity error:&error];
@@ -202,6 +207,7 @@ NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
     self.bookendNodes = @{};
     self.knownBookends = @[];
     self.liveContents = @[];
+    self.liveOutputs = @[];
 }
 
 // MARK: - Bookends
@@ -227,13 +233,50 @@ static BOOL CSNodeReaches(CSMediaUrn *node, CSMediaUrn *target) {
     return [node satisfies:target];
 }
 
-/// Whether a route arrives at `target` at `node`: the node is inside the target
-/// (CSNodeReaches) and ends on bookends (isBookend:). A plan ends on a file type,
-/// so a node inside the target that ends on none (content no file holds, such as
-/// JSON a save cap has yet to write) is a step on the way, searched past like any
-/// other. Mirrors Rust: LiveCapFab::arrives
-- (BOOL)arrivesAt:(CSMediaUrn *)node target:(CSMediaUrn *)target {
-    return CSNodeReaches(node, target) && [self isBookend:node];
+/// Whether a route arrives at `target` at `node`, holding a sequence when
+/// `isSequence`: the node is inside the target (CSNodeReaches) and ends a plan,
+/// all one way: it ends on bookends (isBookend:), or, arriving as a sequence, it
+/// is wholly inside one live output's content (outputFed:). A node inside the
+/// target that ends neither way (content no file holds, such as JSON a save cap
+/// has yet to write) is a step on the way, searched past like any other. A
+/// target that names a live output's reference is that output's content, and
+/// only a route ending on that output arrives at it.
+/// Mirrors Rust: LiveCapFab::arrives
+- (BOOL)arrivesAt:(CSMediaUrn *)node isSequence:(BOOL)isSequence target:(CSMediaUrn *)target {
+    for (NSArray<CSMediaUrn *> *output in self.liveOutputs) {
+        if ([output[0] isEquivalentTo:target]) {
+            CSMediaUrn *fed = [self outputFed:node];
+            return isSequence && fed != nil && [fed isEquivalentTo:target];
+        }
+    }
+    return CSNodeReaches(node, target) && ([self isBookend:node] || (isSequence && [self outputFed:node] != nil));
+}
+
+- (nullable CSMediaUrn *)outputFed:(CSMediaUrn *)node {
+    CSMediaUrn *fed = nil;
+    for (NSArray<CSMediaUrn *> *output in self.liveOutputs) {
+        if ([node satisfies:output[1]]) {
+            if (fed) return nil;
+            fed = output[0];
+        }
+    }
+    return fed;
+}
+
+- (void)setLiveOutputs:(NSArray<NSArray<CSMediaUrn *> *> *)outputs {
+    NSArray<NSArray<CSMediaUrn *> *> *sorted = [outputs sortedArrayUsingComparator:^NSComparisonResult(NSArray<CSMediaUrn *> *a, NSArray<CSMediaUrn *> *b) {
+        NSComparisonResult byReference = [a[0] compareStructurally:b[0]];
+        return byReference != NSOrderedSame ? byReference : [a[1] compareStructurally:b[1]];
+    }];
+    NSMutableArray<NSArray<CSMediaUrn *> *> *distinct = [NSMutableArray arrayWithCapacity:sorted.count];
+    for (NSArray<CSMediaUrn *> *output in sorted) {
+        NSArray<CSMediaUrn *> *last = distinct.lastObject;
+        if (last == nil || [last[0] compareStructurally:output[0]] != NSOrderedSame
+            || [last[1] compareStructurally:output[1]] != NSOrderedSame) {
+            [distinct addObject:output];
+        }
+    }
+    _liveOutputs = distinct;
 }
 
 /// `urns` in structural order, each named once.
@@ -499,7 +542,25 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
                     [contents addObject:content];
                 }
                 fab.liveContents = contents;
-                completion(fab, nil);
+                [registry liveOutputDefs:^(NSArray<NSArray<NSString *> *> *outputDefs, NSError *outputsError) {
+                    if (!outputDefs) {
+                        completion(nil, outputsError);
+                        return;
+                    }
+                    NSMutableArray<NSArray<CSMediaUrn *> *> *outputs = [NSMutableArray arrayWithCapacity:outputDefs.count];
+                    for (NSArray<NSString *> *def in outputDefs) {
+                        NSError *parseError = nil;
+                        CSMediaUrn *reference = [CSMediaUrn fromString:def[0] error:&parseError];
+                        CSMediaUrn *content = reference ? [CSMediaUrn fromString:def[1] error:&parseError] : nil;
+                        if (!content) {
+                            completion(nil, parseError);
+                            return;
+                        }
+                        [outputs addObject:@[reference, content]];
+                    }
+                    [fab setLiveOutputs:outputs];
+                    completion(fab, nil);
+                }];
             }];
         }];
     }];
@@ -678,6 +739,9 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     }
     // Keyed by the parsed media URN, never its text.
     NSMutableDictionary<CSMediaUrn *, CSReachableTargetInfo *> *results = [NSMutableDictionary dictionary];
+    // The targets some route reaches as a sequence, not waiting on a ForEach:
+    // they may end on a live output.
+    NSMutableSet<CSMediaUrn *> *reachedSequence = [NSMutableSet set];
     // Visited also tracks a synthesized ForEach awaiting its body cap.
     NSMutableSet<CSSearchState *> *visited = [NSMutableSet set];
     // Queue entries: [CSMediaUrn, depth, isSequence, pendingForEach]
@@ -720,6 +784,9 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
                     results[edge.toSpec] = info;
                 }
                 info.pathCount += 1;
+                if (nextIsSequence) {
+                    [reachedSequence addObject:edge.toSpec];
+                }
             }
 
             CSSearchState *nextKey = [CSSearchState media:edge.toSpec isSequence:nextIsSequence pendingForEach:nextPendingForEach];
@@ -743,9 +810,12 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         // A node equivalent to the source is not listed: a round trip offers
         // what the source already is.
         if ([reachedNode isEquivalentTo:source]) continue;
-        NSArray<CSMediaUrn *> *bookends = self.bookendNodes[reachedNode];
-        if (bookends.count == 0) continue;
+        NSArray<CSMediaUrn *> *bookends = self.bookendNodes[reachedNode] ?: @[];
+        // A route reaching it as a sequence may end on a live output.
+        CSMediaUrn *output = [reachedSequence containsObject:reachedNode] ? [self outputFed:reachedNode] : nil;
+        if (bookends.count == 0 && output == nil) continue;
         CSReachableTargetInfo *target = results[reachedNode];
+        target.output = [output toString];
         NSMutableArray<NSString *> *bookendTexts = [NSMutableArray arrayWithCapacity:bookends.count];
         for (CSMediaUrn *bookend in bookends) {
             [bookendTexts addObject:[bookend toString]];
@@ -809,7 +879,7 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
             [into addObject:fromKey];
             // The target: media inside it that ends on bookends, reached by a step, not
             // waiting on a ForEach's cap.
-            if (!nextPendingForEach && [self arrivesAt:edge.toSpec target:target]) {
+            if (!nextPendingForEach && [self arrivesAt:edge.toSpec isSequence:nextIsSequence target:target]) {
                 [targetStates addObject:nextKey];
             }
             if (![seen containsObject:nextKey]) {
@@ -941,10 +1011,10 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         currentPath.lastObject.stepType == CSStrandStepTypeForEach;
 
     // A route arrives where its node is inside the target and ends on bookends
-    // (arrivesAt:target:). Not at the starting node (empty path): a path takes at
+    // (arrivesAt:isSequence:target:). Not at the starting node (empty path): a path takes at
     // least one step. A ForEach boundary is incomplete until its scalar body cap
     // follows it.
-    if (currentPath.count > 0 && !pendingForEach && [self arrivesAt:current target:target]) {
+    if (currentPath.count > 0 && !pendingForEach && [self arrivesAt:current isSequence:isSequence target:target]) {
         NSMutableArray<NSString *> *titles = [NSMutableArray array];
         NSInteger capStepCount = 0;
         for (CSStrandStep *step in currentPath) {
