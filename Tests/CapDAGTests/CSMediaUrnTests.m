@@ -671,4 +671,23 @@ static NSArray<NSString *> *CSMediaTexts(NSArray<CSMediaUrn *> *urns) {
     }
 }
 
+// TEST8518: two media URNs with one tag set are equal, hash alike and are one member of a set,
+// whatever order their tags were written in: a media URN is told apart by its parsed tags, never
+// by its text
+- (void)test8518_mediaUrnEqualityIsStructural {
+    NSError *error = nil;
+    CSMediaUrn *ba = [CSMediaUrn fromString:@"media:b;a" error:&error];
+    XCTAssertNotNil(ba, @"%@", error);
+    CSMediaUrn *ab = [CSMediaUrn fromString:@"media:a;b" error:&error];
+    XCTAssertNotNil(ab, @"%@", error);
+    XCTAssertEqualObjects(ba, ab);
+    XCTAssertEqual(ba.hash, ab.hash);
+    NSSet<CSMediaUrn *> *both = [NSSet setWithObjects:ba, ab, nil];
+    XCTAssertEqual(both.count, 1u, @"one tag set is one member of a set");
+    NSDictionary<CSMediaUrn *, NSString *> *byUrn = @{ba: @"first"};
+    XCTAssertEqualObjects(byUrn[ab], @"first", @"a media URN keys a dictionary by its tags");
+    CSMediaUrn *other = [CSMediaUrn fromString:@"media:a;c" error:&error];
+    XCTAssertNotEqualObjects(ba, other);
+}
+
 @end

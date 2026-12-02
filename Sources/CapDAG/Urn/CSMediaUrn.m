@@ -138,6 +138,22 @@ NSComparisonResult CSCompareCodePoints(NSString *a, NSString *b) {
     return [self toString];
 }
 
+/// Equal when the tagged URNs are: by parsed tags, never by text.
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[CSMediaUrn class]]) return NO;
+    return [self.inner isEqual:((CSMediaUrn *)object).inner];
+}
+
+- (NSUInteger)hash {
+    return [self.inner hash];
+}
+
+/// Immutable: a media URN is its own copy.
+- (id)copyWithZone:(NSZone *)zone {
+    return self;
+}
+
 /// A comparison's answer. The tagged-URN comparisons fail only on a prefix
 /// mismatch, which two media URNs never have, so a failure is a programming
 /// error and raises, naming the comparison.

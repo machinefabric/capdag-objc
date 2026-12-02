@@ -31,7 +31,12 @@ FOUNDATION_EXPORT NSComparisonResult CSCompareCodePoints(NSString *a, NSString *
 
 /// Media URN - a TaggedUrn with required "media:" prefix
 /// Mirrors Rust: pub struct MediaUrn(TaggedUrn)
-@interface CSMediaUrn : NSObject
+///
+/// Two media URNs are equal, and hash alike, when their tagged URNs are: they
+/// are told apart by their parsed tags, never by their text (Rust's `Eq` and
+/// `Hash`). A media URN is immutable, so it is its own copy and may key a
+/// dictionary or stand in a set.
+@interface CSMediaUrn : NSObject <NSCopying>
 
 /// The required prefix for all media URNs
 @property (class, nonatomic, readonly) NSString *PREFIX;

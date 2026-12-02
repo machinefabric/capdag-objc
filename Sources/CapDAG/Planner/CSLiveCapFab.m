@@ -98,16 +98,17 @@
 @interface CSLiveCapFab ()
 /// All edges in the graph
 @property (nonatomic, strong) NSMutableArray<CSLiveMachinePlanEdge *> *edges;
-/// Index: from_spec canonical -> edge indices
-@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *outgoing;
-/// Index: to_spec canonical -> edge indices
-@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *incoming;
-/// All unique media URN nodes, by canonical string
-@property (nonatomic, strong) NSMutableDictionary<NSString *, CSMediaUrn *> *nodes;
-/// Cap URN canonical -> edge indices (for removal)
-@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSNumber *> *> *capToEdges;
-/// The nodes that end on bookends (sources or targets of a transmute), by
-/// canonical string, each with the bookends it ends on: one for each shape the
+/// Index: from_spec -> edge indices. Every index of this graph is keyed by
+/// parsed URNs, told apart by their tags, never by their text.
+@property (nonatomic, strong) NSMutableDictionary<CSMediaUrn *, NSMutableArray<NSNumber *> *> *outgoing;
+/// Index: to_spec -> edge indices
+@property (nonatomic, strong) NSMutableDictionary<CSMediaUrn *, NSMutableArray<NSNumber *> *> *incoming;
+/// All unique media URN nodes
+@property (nonatomic, strong) NSMutableSet<CSMediaUrn *> *nodes;
+/// Cap URN -> edge indices (for removal)
+@property (nonatomic, strong) NSMutableDictionary<CSCapUrn *, NSMutableArray<NSNumber *> *> *capToEdges;
+/// The nodes that end on bookends (sources or targets of a transmute), each
+/// with the bookends it ends on: one for each shape the
 /// node may have, the published file type that shape is read complete
 /// (-[CSMediaUrn endsOn:]), in structural order. A node of one shape that is a
 /// file type ends on that file type; a node any of whose shapes is no file
@@ -118,7 +119,7 @@
 /// (syncFromCapUrns:registry:completion:, fromFabric:completion:). The graph is
 /// rebuilt on every cap-set change: a media def given extensions becomes a
 /// bookend after the next sync; one whose extensions are removed stops being one.
-@property (nonatomic, strong) NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *bookendNodes;
+@property (nonatomic, strong) NSDictionary<CSMediaUrn *, NSArray<CSMediaUrn *> *> *bookendNodes;
 /// Every bookend this graph knows, in structural order: each media definition
 /// it was given, or read from the registry, that lists a file extension. A plan's
 /// source is held to them (admitsSource:isSequence:error:), whether or not it is a node.
@@ -134,6 +135,46 @@
 
 NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
 
+/// A state of a search: the media reached, whether it is a sequence, and whether the step
+/// that reached it was a ForEach (whose scalar cap must come next). Equal, and hashed alike,
+/// by the parsed media URN and the two flags, never by the URN's text.
+/// Mirrors Rust: the path search's (MediaUrn, bool, bool) state.
+@interface CSSearchState : NSObject <NSCopying>
+@property (nonatomic, strong, readonly) CSMediaUrn *media;
+@property (nonatomic, readonly) BOOL isSequence;
+@property (nonatomic, readonly) BOOL pendingForEach;
++ (instancetype)media:(CSMediaUrn *)media isSequence:(BOOL)isSequence pendingForEach:(BOOL)pendingForEach;
+@end
+
+@implementation CSSearchState
+
++ (instancetype)media:(CSMediaUrn *)media isSequence:(BOOL)isSequence pendingForEach:(BOOL)pendingForEach {
+    CSSearchState *state = [[CSSearchState alloc] init];
+    state->_media = media;
+    state->_isSequence = isSequence;
+    state->_pendingForEach = pendingForEach;
+    return state;
+}
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) return YES;
+    if (![object isKindOfClass:[CSSearchState class]]) return NO;
+    CSSearchState *other = (CSSearchState *)object;
+    return self.isSequence == other.isSequence && self.pendingForEach == other.pendingForEach
+        && [self.media isEqual:other.media];
+}
+
+- (NSUInteger)hash {
+    return [self.media hash] ^ ((NSUInteger)self.isSequence << 1) ^ ((NSUInteger)self.pendingForEach << 2);
+}
+
+/// Immutable: a state is its own copy.
+- (id)copyWithZone:(NSZone *)zone {
+    return self;
+}
+
+@end
+
 @implementation CSLiveCapFab
 
 + (instancetype)graph {
@@ -141,7 +182,7 @@ NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
     graph.edges = [NSMutableArray array];
     graph.outgoing = [NSMutableDictionary dictionary];
     graph.incoming = [NSMutableDictionary dictionary];
-    graph.nodes = [NSMutableDictionary dictionary];
+    graph.nodes = [NSMutableSet set];
     graph.capToEdges = [NSMutableDictionary dictionary];
     graph.bookendNodes = @{};
     graph.knownBookends = @[];
@@ -166,11 +207,11 @@ NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
 // MARK: - Bookends
 
 - (BOOL)isBookend:(CSMediaUrn *)urn {
-    return self.bookendNodes[[urn toString]] != nil;
+    return self.bookendNodes[urn] != nil;
 }
 
 - (NSArray<CSMediaUrn *> *)endsOn:(CSMediaUrn *)node {
-    return self.bookendNodes[[node toString]] ?: @[];
+    return self.bookendNodes[node] ?: @[];
 }
 
 - (NSArray<CSMediaUrn *> *)bookends {
@@ -200,16 +241,16 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     return distinct;
 }
 
-/// Each of `nodes` that ends on `bookends` (in structural order), by canonical
-/// string, with the bookends it ends on, each named once.
+/// Each of `nodes` that ends on `bookends` (in structural order), with the
+/// bookends it ends on, each named once.
 /// Mirrors Rust: LiveCapFab::nodes_ending_on
-+ (NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *)nodes:(NSDictionary<NSString *, CSMediaUrn *> *)nodes
-                                                    endingOn:(NSArray<CSMediaUrn *> *)bookends {
-    NSMutableDictionary<NSString *, NSArray<CSMediaUrn *> *> *ending = [NSMutableDictionary dictionary];
-    for (NSString *key in nodes) {
-        NSArray<CSMediaUrn *> *ends = [nodes[key] endsOn:bookends];
++ (NSDictionary<CSMediaUrn *, NSArray<CSMediaUrn *> *> *)nodes:(NSSet<CSMediaUrn *> *)nodes
+                                                        endingOn:(NSArray<CSMediaUrn *> *)bookends {
+    NSMutableDictionary<CSMediaUrn *, NSArray<CSMediaUrn *> *> *ending = [NSMutableDictionary dictionary];
+    for (CSMediaUrn *node in nodes) {
+        NSArray<CSMediaUrn *> *ends = [node endsOn:bookends];
         if (ends == nil) continue;
-        ending[key] = CSSortedDistinctMedia(ends);
+        ending[node] = CSSortedDistinctMedia(ends);
     }
     return ending;
 }
@@ -321,29 +362,25 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     for (CSMediaUrn *urn in manifestMedia) {
         if (![urn isTop]) [published addObject:urn];
     }
-    NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *shapesOfNodes =
+    NSDictionary<CSMediaUrn *, NSArray<CSMediaUrn *> *> *shapesOfNodes =
         [CSLiveCapFab nodes:self.nodes endingOn:CSSortedDistinctMedia(published)];
-    // Every definition a node's shape is, each had once.
-    NSMutableDictionary<NSString *, CSMediaUrn *> *shapeSet = [NSMutableDictionary dictionary];
-    for (NSArray<CSMediaUrn *> *shapes in shapesOfNodes.allValues) {
-        for (CSMediaUrn *shape in shapes) {
-            shapeSet[[shape toString]] = shape;
-        }
+    // Every definition a node's shape is, each had once, in structural order.
+    NSMutableArray<CSMediaUrn *> *everyShape = [NSMutableArray array];
+    for (NSArray<CSMediaUrn *> *nodeShapes in shapesOfNodes.allValues) {
+        [everyShape addObjectsFromArray:nodeShapes];
     }
-    NSArray<NSString *> *shapes = [[shapeSet allKeys] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        return CSCompareCodePoints(a, b);
-    }];
+    NSArray<CSMediaUrn *> *shapes = CSSortedDistinctMedia(everyShape);
     [registry fileTypeBookends:^(NSArray<CSMediaUrn *> *fileTypes, NSError *fileTypesError) {
         if (!fileTypes) {
             completion(nil, fileTypesError);
             return;
         }
-        NSMutableDictionary<NSString *, NSNumber *> *isBookend = [NSMutableDictionary dictionaryWithCapacity:shapes.count];
-        NSMutableDictionary<NSString *, NSError *> *failures = [NSMutableDictionary dictionary];
+        NSMutableDictionary<CSMediaUrn *, NSNumber *> *isBookend = [NSMutableDictionary dictionaryWithCapacity:shapes.count];
+        NSMutableDictionary<CSMediaUrn *, NSError *> *failures = [NSMutableDictionary dictionary];
         dispatch_group_t group = dispatch_group_create();
-        for (NSString *shape in shapes) {
+        for (CSMediaUrn *shape in shapes) {
             dispatch_group_enter(group);
-            [registry getMediaDef:shape completion:^(NSDictionary *definition, NSError *error) {
+            [registry getMediaDef:[shape toString] completion:^(NSDictionary *definition, NSError *error) {
                 if (definition == nil && error == nil) {
                     [NSException raise:NSInternalInconsistencyException
                                 format:@"fabric registry contract: the lookup of media def '%@' completed with neither a definition nor an error",
@@ -364,16 +401,16 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         }
         dispatch_group_notify(group, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
             // The first definition, in URN order, that could not be had or read.
-            for (NSString *shape in shapes) {
+            for (CSMediaUrn *shape in shapes) {
                 if (failures[shape] != nil) {
                     completion(nil, failures[shape]);
                     return;
                 }
             }
             NSMutableArray<CSMediaUrn *> *bookends = [fileTypes mutableCopy];
-            for (NSString *shape in shapes) {
+            for (CSMediaUrn *shape in shapes) {
                 if ([isBookend[shape] boolValue]) {
-                    [bookends addObject:shapeSet[shape]];
+                    [bookends addObject:shape];
                 }
             }
             completion(CSSortedDistinctMedia(bookends), nil);
@@ -475,10 +512,6 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
       inputIsSequence:(BOOL)inputIsSeq
      outputIsSequence:(BOOL)outputIsSeq
             outputUrn:(nullable CSMediaUrn *)outputUrn {
-    NSString *fromCanonical = [fromSpec toString];
-    NSString *toCanonical = [toSpec toString];
-    NSString *capCanonical = [cap.capUrn toString];
-
     NSUInteger edgeIdx = self.edges.count;
     CSLiveMachinePlanEdge *edge = [CSLiveMachinePlanEdge capEdgeFrom:fromSpec
                                                   to:toSpec
@@ -491,23 +524,23 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     [self.edges addObject:edge];
 
     // Update indices
-    if (!self.outgoing[fromCanonical]) {
-        self.outgoing[fromCanonical] = [NSMutableArray array];
+    if (!self.outgoing[fromSpec]) {
+        self.outgoing[fromSpec] = [NSMutableArray array];
     }
-    [self.outgoing[fromCanonical] addObject:@(edgeIdx)];
+    [self.outgoing[fromSpec] addObject:@(edgeIdx)];
 
-    if (!self.incoming[toCanonical]) {
-        self.incoming[toCanonical] = [NSMutableArray array];
+    if (!self.incoming[toSpec]) {
+        self.incoming[toSpec] = [NSMutableArray array];
     }
-    [self.incoming[toCanonical] addObject:@(edgeIdx)];
+    [self.incoming[toSpec] addObject:@(edgeIdx)];
 
-    self.nodes[fromCanonical] = fromSpec;
-    self.nodes[toCanonical] = toSpec;
+    [self.nodes addObject:fromSpec];
+    [self.nodes addObject:toSpec];
 
-    if (!self.capToEdges[capCanonical]) {
-        self.capToEdges[capCanonical] = [NSMutableArray array];
+    if (!self.capToEdges[cap.capUrn]) {
+        self.capToEdges[cap.capUrn] = [NSMutableArray array];
     }
-    [self.capToEdges[capCanonical] addObject:@(edgeIdx)];
+    [self.capToEdges[cap.capUrn] addObject:@(edgeIdx)];
 }
 
 // MARK: - Stats
@@ -595,15 +628,15 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     if (![self admitsSource:source isSequence:&isSequence error:error]) {
         return nil;
     }
-    NSMutableDictionary<NSString *, CSReachableTargetInfo *> *results = [NSMutableDictionary dictionary];
+    // Keyed by the parsed media URN, never its text.
+    NSMutableDictionary<CSMediaUrn *, CSReachableTargetInfo *> *results = [NSMutableDictionary dictionary];
     // Visited also tracks a synthesized ForEach awaiting its body cap.
-    NSMutableSet<NSString *> *visited = [NSMutableSet set];
+    NSMutableSet<CSSearchState *> *visited = [NSMutableSet set];
     // Queue entries: [CSMediaUrn, depth, isSequence, pendingForEach]
     NSMutableArray<NSArray *> *queue = [NSMutableArray array];
 
-    NSString *sourceKey = [NSString stringWithFormat:@"%@|%d|0", [source toString], isSequence];
     [queue addObject:@[source, @0, @(isSequence), @NO]];
-    [visited addObject:sourceKey];
+    [visited addObject:[CSSearchState media:source isSequence:isSequence pendingForEach:NO]];
 
     while (queue.count > 0) {
         NSArray *item = queue.firstObject;
@@ -624,25 +657,24 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
             }
             BOOL nextIsSequence = [edgeDict[@"isSequence"] boolValue];
             NSUInteger newDepth = depth + 1;
-            NSString *outputCanonical = [edge.toSpec toString];
 
             BOOL nextPendingForEach = edge.edgeType == CSLiveMachinePlanEdgeTypeForEach;
             if (!nextPendingForEach) {
                 // A ForEach boundary is not a result; only complete cap
                 // transitions contribute reachable targets.
-                CSReachableTargetInfo *info = results[outputCanonical];
+                CSReachableTargetInfo *info = results[edge.toSpec];
                 if (!info) {
                     info = [[CSReachableTargetInfo alloc] init];
-                    info.mediaUrn = outputCanonical;
-                    info.displayName = outputCanonical;
+                    info.mediaUrn = [edge.toSpec toString];
+                    info.displayName = [edge.toSpec toString];
                     info.minDepth = newDepth;
                     info.pathCount = 0;
-                    results[outputCanonical] = info;
+                    results[edge.toSpec] = info;
                 }
                 info.pathCount += 1;
             }
 
-            NSString *nextKey = [NSString stringWithFormat:@"%@|%d|%d", outputCanonical, nextIsSequence, nextPendingForEach];
+            CSSearchState *nextKey = [CSSearchState media:edge.toSpec isSequence:nextIsSequence pendingForEach:nextPendingForEach];
             if (![visited containsObject:nextKey]) {
                 [visited addObject:nextKey];
                 [queue addObject:@[edge.toSpec, @(newDepth), @(nextIsSequence), @(nextPendingForEach)]];
@@ -658,22 +690,21 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     // reaches each bookend it ends on, one target each. The bookends are
     // precomputed at sync time from the live media registry — no registry call
     // here.
-    NSMutableDictionary<NSString *, CSReachableTargetInfo *> *byBookend = [NSMutableDictionary dictionary];
-    for (NSString *reachedCanonical in results) {
-        CSReachableTargetInfo *reached = results[reachedCanonical];
-        for (CSMediaUrn *bookend in self.bookendNodes[reachedCanonical]) {
-            NSString *bookendCanonical = [bookend toString];
-            CSReachableTargetInfo *target = byBookend[bookendCanonical];
+    NSMutableDictionary<CSMediaUrn *, CSReachableTargetInfo *> *byBookend = [NSMutableDictionary dictionary];
+    for (CSMediaUrn *reachedNode in results) {
+        CSReachableTargetInfo *reached = results[reachedNode];
+        for (CSMediaUrn *bookend in self.bookendNodes[reachedNode]) {
+            CSReachableTargetInfo *target = byBookend[bookend];
             if (target) {
                 target.minDepth = MIN(target.minDepth, reached.minDepth);
                 target.pathCount += reached.pathCount;
             } else {
                 target = [[CSReachableTargetInfo alloc] init];
-                target.mediaUrn = bookendCanonical;
-                target.displayName = bookendCanonical;
+                target.mediaUrn = [bookend toString];
+                target.displayName = [bookend toString];
                 target.minDepth = reached.minDepth;
                 target.pathCount = reached.pathCount;
-                byBookend[bookendCanonical] = target;
+                byBookend[bookend] = target;
             }
         }
     }
@@ -692,26 +723,20 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 
 // MARK: - Path Finding (DFS with exact target matching)
 
-/// The key of a state of the path search: the media reached, whether it is a sequence, and
-/// whether the step that reached it was a ForEach (whose scalar cap must come next).
-static NSString *CSSearchStateKey(CSMediaUrn *media, BOOL isSequence, BOOL pendingForEach) {
-    return [NSString stringWithFormat:@"%@|%d|%d", [media toString], isSequence, pendingForEach];
-}
-
-/// How few steps each search state reachable from the source is from the target, by state key,
+/// How few steps each search state reachable from the source is from the target, by state,
 /// for the states the target is reachable from within maxDepth of the source; nil when no step
 /// reaches the target at all. The states are found forward from the source over the edges
 /// getOutgoingEdges:isSequence: gives, and the distances backward over those same steps from the
 /// states that are the target. A state missing from the result cannot reach the target; one at
 /// distance d cannot reach it in fewer than d steps.
-- (nullable NSDictionary<NSString *, NSNumber *> *)distancesToExactTarget:(CSMediaUrn *)target
-                                                               fromSource:(CSMediaUrn *)source
-                                                                 maxDepth:(NSUInteger)maxDepth
-                                                               isSequence:(BOOL)isSequence {
-    NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *stepsInto = [NSMutableDictionary dictionary];
-    NSMutableSet<NSString *> *targetStates = [NSMutableSet set];
-    NSString *startKey = CSSearchStateKey(source, isSequence, NO);
-    NSMutableSet<NSString *> *seen = [NSMutableSet setWithObject:startKey];
+- (nullable NSDictionary<CSSearchState *, NSNumber *> *)distancesToExactTarget:(CSMediaUrn *)target
+                                                                    fromSource:(CSMediaUrn *)source
+                                                                      maxDepth:(NSUInteger)maxDepth
+                                                                    isSequence:(BOOL)isSequence {
+    NSMutableDictionary<CSSearchState *, NSMutableArray<CSSearchState *> *> *stepsInto = [NSMutableDictionary dictionary];
+    NSMutableSet<CSSearchState *> *targetStates = [NSMutableSet set];
+    CSSearchState *startKey = [CSSearchState media:source isSequence:isSequence pendingForEach:NO];
+    NSMutableSet<CSSearchState *> *seen = [NSMutableSet setWithObject:startKey];
     // Queue entries: [CSMediaUrn, depth, isSequence, pendingForEach]
     NSMutableArray<NSArray *> *queue = [NSMutableArray arrayWithObject:@[source, @0, @(isSequence), @NO]];
 
@@ -724,14 +749,14 @@ static NSString *CSSearchStateKey(CSMediaUrn *media, BOOL isSequence, BOOL pendi
         BOOL pendingForEach = [item[3] boolValue];
         if (depth >= maxDepth) continue;
 
-        NSString *fromKey = CSSearchStateKey(current, currentIsSequence, pendingForEach);
+        CSSearchState *fromKey = [CSSearchState media:current isSequence:currentIsSequence pendingForEach:pendingForEach];
         for (NSDictionary *edgeDict in [self getOutgoingEdges:current isSequence:currentIsSequence]) {
             CSLiveMachinePlanEdge *edge = edgeDict[@"edge"];
             if (pendingForEach && ![self canFollowForEach:edge]) continue;
             BOOL nextIsSequence = [edgeDict[@"isSequence"] boolValue];
             BOOL nextPendingForEach = edge.edgeType == CSLiveMachinePlanEdgeTypeForEach;
-            NSString *nextKey = CSSearchStateKey(edge.toSpec, nextIsSequence, nextPendingForEach);
-            NSMutableArray<NSString *> *into = stepsInto[nextKey];
+            CSSearchState *nextKey = [CSSearchState media:edge.toSpec isSequence:nextIsSequence pendingForEach:nextPendingForEach];
+            NSMutableArray<CSSearchState *> *into = stepsInto[nextKey];
             if (!into) {
                 into = [NSMutableArray array];
                 stepsInto[nextKey] = into;
@@ -749,17 +774,17 @@ static NSString *CSSearchStateKey(CSMediaUrn *media, BOOL isSequence, BOOL pendi
     }
 
     if (targetStates.count == 0) return nil;
-    NSMutableDictionary<NSString *, NSNumber *> *distances = [NSMutableDictionary dictionary];
-    NSMutableArray<NSString *> *backward = [NSMutableArray array];
-    for (NSString *key in targetStates) {
+    NSMutableDictionary<CSSearchState *, NSNumber *> *distances = [NSMutableDictionary dictionary];
+    NSMutableArray<CSSearchState *> *backward = [NSMutableArray array];
+    for (CSSearchState *key in targetStates) {
         distances[key] = @0;
         [backward addObject:key];
     }
     while (backward.count > 0) {
-        NSString *key = backward.firstObject;
+        CSSearchState *key = backward.firstObject;
         [backward removeObjectAtIndex:0];
         NSNumber *distance = @([distances[key] unsignedIntegerValue] + 1);
-        for (NSString *before in stepsInto[key]) {
+        for (CSSearchState *before in stepsInto[key]) {
             if (distances[before] == nil) {
                 distances[before] = distance;
                 [backward addObject:before];
@@ -784,7 +809,7 @@ static NSString *CSSearchStateKey(CSMediaUrn *media, BOOL isSequence, BOOL pendi
     }
 
     // The search steps only into states the target is within reach of.
-    NSDictionary<NSString *, NSNumber *> *distances = [self distancesToExactTarget:target
+    NSDictionary<CSSearchState *, NSNumber *> *distances = [self distancesToExactTarget:target
                                                                          fromSource:source
                                                                            maxDepth:maxDepth
                                                                          isSequence:isSequence];
@@ -794,7 +819,7 @@ static NSString *CSSearchStateKey(CSMediaUrn *media, BOOL isSequence, BOOL pendi
 
     NSMutableArray<CSStrand *> *allPaths = [NSMutableArray array];
     NSMutableArray<CSStrandStep *> *currentPath = [NSMutableArray array];
-    NSMutableSet<NSString *> *visited = [NSMutableSet set];
+    NSMutableSet<CSSearchState *> *visited = [NSMutableSet set];
 
     [self dfsFindPaths:source
                 target:target
@@ -856,9 +881,9 @@ static NSString *CSSearchStateKey(CSMediaUrn *media, BOOL isSequence, BOOL pendi
 - (void)dfsFindPaths:(CSMediaUrn *)source
               target:(CSMediaUrn *)target
              current:(CSMediaUrn *)current
-           distances:(NSDictionary<NSString *, NSNumber *> *)distances
+           distances:(NSDictionary<CSSearchState *, NSNumber *> *)distances
          currentPath:(NSMutableArray<CSStrandStep *> *)currentPath
-             visited:(NSMutableSet<NSString *> *)visited
+             visited:(NSMutableSet<CSSearchState *> *)visited
             allPaths:(NSMutableArray<CSStrand *> *)allPaths
             maxDepth:(NSUInteger)maxDepth
             maxPaths:(NSUInteger)maxPaths
@@ -895,7 +920,7 @@ static NSString *CSSearchStateKey(CSMediaUrn *media, BOOL isSequence, BOOL pendi
     if (currentPath.count >= maxDepth) return;
 
     // Track (urn, isSequence) pairs to avoid infinite ForEach/Collect loops
-    NSString *currentKey = [NSString stringWithFormat:@"%@|%d", [current toString], isSequence];
+    CSSearchState *currentKey = [CSSearchState media:current isSequence:isSequence pendingForEach:NO];
     [visited addObject:currentKey];
 
     // The steps a route through the next state has left to reach the target.
@@ -910,12 +935,13 @@ static NSString *CSSearchStateKey(CSMediaUrn *media, BOOL isSequence, BOOL pendi
         }
         BOOL nextIsSequence = [edgeDict[@"isSequence"] boolValue];
         // A state the target is not within the steps left of ends nowhere: it is not entered.
-        NSNumber *distance = distances[CSSearchStateKey(edge.toSpec, nextIsSequence,
-                                                        edge.edgeType == CSLiveMachinePlanEdgeTypeForEach)];
+        NSNumber *distance = distances[[CSSearchState media:edge.toSpec
+                                                 isSequence:nextIsSequence
+                                             pendingForEach:edge.edgeType == CSLiveMachinePlanEdgeTypeForEach]];
         if (distance == nil || distance.unsignedIntegerValue > stepsLeft) {
             continue;
         }
-        NSString *nextKey = [NSString stringWithFormat:@"%@|%d", [edge.toSpec toString], nextIsSequence];
+        CSSearchState *nextKey = [CSSearchState media:edge.toSpec isSequence:nextIsSequence pendingForEach:NO];
 
         if (![visited containsObject:nextKey]) {
             // Convert edge type to step info
