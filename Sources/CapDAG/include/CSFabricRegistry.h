@@ -353,6 +353,13 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// a CSFabricRegistryErrorCache error. Mirrors Rust `live_source_defs`.
 - (void)liveSourceDefs:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion;
 
+/// Every live output the pinned manifest declares (`metadata.direction =
+/// "out"`): `@[reference, content, title]`, the content what the output takes,
+/// in reference order. A live definition that says no direction, or another
+/// than "in" or "out", is a CSFabricRegistryErrorCache error naming it.
+/// Mirrors Rust `live_output_defs`.
+- (void)liveOutputDefs:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion;
+
 /// Get a media def from the in-memory cache or fetch it.
 - (void)getMediaDef:(NSString *)urn
           completion:(void (^)(NSDictionary * _Nullable spec, NSError * _Nullable error))completion;

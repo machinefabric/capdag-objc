@@ -1779,6 +1779,19 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 }
 
 - (void)liveSourceDefs:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion {
+    [self liveDefsRunning:@"in" completion:completion];
+}
+
+- (void)liveOutputDefs:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion {
+    [self liveDefsRunning:@"out" completion:completion];
+}
+
+// The live definitions whose feed runs `direction` ("in" a live source, "out"
+// a live output), each `@[reference, content, title]`, in reference order.
+// Every live definition says which way its feed runs: one that says none, or
+// another than "in" or "out", is an error naming it.
+- (void)liveDefsRunning:(NSString *)direction
+             completion:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion {
     // The manifest's live-family URNs, from its media index, read once for the
     // manifest: no cap names a live reference, so the manifest is the one
     // place they are listed, and asking again parses none of its media URNs.
@@ -1822,7 +1835,7 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
             if (![content isKindOfClass:[NSString class]]) {
                 completion(nil, CSCacheError([NSString stringWithFormat:
                     @"live media def '%@' declares no metadata.content pairing — a live reference is unusable "
-                    @"as a machine source without the content urn its feed delivers; fix the fabric definition",
+                    @"without the content urn its feed carries; fix the fabric definition",
                     reference], nil));
                 return;
             }
@@ -1833,6 +1846,14 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
                     reference, content, parseError.localizedDescription], parseError));
                 return;
             }
+            id running = metadata[@"direction"];
+            if (![running isEqual:@"in"] && ![running isEqual:@"out"]) {
+                completion(nil, CSCacheError([NSString stringWithFormat:
+                    @"live media def '%@' says no direction its feed runs: metadata.direction is %@, where it is 'in' or 'out'",
+                    reference, running == nil ? @"absent" : [NSString stringWithFormat:@"'%@'", running]], nil));
+                return;
+            }
+            if (![running isEqual:direction]) continue;
             NSString *title = [spec[@"title"] isKindOfClass:[NSString class]] ? spec[@"title"] : @"";
             [defs addObject:@[reference, content, title]];
         }

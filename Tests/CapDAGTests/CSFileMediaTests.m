@@ -841,7 +841,7 @@ static NSDictionary<NSString *, NSNumber *> *CSWithUnparsable(NSDictionary<NSStr
     NSDictionary *(^feed)(NSString *) = ^NSDictionary *(NSString *urn) {
         return @{@"urn": urn, @"version": @1, @"media_type": @"application/x-live-feed-reference",
                  @"title": [urn stringByAppendingString:@" feed"],
-                 @"metadata": @{@"content": @"media:audio;audio-frames;pcm"}};
+                 @"metadata": @{@"direction": @"in", @"content": @"media:audio;audio-frames;pcm"}};
     };
     NSError *seedError = nil;
     XCTAssertTrue([registry addMediaDef:feed(@"media:audio;live;microphone") error:&seedError], @"%@", seedError);

@@ -970,7 +970,7 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
     NSError *seedError = nil;
     XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:live;market-quotes", @"media_type": @"application/x-live-feed-reference",
                                            @"title": @"Market Quotes Feed", @"version": @1, @"extensions": @[],
-                                           @"metadata": @{@"content": @"media:enc=utf8;fmt=json;market-quote;record"}} error:&seedError]), @"%@", seedError);
+                                           @"metadata": @{@"direction": @"in", @"content": @"media:enc=utf8;fmt=json;market-quote;record"}} error:&seedError]), @"%@", seedError);
     [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8", @"media:enc=utf8;word-list", @"split-words", @"Split Words")];
     [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8", @"media:enc=utf8;ext=log", @"log-text", @"Log Text")];
     [registry insertCachedCapForTest:makeTestCap(@"media:enc=utf8;fmt=json;market-quote;record", @"media:enc=utf8;word-list",
