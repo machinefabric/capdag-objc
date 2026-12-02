@@ -316,6 +316,23 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     return found;
 }
 
+/// What CSExtensionType answers for `extension`: the join, or nil with the error.
+- (nullable CSMediaUrn *)extensionType:(NSString *)extension
+                              registry:(CSFabricRegistry *)registry
+                                 error:(NSError **)error {
+    XCTestExpectation *done = [self expectationWithDescription:[NSString stringWithFormat:@"type of .%@", extension]];
+    __block CSMediaUrn *found = nil;
+    __block NSError *failure = nil;
+    CSExtensionType(extension, registry, ^(CSMediaUrn *type, NSError *e) {
+        found = type;
+        failure = e;
+        [done fulfill];
+    });
+    [self waitForExpectations:@[done] timeout:60];
+    if (error) *error = failure;
+    return found;
+}
+
 #pragma mark - The file media types an extension names (Rust registry.rs: TEST607-TEST609)
 
 // TEST607: fileMediaForExtension answers no file type for an extension no
@@ -887,6 +904,61 @@ static NSString *const CSKindJsonRecords = @"media:enc=utf8;ext=json;fmt=json;li
     NSError *error = nil;
     XCTAssertEqualObjects([self extensionMedia:@"json" registry:registry error:&error],
                           (@[CSKindJson, CSKindJsonList, CSKindJsonRecords, CSKindJsonRecord]), @"%@", error);
+}
+
+static NSString *const CSKindTsCode = @"media:code;enc=utf8;ext=typescript;typescript";
+static NSString *const CSKindTsVideo = @"media:ext=ts;video";
+
+// TEST7411: a file known by its name alone is the join of its extension's
+// kinds, never one of them: a .txt that may be prose, which nothing rules, or
+// pip requirements, which a pattern proves, is either, and so
+// text=prose|pip-requirements, whose every shape is a file type. Of the two
+// equally specific kinds no order picks one. A single kind is itself.
+- (void)test7411_aFileByItsExtensionAloneIsTheJoinOfItsKinds {
+    CSFabricRegistry *registry = [self registryOfExtension:@"txt" kinds:@[CSKindProse]];
+    NSError *seedError = nil;
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": CSKindPip, @"title": CSKindPip, @"media_type": @"application/octet-stream",
+                                           @"extensions": @[@"txt"], @"validation": @{@"pattern": CSPipPattern}}
+                                   error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": CSKindJson, @"title": CSKindJson, @"media_type": @"application/octet-stream",
+                                           @"extensions": @[@"json"]} error:&seedError]), @"%@", seedError);
+
+    NSError *error = nil;
+    CSMediaUrn *txt = [self extensionType:@"TXT" registry:registry error:&error];
+    XCTAssertNotNil(txt, @"%@", error);
+    XCTAssertTrue([txt isEquivalentTo:[self kind:@"media:enc=utf8;ext=txt;text=prose|pip-requirements"]], @"%@", [txt toString]);
+    XCTAssertFalse([txt isEquivalentTo:[self kind:CSKindProse]] || [txt isEquivalentTo:[self kind:CSKindPip]],
+                   @"neither kind is what it is: %@", [txt toString]);
+    CSMediaUrn *json = [self extensionType:@"json" registry:registry error:&error];
+    XCTAssertNotNil(json, @"%@", error);
+    XCTAssertTrue([json isEquivalentTo:[self kind:CSKindJson]], @"%@", [json toString]);
+    XCTAssertNil([self extensionType:@"zzzz" registry:registry error:&error]);
+    XCTAssertEqualObjects(error.domain, CSInputResolverErrorDomain);
+    XCTAssertEqual(error.code, CSInputResolverErrorUnknownExtension);
+    XCTAssertEqualObjects(error.userInfo[CSInputResolverExtensionKey], @"zzzz");
+}
+
+// TEST7412: an extension whose kinds join to a type with a shape that is no
+// file type names no source, and is refused naming its kinds: a .ts is
+// TypeScript or an MPEG transport stream, and their join is open at every key
+// where the two differ, so one of its shapes is UTF-8 text with ext=ts, which
+// no file type is.
+- (void)test7412_anExtensionWhoseJoinIsNoFileTypeNamesNoSource {
+    CSFabricRegistry *registry = [self registryOfExtension:@"ts" kinds:@[CSKindTsCode, CSKindTsVideo]];
+
+    NSError *error = nil;
+    XCTAssertNil([self extensionType:@"ts" registry:registry error:&error]);
+    XCTAssertEqualObjects(error.domain, CSInputResolverErrorDomain);
+    XCTAssertEqual(error.code, CSInputResolverErrorNamesNoSource, @"a .ts file is refused as naming no source: %@", error);
+    XCTAssertEqualObjects(error.userInfo[CSInputResolverExtensionKey], @"ts");
+    XCTAssertEqualObjects(error.userInfo[CSInputResolverKindsKey], (@[CSKindTsCode, CSKindTsVideo]));
+    NSString *join = error.userInfo[CSInputResolverJoinKey];
+    CSMediaUrn *expected = [CSMediaUrn lub:@[[self kind:CSKindTsCode], [self kind:CSKindTsVideo]]];
+    XCTAssertTrue([[self kind:join] isEquivalentTo:expected], @"%@", join);
+    NSString *said = [NSString stringWithFormat:@"a .ts file names no source: by its extension alone it is one of '%@' and '%@', "
+                                                @"whose join '%@' has a shape that is no file type",
+                                                CSKindTsCode, CSKindTsVideo, join];
+    XCTAssertEqualObjects(error.localizedDescription, said);
 }
 
 static NSString *const CSKindDatText = @"media:enc=utf8;ext=dat";

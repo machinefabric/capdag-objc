@@ -55,15 +55,22 @@ typedef NS_ERROR_ENUM(CSInputResolverErrorDomain, CSInputResolverError) {
     /// nothing in its bytes proves either, or its bytes prove both (the two
     /// under CSInputResolverFirstKindKey and CSInputResolverSecondKindKey,
     /// whether its bytes prove both under CSInputResolverProvenKey)
-    CSInputResolverErrorTwoKinds = 13
+    CSInputResolverErrorTwoKinds = 13,
+    /// A file known only by its extension is the join of the extension's
+    /// kinds, and this join has a shape that is no file type, so no plan
+    /// begins on it: the extension names no source (the extension under
+    /// CSInputResolverExtensionKey, its kinds under CSInputResolverKindsKey,
+    /// their join under CSInputResolverJoinKey)
+    CSInputResolverErrorNamesNoSource = 14
 };
 
 /// userInfo key of a CSInputResolverErrorDomain error about one file: its path
 /// (NSString).
 FOUNDATION_EXPORT NSString * const CSInputResolverPathKey;
 
-/// userInfo key of a CSInputResolverErrorUnknownExtension error: the file's
-/// extension, lowercased (NSString).
+/// userInfo key of a CSInputResolverErrorUnknownExtension or
+/// CSInputResolverErrorNamesNoSource error: the file's extension, lowercased
+/// (NSString).
 FOUNDATION_EXPORT NSString * const CSInputResolverExtensionKey;
 
 /// userInfo keys of a CSInputResolverErrorTwoKinds error: the first and the
@@ -72,6 +79,11 @@ FOUNDATION_EXPORT NSString * const CSInputResolverExtensionKey;
 FOUNDATION_EXPORT NSString * const CSInputResolverFirstKindKey;
 FOUNDATION_EXPORT NSString * const CSInputResolverSecondKindKey;
 FOUNDATION_EXPORT NSString * const CSInputResolverProvenKey;
+
+/// userInfo keys of a CSInputResolverErrorNamesNoSource error: the kinds the
+/// extension names (NSArray<NSString *>), and their join (NSString).
+FOUNDATION_EXPORT NSString * const CSInputResolverKindsKey;
+FOUNDATION_EXPORT NSString * const CSInputResolverJoinKey;
 
 #pragma mark - Content Structure
 

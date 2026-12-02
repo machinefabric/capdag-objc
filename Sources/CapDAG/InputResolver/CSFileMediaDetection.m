@@ -738,3 +738,50 @@ void CSExtensionMedia(NSString *extension,
         completion(media, nil);
     });
 }
+
+void CSExtensionType(NSString *extension,
+                     CSFabricRegistry *registry,
+                     void (^completion)(CSMediaUrn *_Nullable type, NSError *_Nullable error)) {
+    NSString *lowered = [extension lowercaseString];
+    NSString *path = [NSString stringWithFormat:@"*.%@", lowered];
+    CSCandidatesFor(path, lowered, registry, ^(NSArray<CSFileMediaCandidate *> *candidates, NSError *error) {
+        if (!candidates) {
+            completion(nil, error);
+            return;
+        }
+        NSArray<CSMediaUrn *> *kinds = CSStandingKinds(candidates);
+        CSMediaUrn *join = [CSMediaUrn lub:kinds];
+        [registry fileTypeBookends:^(NSArray<CSMediaUrn *> *bookends, NSError *bookendsError) {
+            if (!bookends) {
+                completion(nil, CSDetectionError(CSInputResolverErrorFabricUnavailable, path,
+                    [NSString stringWithFormat:@"the type of %@ cannot be told: %@", path, bookendsError.localizedDescription],
+                    bookendsError ? @{NSUnderlyingErrorKey: bookendsError} : nil));
+                return;
+            }
+            if ([join endsOn:bookends] != nil) {
+                completion(join, nil);
+                return;
+            }
+            NSMutableArray<NSString *> *names = [NSMutableArray arrayWithCapacity:kinds.count];
+            NSMutableArray<NSString *> *quoted = [NSMutableArray arrayWithCapacity:kinds.count];
+            for (CSMediaUrn *kind in kinds) {
+                [names addObject:[kind toString]];
+                [quoted addObject:[NSString stringWithFormat:@"'%@'", [kind toString]]];
+            }
+            NSString *listed = quoted.count == 1
+                ? quoted[0]
+                : [NSString stringWithFormat:@"one of %@ and %@",
+                      [[quoted subarrayWithRange:NSMakeRange(0, quoted.count - 1)] componentsJoinedByString:@", "],
+                      quoted.lastObject];
+            completion(nil, CSDetectionError(CSInputResolverErrorNamesNoSource, path,
+                [NSString stringWithFormat:@"a .%@ file names no source: by its extension alone it is %@, "
+                                           @"whose join '%@' has a shape that is no file type",
+                                           lowered, listed, [join toString]],
+                @{
+                    CSInputResolverExtensionKey: lowered,
+                    CSInputResolverKindsKey: names,
+                    CSInputResolverJoinKey: [join toString],
+                }));
+        }];
+    });
+}

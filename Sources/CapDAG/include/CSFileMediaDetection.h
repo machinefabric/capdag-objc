@@ -30,7 +30,13 @@
 //  what the content is (a CSV file is a list of records), never how many
 //  values are in transit. What is left is what the file is; more than one is a
 //  genuine alternative a host may offer. CSPrimaryMedia picks the one a host
-//  that cannot ask uses.
+//  that cannot ask uses, of what detection settled.
+//
+//  Without the bytes (a source named by its extension, a host with no file in
+//  hand) a file is one of the kinds its extension names, and so the least type
+//  that holds them all, their join (CSExtensionType); an extension whose join
+//  has a shape that is no file type names no source and is refused, naming
+//  its kinds (CSInputResolverErrorNamesNoSource).
 //
 //  What this module does itself is the I/O the model is handed: reading the
 //  content, evaluating each definition's rules against it, and asking the
@@ -119,7 +125,8 @@ FOUNDATION_EXPORT const NSUInteger CSMaxContentInspectionBytes;
                        candidates:(NSArray<NSString *> *)candidates
                             media:(NSArray<NSString *> *)media;
 
-/// The one media a host that cannot ask uses (CSPrimaryMedia).
+/// The one media a host that cannot ask labels the file with: the primary of
+/// what detection settled (CSPrimaryMedia).
 - (NSString *)primary;
 
 @end
@@ -162,9 +169,13 @@ NSArray<CSMediaUrn *> *_Nullable CSSurvivingCandidates(NSData *content,
 /// Mirrors Rust: settle, with no value adapters
 NSArray<NSString *> *CSSettle(NSArray<CSMediaUrn *> *survivors);
 
-/// The one media a host that cannot ask uses: the most specific, the first of
-/// them on a tie (the model's `primary`). nil with no error only for an empty
-/// list; nil with `error` set when a member is no media URN, naming it.
+/// The one media a host that cannot ask uses, of what detection settled
+/// (CSFileMedia.media): the most specific, the first of them on a tie (the
+/// model's `primary`). It is taken only of what detection settles, never of
+/// the kinds an extension names (CSExtensionMedia), which it would choose
+/// among by their order: a file known by its name alone is their join
+/// (CSExtensionType). nil with no error only for an empty list; nil with
+/// `error` set when a member is no media URN, naming it.
 /// Mirrors Rust: primary_media
 NSString *_Nullable CSPrimaryMedia(NSArray<NSString *> *media, NSError *_Nullable *_Nullable error);
 
@@ -192,13 +203,29 @@ void CSDetectFileMedia(NSString *path,
 /// What a file with this extension may be before its content is read: the
 /// kinds its extension names, in the candidates' order, each read complete.
 /// With no rules read and no cartridge asked, the model's rule keeps every
-/// base (`bases_stand`); a file of the extension is one of them, and their
-/// join is what it is known to be by its name. Hosts that name a file's media
-/// from its name alone use this, and CSPrimaryMedia when they need one. Errors
-/// as CSDetectFileMedia's, before any content is read. Mirrors Rust:
-/// extension_media
+/// base (`bases_stand`). A file of the extension is one of them, and their
+/// join is what it is by its name alone (CSExtensionType); none of them is
+/// what it is by its name. Errors as CSDetectFileMedia's, before any content
+/// is read. Mirrors Rust: extension_media
 void CSExtensionMedia(NSString *extension,
                       CSFabricRegistry *registry,
                       void (^completion)(NSArray<NSString *> *_Nullable media, NSError *_Nullable error));
+
+/// What a file is by its extension alone, for a host without its bytes: the
+/// join of the kinds its extension names (CSExtensionMedia), the least type
+/// that holds every one of them (`.txt` is
+/// `media:enc=utf8;ext=txt;text=prose|pip-requirements`). A plan begins on it
+/// only when every shape it may have, read complete, is a file type of the
+/// fabric, as the planner admits a source (-[CSMediaUrn endsOn:] over
+/// -[CSFabricRegistry fileTypeBookends:]); an extension whose join has a shape
+/// that is no file type names no source, and is refused naming its kinds
+/// (CSInputResolverErrorNamesNoSource): `.ts`, TypeScript or a transport
+/// stream, joins to a type one of whose shapes is UTF-8 text with `ext=ts`.
+/// Other errors as CSExtensionMedia's, and FabricUnavailable when the
+/// fabric's file types cannot be had. A host with the file in hand detects it
+/// (CSDetectFileMedia) instead. Mirrors Rust: extension_type
+void CSExtensionType(NSString *extension,
+                     CSFabricRegistry *registry,
+                     void (^completion)(CSMediaUrn *_Nullable type, NSError *_Nullable error));
 
 NS_ASSUME_NONNULL_END
