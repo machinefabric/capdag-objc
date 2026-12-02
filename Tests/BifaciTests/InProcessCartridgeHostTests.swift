@@ -145,6 +145,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
         // Send a REQ + STREAM_START + CHUNK (CBOR-encoded) + STREAM_END + END
         let rid = MessageId.newUUID()
         var req = Frame.req(id: rid, capUrn: capUrn, payload: Data(), contentType: "application/cbor")
+        addressTo(&req, "in-process-test")
         req.routingId = MessageId.uint(1)
         try! writer.write(req)
 
@@ -219,6 +220,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
             // handler is active when the control frame arrives.
             let rid = MessageId.newUUID()
             var req = Frame.req(id: rid, capUrn: capUrn, payload: Data(), contentType: "application/cbor")
+            addressTo(&req, "in-process-test")
             req.routingId = MessageId.uint(1)
             try writer.write(req)
             try writer.write(Frame.streamStart(reqId: rid, streamId: "arg0", mediaUrn: "media:text"))
@@ -302,6 +304,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
         for (xid, cap, stream, media, payload) in cases {
             let rid = MessageId.newUUID()
             var req = Frame.req(id: rid, capUrn: cap, payload: Data(), contentType: "application/cbor")
+            addressTo(&req, "in-process-test")
             req.routingId = MessageId.uint(xid)
             try writer.write(req)
             try writer.write(Frame.streamStart(reqId: rid, streamId: stream, mediaUrn: media))
@@ -372,6 +375,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
 
             let rid = MessageId.newUUID()
             var req = Frame.req(id: rid, capUrn: capUrn, payload: Data(), contentType: "application/cbor")
+            addressTo(&req, "in-process-test")
             req.routingId = MessageId.uint(1)
             let payload = cborBytesPayload(Data("[]".utf8))
             try writer.write(req)
@@ -441,6 +445,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
         // Send identity verification
         let rid = MessageId.newUUID()
         var req = Frame.req(id: rid, capUrn: CSCapIdentity, payload: Data(), contentType: "application/cbor")
+        addressTo(&req, "in-process-test")
         req.routingId = MessageId.uint(0)
         try! writer.write(req)
 
@@ -503,6 +508,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
 
         let rid = MessageId.newUUID()
         var req = Frame.req(id: rid, capUrn: "cap:effect=none;in=media:;out=media:", payload: Data(), contentType: "application/cbor")
+        addressTo(&req, "in-process-test")
         req.routingId = MessageId.uint(0)
         try writer.write(req)
         let nonce = identityNonce()
@@ -563,6 +569,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
             payload: Data(),
             contentType: "application/cbor"
         )
+        addressTo(&req, "in-process-test")
         req.routingId = MessageId.uint(1)
         try! writer.write(req)
 
@@ -668,6 +675,66 @@ final class InProcessCartridgeHostTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.1)
     }
 
+    // TEST7422: an in-process host serves only calls addressed to it. A REQ
+    // addressed to another cartridge is answered CARTRIDGE_NOT_FOUND naming
+    // it, and one that names no cartridge PROTOCOL_VIOLATION (internal);
+    // neither reaches a handler, and the host keeps serving.
+    func test7422_anInProcessHostRefusesACallNotAddressedToIt() throws {
+        let host = InProcessCartridgeHost(
+            identity: InProcessHostIdentity.forTest(id: "in-process-test"),
+            handlers: []
+        )
+
+        let (hostRead, testWrite) = Pipe.socketPair()
+        let (testRead, hostWrite) = Pipe.socketPair()
+
+        let hostThread = Thread {
+            try? host.run(localRead: hostRead, localWrite: hostWrite)
+        }
+        hostThread.start()
+
+        let reader = FrameReader(handle: testRead)
+        let writer = FrameWriter(handle: testWrite)
+        // The switch gives its policy before it routes anything (12.2 §Policy).
+        try writer.write(Frame.policy(HostPolicy(network: .full)))
+
+        // Skip RelayNotify
+        _ = try XCTUnwrap(try reader.read())
+
+        let elsewhere = MessageId.newUUID()
+        var req = Frame.req(id: elsewhere, capUrn: CSCapIdentity, payload: Data(), contentType: "application/cbor")
+        addressTo(&req, "another-cartridge")
+        req.routingId = MessageId.uint(1)
+        try writer.write(req)
+        var err = try XCTUnwrap(try reader.read())
+        XCTAssertEqual(err.frameType, .err)
+        XCTAssertEqual(err.id, elsewhere)
+        XCTAssertEqual(err.errorCode, "CARTRIDGE_NOT_FOUND")
+        let message = try XCTUnwrap(err.errorMessage)
+        XCTAssertTrue(message.contains("another-cartridge"), message)
+
+        let unaddressed = MessageId.newUUID()
+        req = Frame.req(id: unaddressed, capUrn: CSCapIdentity, payload: Data(), contentType: "application/cbor")
+        req.routingId = MessageId.uint(2)
+        try writer.write(req)
+        err = try XCTUnwrap(try reader.read())
+        XCTAssertEqual(err.frameType, .err)
+        XCTAssertEqual(err.id, unaddressed)
+        XCTAssertEqual(err.errorCode, "PROTOCOL_VIOLATION")
+        XCTAssertEqual(try err.attributionClass(), .internal)
+
+        // The host keeps serving: a heartbeat is still answered.
+        let hbId = MessageId.newUUID()
+        try writer.write(Frame.heartbeat(id: hbId))
+        let resp = try XCTUnwrap(try reader.read())
+        XCTAssertEqual(resp.frameType, .heartbeat)
+        XCTAssertEqual(resp.id, hbId)
+
+        testWrite.closeFile()
+        testRead.closeFile()
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+
     // TEST659: InProcessCartridgeHost handler error returns ERR frame
     func test659_handlerErrorReturnsErrFrame() throws {
         let capUrn = "cap:in=\"media:void\";fail;out=\"media:void\""
@@ -698,6 +765,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
         // Send REQ + END (no streams, void input)
         let rid = MessageId.newUUID()
         var req = Frame.req(id: rid, capUrn: capUrn, payload: Data(), contentType: "application/cbor")
+        addressTo(&req, "fail-host")
         req.routingId = MessageId.uint(1)
         try! writer.write(req)
 
@@ -753,6 +821,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
         // Request with specific input (media:document;ext=pdf) — should route to "specific" handler
         let rid = MessageId.newUUID()
         var req = Frame.req(id: rid, capUrn: specificUrn, payload: Data(), contentType: "application/cbor")
+        addressTo(&req, "in-process-test")
         req.routingId = MessageId.uint(1)
         try! writer.write(req)
 
@@ -900,6 +969,7 @@ final class InProcessCartridgeHostTests: XCTestCase {
 
             let rid = MessageId.newUUID()
             var req = Frame.req(id: rid, capUrn: capUrn, payload: Data(), contentType: "application/cbor")
+            addressTo(&req, "in-process-test")
             req.routingId = xid
             try writer.write(req)
             try writer.write(Frame.streamStart(reqId: rid, streamId: "arg0", mediaUrn: "media:text"))
@@ -959,4 +1029,17 @@ extension Pipe {
         socketpair(AF_UNIX, SOCK_STREAM, 0, &fds)
         return (FileHandle(fileDescriptor: fds[0]), FileHandle(fileDescriptor: fds[1]))
     }
+}
+
+/// Address `req` to the in-process host built with
+/// `InProcessHostIdentity.forTest(id:)`, as the switch does.
+func addressTo(_ req: inout Frame, _ id: String) {
+    let identity = InProcessHostIdentity.forTest(id: id)
+    guard let channel = CartridgeChannel.from(identity.channel) else {
+        preconditionFailure("a test identity has a known channel")
+    }
+    CartridgeAddress(
+        registryURL: identity.registryURL, channel: channel,
+        id: identity.id, version: identity.version, sha256: identity.sha256
+    ).stamp(&req)
 }

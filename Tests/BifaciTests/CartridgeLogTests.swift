@@ -220,7 +220,10 @@ final class CartridgeLogTests: XCTestCase {
         let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
         try CborRuntimeTests.writeWithXid(
             engineWriter,
-            Frame.req(id: MessageId.newUUID(), capUrn: "cap:broken", payload: Data(), contentType: "text/plain"),
+            CborRuntimeTests.addressed(
+                Frame.req(id: MessageId.newUUID(), capUrn: "cap:broken", payload: Data(), contentType: "text/plain"),
+                to: try host.cartridgeAddressForTest(0)
+            ),
             xid: MessageId.newUUID()
         )
         let frame = try CborRuntimeTests.readProtocolFrame(engineReader)
@@ -277,7 +280,10 @@ final class CartridgeLogTests: XCTestCase {
         let xid = MessageId.newUUID()
         try CborRuntimeTests.writeWithXid(
             engineWriter,
-            Frame.req(id: requestId, capUrn: dieCap, payload: Data(), contentType: "application/cbor"),
+            CborRuntimeTests.addressed(
+                Frame.req(id: requestId, capUrn: dieCap, payload: Data(), contentType: "application/cbor"),
+                to: try host.cartridgeAddressForTest(0)
+            ),
             xid: xid
         )
         try CborRuntimeTests.writeWithXid(engineWriter, Frame.end(id: requestId, finalPayload: nil), xid: xid)

@@ -64,7 +64,8 @@ public struct CartridgeAddress: Hashable, Sendable, CustomStringConvertible {
     }
 
     public var description: String {
-        "\(id) \(version) (\(channel.asString), \(registryURL ?? "dev"), sha256 \(sha256))"
+        cartridgeAddressText(
+            registryURL: registryURL, channel: channel.asString, id: id, version: version, sha256: sha256)
     }
 
     /// The identity as the REQ meta value under `targetCartridgeMeta`: a map
@@ -140,6 +141,13 @@ public struct CartridgeAddress: Hashable, Sendable, CustomStringConvertible {
             sha256: try text("sha256")
         )
     }
+}
+
+/// How an address is written in a message: one form for an address and for
+/// the identity of a record that is not one (an attached cartridge's channel
+/// is the words its manifest gives).
+func cartridgeAddressText(registryURL: String?, channel: String, id: String, version: String, sha256: String) -> String {
+    "\(id) \(version) (\(channel), \(registryURL ?? "dev"), sha256 \(sha256))"
 }
 
 /// A `targetCartridgeMeta` value that is not an address, or a record that

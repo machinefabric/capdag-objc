@@ -2702,11 +2702,13 @@ public final class RelaySwitch: @unchecked Sendable {
         capTable.removeAll()
         for (idx, master) in masters.enumerated() where master.healthy {
             for cartridge in master.installedCartridges where cartridge.attachmentError == nil {
-                // A record the switch cannot address (an unknown channel) is
-                // not routable; the inventory still shows it.
-                guard let address = try? CartridgeAddress.of(cartridge) else {
-                    fputs("[RelaySwitch] cartridge '\(cartridge.id)' on master \(idx) has an unknown channel '\(cartridge.channel)'; it is not routed to\n", stderr)
-                    continue
+                // `parseRelayNotifyPayload` refused every record of a
+                // channel the switch cannot address.
+                let address: CartridgeAddress
+                do {
+                    address = try CartridgeAddress.of(cartridge)
+                } catch {
+                    preconditionFailure("BUG: master \(idx) carries a record RelayNotify parsing let through: \(error)")
                 }
                 for cap in cartridge.capUrns() {
                     capTable.append(RouteEntry(cap: cap, masterIdx: idx, cartridge: address))
@@ -2862,6 +2864,14 @@ public final class RelaySwitch: @unchecked Sendable {
             payload = try JSONDecoder().decode(RelayNotifyCapabilitiesPayload.self, from: manifest)
         } catch {
             throw RelaySwitchError.protocolError("RelayNotify payload must contain installed_cartridges: \(error)")
+        }
+
+        // Every record is addressable: its channel is one the switch names a
+        // cartridge by. A record of another channel is a broken host, named,
+        // as the reference refuses it when it decodes the record.
+        for record in payload.installedCartridges where CartridgeChannel.from(record.channel) == nil {
+            throw RelaySwitchError.protocolError(
+                "RelayNotify lists cartridge '\(record.id)' \(record.version) with the unknown channel '\(record.channel)'")
         }
 
         // If the host advertises any caps, CAP_IDENTITY must be among them —

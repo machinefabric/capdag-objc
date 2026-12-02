@@ -116,6 +116,23 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         try writer.write(f)
     }
 
+    /// Whether `host` advertises a cap that can serve `request`: the switch
+    /// routes only among what hosts advertise.
+    nonisolated static func advertises(_ host: CartridgeHost, _ request: String) throws -> Bool {
+        let wanted = try CSCapUrn.fromString(request)
+        return try host.installedCartridgeRecordsForTest()
+            .flatMap { $0.capGroups.flatMap { $0.caps.map { $0.urn } } }
+            .contains { try CSCapUrn.fromString($0).isDispatchable(wanted) }
+    }
+
+    /// `frame` addressed to `target`, as the switch addresses every REQ it
+    /// sends a host (`targetCartridgeMeta`).
+    nonisolated static func addressed(_ frame: Frame, to target: CartridgeAddress) -> Frame {
+        var f = frame
+        target.stamp(&f)
+        return f
+    }
+
     /// Helper to read next protocol frame, skipping relayNotify frames
     /// (host.run() sends relayNotify as first frame when outbound writer is set)
     nonisolated static func readProtocolFrame(_ reader: FrameReader) throws -> Frame? {
@@ -320,12 +337,15 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         return tmp.path
     }
 
-    // TEST413: Register cartridge adds entries to cap_table
-    func test413_registerCartridgeAddsToCaptable() {
+    // TEST413: A registered cartridge carries its caps and is advertised with
+    // them before it is ever spawned; a cap it does not declare is not.
+    func test413_registerCartridgeRecordsItsCaps() throws {
+        let dir = makeCartridgeFixture(id: "test")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
         let host = CartridgeHost.withFullPolicy()
-        host.registerCartridge(path: "/usr/bin/test", cartridgeDir: "", capGroups: capGroupsFromUrns(["cap:convert"]), bundleSHA256: nil)
-        XCTAssertNotNil(host.findCartridgeForCap("cap:convert"), "Registered cap must be found")
-        XCTAssertNil(host.findCartridgeForCap("cap:unknown"), "Unregistered cap must not be found")
+        host.registerCartridge(path: (dir as NSString).appendingPathComponent("test"), cartridgeDir: dir, capGroups: capGroupsFromUrns(["cap:convert"]), bundleSHA256: nil)
+        XCTAssertTrue(try Self.advertises(host, "cap:convert"), "Registered cap must be advertised")
+        XCTAssertFalse(try Self.advertises(host, "cap:unknown"), "Unregistered cap must not be advertised")
     }
 
     // TEST6594: capabilities() returns empty JSON initially (no running cartridges)
@@ -388,14 +408,6 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         XCTAssertNil(installedCartridgeRecordFromManifest(manifest(#"{"urn":"\#(urn)","title":"Compare","aliases":["compare"],"args":[\#(arg("media:enc=utf8", "left", stdin: "media:enc=utf8"))]}"#)))
     }
 
-    // TEST425: find_cartridge_for_cap returns None for unregistered cap
-    func test425_findCartridgeForCapUnknown() {
-        let host = CartridgeHost.withFullPolicy()
-        host.registerCartridge(path: "/test", cartridgeDir: "", capGroups: capGroupsFromUrns(["cap:known"]), bundleSHA256: nil)
-        XCTAssertNotNil(host.findCartridgeForCap("cap:known"))
-        XCTAssertNil(host.findCartridgeForCap("cap:unknown"))
-    }
-
     // MARK: - Full Path Tests (TEST416-420, TEST426)
 
     // TEST416: Attach cartridge performs HELLO handshake, extracts manifest, updates capabilities
@@ -418,8 +430,8 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
             stdoutHandle: cartridgeToHost.fileHandleForReading
         )
 
-        // After attach, the cap should be registered
-        XCTAssertNotNil(host.findCartridgeForCap("cap:test"), "Attached cartridge's cap must be found")
+        // After attach, the cap should be advertised
+        XCTAssertTrue(try Self.advertises(host, "cap:in=media:;test;out=media:"), "Attached cartridge's cap must be advertised")
 
         // Capabilities should be non-empty
         let caps = host.capabilities
@@ -476,7 +488,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         let reqId = MessageId.newUUID()
         let xid = MessageId.newUUID()
         // Frames from relay must have routingId (XID) — RelaySwitch stamps these in real deployment
-        try Self.writeWithXid(engineWriter, Frame.req(id: reqId, capUrn: "cap:test", payload: Data(), contentType: "application/cbor"), xid: xid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: reqId, capUrn: "cap:test", payload: Data(), contentType: "application/cbor"), to: try host.cartridgeAddressForTest(0)), xid: xid)
         let sid = "arg-0"
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: reqId, streamId: sid, mediaUrn: "media:"), xid: xid)
         let payload1 = "request-data".data(using: .utf8)!
@@ -553,7 +565,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
 
         let reqId = MessageId.newUUID()
         let xid = MessageId.newUUID()
-        try Self.writeWithXid(engineWriter, Frame.req(id: reqId, capUrn: "cap:test", payload: Data(), contentType: "application/cbor"), xid: xid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: reqId, capUrn: "cap:test", payload: Data(), contentType: "application/cbor"), to: try host.cartridgeAddressForTest(0)), xid: xid)
         let sid = "arg-0"
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: reqId, streamId: sid, mediaUrn: "media:"), xid: xid)
         let emptyPayload = Data()
@@ -636,7 +648,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         // Send REQ for alpha (with XID)
         let alphaId = MessageId.newUUID()
         let alphaXid = MessageId.newUUID()
-        try Self.writeWithXid(engineWriter, Frame.req(id: alphaId, capUrn: "cap:alpha", payload: Data(), contentType: "application/cbor"), xid: alphaXid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: alphaId, capUrn: "cap:alpha", payload: Data(), contentType: "application/cbor"), to: try host.cartridgeAddressForTest(0)), xid: alphaXid)
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: alphaId, streamId: "a0", mediaUrn: "media:"), xid: alphaXid)
         var alphaChunk = Frame.chunk(reqId: alphaId, streamId: "a0", seq: 0, payload: Data(), chunkIndex: 0, checksum: 0)
         alphaChunk.routingId = alphaXid
@@ -649,7 +661,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         // Send REQ for beta (with XID)
         let betaId = MessageId.newUUID()
         let betaXid = MessageId.newUUID()
-        try Self.writeWithXid(engineWriter, Frame.req(id: betaId, capUrn: "cap:beta", payload: Data(), contentType: "application/cbor"), xid: betaXid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: betaId, capUrn: "cap:beta", payload: Data(), contentType: "application/cbor"), to: try host.cartridgeAddressForTest(1)), xid: betaXid)
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: betaId, streamId: "b0", mediaUrn: "media:"), xid: betaXid)
         let betaPayload = Data()
         var betaChunk = Frame.chunk(reqId: betaId, streamId: "b0", seq: 0, payload: betaPayload, chunkIndex: 0, checksum: Frame.computeChecksum(betaPayload))
@@ -683,7 +695,10 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         try? await hostTask.value
     }
 
-    // TEST901: REQ for unknown cap returns ERR frame (not fatal)
+    // TEST901: a REQ for a cap the addressed cartridge does not serve is
+    // refused by that cartridge, not by the host: the host delivers it as it
+    // delivers every call addressed there, and relays the cartridge's ERR. The
+    // refusal ends the call, not the host.
     func test901_reqForUnknownCapReturnsErr() async throws {
         let hostToCartridge = Pipe()
         let cartridgeToHost = Pipe()
@@ -697,8 +712,18 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
             guard let _ = try cartridgeReader.read() else { throw CartridgeHostError.receiveFailed("") }
             try cartridgeWriter.write(CborRuntimeTests.helloWithManifest())
             try CborRuntimeTests.handleIdentityVerification(reader: cartridgeReader, writer: cartridgeWriter)
-            // Cartridge just waits — no request should arrive for unknown cap
-            try await Task.sleep(nanoseconds: 1_000_000_000)
+            // The call reaches the cartridge, which serves no cap for it and
+            // refuses it as a cartridge runtime does.
+            let (reqId, cap, _, _) = try CborRuntimeTests.readCompleteRequest(reader: cartridgeReader)
+            guard cap == "cap:nonexistent" else { throw CartridgeHostError.protocolError("Expected cap:nonexistent, got \(cap)") }
+            try cartridgeWriter.write(Frame.err(
+                id: reqId, code: "NO_HANDLER", attributionClass: .environment,
+                message: "No handler registered for cap: \(cap)"
+            ))
+            // Nothing else arrives until the host closes.
+            if let frame = try cartridgeReader.read() {
+                throw CartridgeHostError.protocolError("the cartridge is sent nothing more, got \(frame.frameType)")
+            }
         }
 
         let host = CartridgeHost.withFullPolicy()
@@ -717,21 +742,269 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         let engineWriter = FrameWriter(handle: engineToHost.fileHandleForWriting)
         let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
 
-        // Send REQ for unknown cap (with XID — relay always stamps XID)
+        // Send REQ for unknown cap, addressed to the cartridge (with XID —
+        // relay always stamps XID)
         let reqId = MessageId.newUUID()
         let xid = MessageId.newUUID()
-        try Self.writeWithXid(engineWriter, Frame.req(id: reqId, capUrn: "cap:nonexistent", payload: Data(), contentType: "text/plain"), xid: xid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: reqId, capUrn: "cap:nonexistent", payload: Data(), contentType: "text/plain"), to: try host.cartridgeAddressForTest(0)), xid: xid)
+        try Self.writeWithXid(engineWriter, Frame.end(id: reqId, finalPayload: nil), xid: xid)
 
-        // Should receive ERR with NO_HANDLER (skip relayNotify)
-        let frame = try Self.readProtocolFrame(engineReader)
-        XCTAssertNotNil(frame)
-        XCTAssertEqual(frame!.frameType, .err, "Unknown cap should return ERR")
-        XCTAssertEqual(frame!.errorCode, "NO_HANDLER", "Error code should be NO_HANDLER")
+        // The cartridge's ERR with NO_HANDLER is relayed (skip relayNotify)
+        let frame = try XCTUnwrap(try Self.readProtocolFrame(engineReader))
+        XCTAssertEqual(frame.frameType, .err, "Unknown cap should return ERR")
+        XCTAssertEqual(frame.id, reqId, "ERR should reference the original request ID")
+        XCTAssertEqual(frame.errorCode, "NO_HANDLER", "Error code should be NO_HANDLER")
 
         engineToHost.fileHandleForWriting.closeFile()
 
-        try? await cartridgeTask.value
-        try? await hostTask.value
+        try await hostTask.value
+        try await cartridgeTask.value
+    }
+
+    // MARK: - Addressed delivery (TEST7421, TEST7423, TEST7425)
+
+    /// What the cartridges of a test were sent, in the order they saw it.
+    final class Seen: @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls: [(cartridge: String, rid: MessageId)] = []
+        private let arrived = DispatchSemaphore(value: 0)
+
+        func record(_ cartridge: String, _ rid: MessageId) {
+            lock.lock()
+            calls.append((cartridge, rid))
+            lock.unlock()
+            arrived.signal()
+        }
+
+        /// The next call any cartridge saw, waiting up to `seconds` for it.
+        func next(within seconds: Double = 5) -> (cartridge: String, rid: MessageId)? {
+            guard arrived.wait(timeout: .now() + seconds) == .success else { return nil }
+            lock.lock()
+            defer { lock.unlock() }
+            return calls.removeFirst()
+        }
+    }
+
+    /// A cartridge named `name` serving `cap:stamp`, which answers each call
+    /// with its own name and reports the call to `seen`; it ends when the
+    /// host closes it.
+    nonisolated static func stamper(
+        _ name: String, hostToCartridge: Pipe, cartridgeToHost: Pipe, seen: Seen
+    ) -> Task<Void, Error> {
+        let reader = FrameReader(handle: hostToCartridge.fileHandleForReading)
+        let writer = FrameWriter(handle: cartridgeToHost.fileHandleForWriting)
+        return Task.detached { @Sendable in
+            guard let _ = try reader.read() else { throw CartridgeHostError.receiveFailed("") }
+            try writer.write(CborRuntimeTests.helloWith(manifest: CborRuntimeTests.makeManifest(name: name, caps: ["cap:stamp"])))
+            try CborRuntimeTests.handleIdentityVerification(reader: reader, writer: writer)
+            while let req = try reader.read() {
+                guard req.frameType == .req else { continue }
+                seen.record(name, req.id)
+                while let frame = try reader.read(), frame.frameType != .end {}
+                try CborRuntimeTests.writeResponse(writer: writer, reqId: req.id, payload: Data(name.utf8))
+            }
+        }
+    }
+
+    /// The frames the host answers `rid` with, up to its END or ERR.
+    nonisolated static func answer(to rid: MessageId, from reader: FrameReader) throws -> (data: Data, err: Frame?) {
+        var data = Data()
+        while let frame = try readProtocolFrame(reader) {
+            guard frame.id == rid else { continue }
+            switch frame.frameType {
+            case .chunk: data.append(frame.payload ?? Data())
+            case .end: return (data, nil)
+            case .err: return (data, frame)
+            default: break
+            }
+        }
+        throw CartridgeHostError.receiveFailed("the host closed before answering \(rid)")
+    }
+
+    static let stampCap = "cap:in=media:;stamp;out=media:"
+
+    // TEST7421: a host carrying two cartridges that serve one cap delivers a
+    // call to the cartridge the switch addressed it to, the second attached
+    // here; the first, which serves the cap too, is sent nothing of it. A
+    // later call addressed to the first is the first call it sees, so the
+    // first call never reached it.
+    func test7421_aCallIsDeliveredToTheAddressedOneOfTwoCartridgesServingItsCap() async throws {
+        let seen = Seen()
+        let hostToA = Pipe(), aToHost = Pipe(), hostToB = Pipe(), bToHost = Pipe()
+        let engineToHost = Pipe(), hostToEngine = Pipe()
+        let stamperA = Self.stamper("stamper-a", hostToCartridge: hostToA, cartridgeToHost: aToHost, seen: seen)
+        let stamperB = Self.stamper("stamper-b", hostToCartridge: hostToB, cartridgeToHost: bToHost, seen: seen)
+
+        let host = CartridgeHost.withFullPolicy()
+        try host.attachCartridge(stdinHandle: hostToA.fileHandleForWriting, stdoutHandle: aToHost.fileHandleForReading)
+        try host.attachCartridge(stdinHandle: hostToB.fileHandleForWriting, stdoutHandle: bToHost.fileHandleForReading)
+        let first = try host.cartridgeAddressForTest(0)
+        let second = try host.cartridgeAddressForTest(1)
+
+        let hostTask = Task.detached { @Sendable in
+            try host.run(relayRead: engineToHost.fileHandleForReading, relayWrite: hostToEngine.fileHandleForWriting) { Data() }
+        }
+        let engineWriter = FrameWriter(handle: engineToHost.fileHandleForWriting)
+        let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
+
+        var calls: [(rid: MessageId, answer: Data)] = []
+        for target in [second, first] {
+            let rid = MessageId.newUUID()
+            let xid = MessageId.newUUID()
+            try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: rid, capUrn: Self.stampCap, payload: Data(), contentType: "application/cbor"), to: target), xid: xid)
+            try Self.writeWithXid(engineWriter, Frame.end(id: rid, finalPayload: nil), xid: xid)
+            let (data, err) = try Self.answer(to: rid, from: engineReader)
+            XCTAssertNil(err, "the call failed: \(err?.errorMessage ?? "")")
+            calls.append((rid, data))
+        }
+
+        XCTAssertEqual(String(decoding: calls[0].answer, as: UTF8.self), "stamper-b", "the addressed cartridge answers")
+        XCTAssertEqual(String(decoding: calls[1].answer, as: UTF8.self), "stamper-a", "the other cartridge answers a call addressed to it")
+        let firstSeen = try XCTUnwrap(seen.next())
+        XCTAssertEqual(firstSeen.cartridge, "stamper-b")
+        XCTAssertEqual(firstSeen.rid, calls[0].rid)
+        let secondSeen = try XCTUnwrap(seen.next())
+        XCTAssertEqual(secondSeen.cartridge, "stamper-a", "the first call addressed to the other cartridge is the first it sees")
+        XCTAssertEqual(secondSeen.rid, calls[1].rid)
+
+        // The host ends once its relay is closed, and closes its cartridges.
+        engineToHost.fileHandleForWriting.closeFile()
+        try await hostTask.value
+        try await stamperA.value
+        try await stamperB.value
+    }
+
+    // TEST7423: a host delivers only calls addressed to a cartridge it
+    // carries. A REQ addressed to one it does not carry is answered
+    // CARTRIDGE_NOT_FOUND naming it; a REQ naming no cartridge, or naming one
+    // in words that are no address, did not come from a switch and is
+    // answered PROTOCOL_VIOLATION (internal). None of them reaches the
+    // cartridge, and the host serves on.
+    func test7423_aHostRefusesACallAddressedToNoCartridgeItCarries() async throws {
+        let seen = Seen()
+        let hostToCartridge = Pipe(), cartridgeToHost = Pipe()
+        let engineToHost = Pipe(), hostToEngine = Pipe()
+        let stamper = Self.stamper("stamper", hostToCartridge: hostToCartridge, cartridgeToHost: cartridgeToHost, seen: seen)
+
+        let host = CartridgeHost.withFullPolicy()
+        try host.attachCartridge(stdinHandle: hostToCartridge.fileHandleForWriting, stdoutHandle: cartridgeToHost.fileHandleForReading)
+        let carried = try host.cartridgeAddressForTest(0)
+        let elsewhere = CartridgeAddress(
+            registryURL: carried.registryURL, channel: carried.channel,
+            id: carried.id, version: carried.version, sha256: String(repeating: "f", count: 64)
+        )
+
+        let hostTask = Task.detached { @Sendable in
+            try host.run(relayRead: engineToHost.fileHandleForReading, relayWrite: hostToEngine.fileHandleForWriting) { Data() }
+        }
+        let engineWriter = FrameWriter(handle: engineToHost.fileHandleForWriting)
+        let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
+
+        let misaddressed = MessageId.newUUID()
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: misaddressed, capUrn: Self.stampCap, payload: Data(), contentType: "application/cbor"), to: elsewhere), xid: MessageId.uint(1))
+        var err = try XCTUnwrap(try Self.answer(to: misaddressed, from: engineReader).err, "the host refuses the call")
+        XCTAssertEqual(err.errorCode, "CARTRIDGE_NOT_FOUND")
+        let message = try XCTUnwrap(err.errorMessage)
+        XCTAssertTrue(message.contains(String(repeating: "f", count: 64)), "the refusal names the address: \(message)")
+
+        let unaddressed = MessageId.newUUID()
+        let malformed = MessageId.newUUID()
+        var bad = Frame.req(id: malformed, capUrn: Self.stampCap, payload: Data(), contentType: "application/cbor")
+        bad.meta = [targetCartridgeMeta: .utf8String("stamper")]
+        for (rid, req, why) in [
+            (unaddressed, Frame.req(id: unaddressed, capUrn: Self.stampCap, payload: Data(), contentType: "application/cbor"), "names no cartridge"),
+            (malformed, bad, "is not a map"),
+        ] {
+            try Self.writeWithXid(engineWriter, req, xid: MessageId.newUUID())
+            err = try XCTUnwrap(try Self.answer(to: rid, from: engineReader).err, "the host refuses the call and serves on")
+            XCTAssertEqual(err.errorCode, "PROTOCOL_VIOLATION")
+            XCTAssertEqual(try err.attributionClass(), .internal)
+            let message = try XCTUnwrap(err.errorMessage)
+            XCTAssertTrue(message.contains(why), message)
+        }
+
+        // A call addressed to the cartridge reaches it, and is the first that
+        // does: the host delivers in order, so none of the refused calls
+        // reached it before.
+        let addressed = MessageId.newUUID()
+        let xid = MessageId.newUUID()
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: addressed, capUrn: Self.stampCap, payload: Data(), contentType: "application/cbor"), to: carried), xid: xid)
+        try Self.writeWithXid(engineWriter, Frame.end(id: addressed, finalPayload: nil), xid: xid)
+        let delivered = try XCTUnwrap(seen.next(), "the addressed call is delivered")
+        XCTAssertEqual(delivered.rid, addressed, "no refused call reached the cartridge")
+        XCTAssertNil(try Self.answer(to: addressed, from: engineReader).err)
+
+        // The host ends once its relay is closed: no refusal ended it.
+        engineToHost.fileHandleForWriting.closeFile()
+        try await hostTask.value
+        try await stamper.value
+    }
+
+    // TEST7425: two artifacts of one identity on one host cannot be addressed
+    // apart, so the host attaches neither: each carries the attachment error
+    // duplicate, naming the identity and where each is, and neither's caps
+    // are advertised. A call addressed to that identity is refused
+    // CARTRIDGE_REFUSED with those words and reaches neither. When one of
+    // them leaves, the other is attached again.
+    func test7425_twoArtifactsOfOneIdentityOnAHostAreBothLeftUnattached() async throws {
+        let first = makeCartridgeFixture(id: "twin", version: "1.0.0")
+        let second = makeCartridgeFixture(id: "twin", version: "1.0.0")
+        let other = makeCartridgeFixture(id: "other", version: "1.0.0")
+        defer {
+            for dir in [first, second, other] { try? FileManager.default.removeItem(atPath: dir) }
+        }
+        let caps = capGroupsFromUrns([CSCapIdentity])
+
+        let host = CartridgeHost.withFullPolicy()
+        host.registerCartridge(path: "\(first)/twin", cartridgeDir: first, capGroups: caps, bundleSHA256: nil)
+        host.registerCartridge(path: "\(other)/other", cartridgeDir: other, capGroups: caps, bundleSHA256: nil)
+        XCTAssertTrue(
+            host.installedCartridgeRecordsForTest().allSatisfy { $0.attachmentError == nil },
+            "one artifact of an identity is attached"
+        )
+        host.registerCartridge(path: "\(second)/twin", cartridgeDir: second, capGroups: caps, bundleSHA256: nil)
+
+        var inventory = host.installedCartridgeRecordsForTest()
+        var twins = inventory.filter { $0.id == "twin" }
+        XCTAssertEqual(twins.count, 2, "both artifacts stay in the inventory")
+        let address = try CartridgeAddress.of(twins[0])
+        for twin in twins {
+            let error = try XCTUnwrap(twin.attachmentError, "a twin is not attached")
+            XCTAssertEqual(error.kind, .duplicate)
+            XCTAssertTrue(error.message.contains(address.description), error.message)
+            for dir in [first, second] {
+                XCTAssertTrue(error.message.contains(dir), error.message)
+            }
+            XCTAssertTrue(twin.capGroups.isEmpty, "a twin advertises no caps")
+        }
+        let otherRecord = try XCTUnwrap(inventory.first { $0.id == "other" })
+        XCTAssertNil(otherRecord.attachmentError, "a cartridge of another identity is attached")
+        let refusal = try XCTUnwrap(twins[0].attachmentError).message
+
+        let engineToHost = Pipe(), hostToEngine = Pipe()
+        let hostTask = Task.detached { @Sendable in
+            try host.run(relayRead: engineToHost.fileHandleForReading, relayWrite: hostToEngine.fileHandleForWriting) { Data() }
+        }
+        let engineWriter = FrameWriter(handle: engineToHost.fileHandleForWriting)
+        let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
+        let rid = MessageId.newUUID()
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: rid, capUrn: CSCapIdentity, payload: Data(), contentType: "application/cbor"), to: address), xid: MessageId.uint(1))
+        let err = try XCTUnwrap(try Self.answer(to: rid, from: engineReader).err, "the host refuses the call")
+        XCTAssertEqual(err.errorCode, "CARTRIDGE_REFUSED")
+        XCTAssertEqual(err.errorMessage, refusal)
+        engineToHost.fileHandleForWriting.closeFile()
+        try await hostTask.value
+
+        // One leaves: the other is attached again.
+        host.syncDiscoveryOutcomes([
+            .discovered(path: "\(first)/twin", cartridgeDir: first, capGroups: caps, bundleSHA256: nil),
+            .discovered(path: "\(other)/other", cartridgeDir: other, capGroups: caps, bundleSHA256: nil),
+        ])
+        inventory = host.installedCartridgeRecordsForTest()
+        twins = inventory.filter { $0.id == "twin" }
+        XCTAssertEqual(twins.count, 1)
+        XCTAssertNil(twins[0].attachmentError, "the one left is attached")
+        XCTAssertFalse(twins[0].capGroups.isEmpty, "and advertises its caps")
     }
 
     // MARK: - Handler Registration (TEST293)
@@ -783,7 +1056,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
 
         let reqId = MessageId.newUUID()
         let xid = MessageId.newUUID()
-        try Self.writeWithXid(engineWriter, Frame.req(id: reqId, capUrn: "cap:spawn-test", payload: Data(), contentType: "text/plain"), xid: xid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: reqId, capUrn: "cap:spawn-test", payload: Data(), contentType: "text/plain"), to: try host.cartridgeAddressForTest(0)), xid: xid)
 
         let frame = try Self.readProtocolFrame(engineReader)
         XCTAssertNotNil(frame, "Must receive ERR frame for failed spawn")
@@ -836,7 +1109,10 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
 
         try Self.writeWithXid(
             engineWriter,
-            Frame.req(id: MessageId.newUUID(), capUrn: "cap:bundled-test", payload: Data(), contentType: "text/plain"),
+            Self.addressed(
+                Frame.req(id: MessageId.newUUID(), capUrn: "cap:bundled-test", payload: Data(), contentType: "text/plain"),
+                to: try host.cartridgeAddressForTest(0)
+            ),
             xid: MessageId.newUUID()
         )
         let frame = try XCTUnwrap(try Self.readProtocolFrame(engineReader), "the cartridge cannot run, one way or the other")
@@ -942,7 +1218,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
 
         let reqId = MessageId.newUUID()
         let xid = MessageId.newUUID()
-        try Self.writeWithXid(engineWriter, Frame.req(id: reqId, capUrn: "cap:cont", payload: Data(), contentType: "text/plain"), xid: xid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: reqId, capUrn: "cap:cont", payload: Data(), contentType: "text/plain"), to: try host.cartridgeAddressForTest(0)), xid: xid)
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: reqId, streamId: "arg-0", mediaUrn: "media:"), xid: xid)
         let chunkPayload = "payload-data".data(using: .utf8)!
         var chunkFrame = Frame.chunk(reqId: reqId, streamId: "arg-0", seq: 0, payload: chunkPayload, chunkIndex: 0, checksum: Frame.computeChecksum(chunkPayload))
@@ -1012,7 +1288,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
 
         let reqId = MessageId.newUUID()
         let xid = MessageId.newUUID()
-        try Self.writeWithXid(engineWriter, Frame.req(id: reqId, capUrn: "cap:fwd", payload: Data(), contentType: "text/plain"), xid: xid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: reqId, capUrn: "cap:fwd", payload: Data(), contentType: "text/plain"), to: try host.cartridgeAddressForTest(0)), xid: xid)
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: reqId, streamId: "a0", mediaUrn: "media:"), xid: xid)
         let emptyPayload = Data()
         var chunkFrame = Frame.chunk(reqId: reqId, streamId: "a0", seq: 0, payload: emptyPayload, chunkIndex: 0, checksum: Frame.computeChecksum(emptyPayload))
@@ -1067,7 +1343,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         )
 
         // Before death: cap should be present
-        XCTAssertNotNil(host.findCartridgeForCap("cap:die"), "Cap must be found before death")
+        XCTAssertTrue(try Self.advertises(host, "cap:die"), "Cap must be advertised before death")
 
         let hostTask = Task.detached { @Sendable in
             try host.run(
@@ -1131,7 +1407,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
 
         let reqId = MessageId.newUUID()
         let xid = MessageId.newUUID()
-        try Self.writeWithXid(engineWriter, Frame.req(id: reqId, capUrn: "cap:die", payload: Data(), contentType: "text/plain"), xid: xid)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: reqId, capUrn: "cap:die", payload: Data(), contentType: "text/plain"), to: try host.cartridgeAddressForTest(0)), xid: xid)
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: reqId, streamId: "a0", mediaUrn: "media:"), xid: xid)
         let chunkPayload = "hello".data(using: .utf8)!
         var chunkFrame = Frame.chunk(reqId: reqId, streamId: "a0", seq: 0, payload: chunkPayload, chunkIndex: 0, checksum: Frame.computeChecksum(chunkPayload))
@@ -1208,7 +1484,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         let xid1 = MessageId.newUUID()
 
         // Send both requests with XIDs
-        try Self.writeWithXid(engineWriter, Frame.req(id: id0, capUrn: "cap:conc", payload: Data(), contentType: "text/plain"), xid: xid0)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: id0, capUrn: "cap:conc", payload: Data(), contentType: "text/plain"), to: try host.cartridgeAddressForTest(0)), xid: xid0)
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: id0, streamId: "a0", mediaUrn: "media:"), xid: xid0)
         let payload0 = Data()
         var chunk0 = Frame.chunk(reqId: id0, streamId: "a0", seq: 0, payload: payload0, chunkIndex: 0, checksum: Frame.computeChecksum(payload0))
@@ -1217,7 +1493,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         try Self.writeWithXid(engineWriter, Frame.streamEnd(reqId: id0, streamId: "a0", chunkCount: 1), xid: xid0)
         try Self.writeWithXid(engineWriter, Frame.end(id: id0, finalPayload: nil), xid: xid0)
 
-        try Self.writeWithXid(engineWriter, Frame.req(id: id1, capUrn: "cap:conc", payload: Data(), contentType: "text/plain"), xid: xid1)
+        try Self.writeWithXid(engineWriter, Self.addressed(Frame.req(id: id1, capUrn: "cap:conc", payload: Data(), contentType: "text/plain"), to: try host.cartridgeAddressForTest(0)), xid: xid1)
         try Self.writeWithXid(engineWriter, Frame.streamStart(reqId: id1, streamId: "a1", mediaUrn: "media:"), xid: xid1)
         let payload1 = Data()
         var chunk1 = Frame.chunk(reqId: id1, streamId: "a1", seq: 0, payload: payload1, chunkIndex: 0, checksum: Frame.computeChecksum(payload1))
@@ -1270,10 +1546,9 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
     // TEST6623: Cartridge death keeps caps advertised for on-demand respawn.
     // Identity is the gating filter for advertisement; we provision a
     // real cartridge directory with a valid `cartridge.json` so the
-    // cartridge has a resolvable identity. cap_table routes regardless
-    // of identity (in-process / attached cartridges still need to be
-    // dispatchable), but the relay payload only advertises cartridges
-    // with identity records.
+    // cartridge has a resolvable identity: the relay payload only
+    // advertises cartridges with identity records, and the switch
+    // addresses a call to a cartridge by that identity.
     func test6623_cartridgeDeathKeepsKnownCapsAdvertised() async throws {
         let dir = makeCartridgeFixture(id: "respawn-fixture")
         let host = CartridgeHost.withFullPolicy()
@@ -1285,8 +1560,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
             bundleSHA256: nil
         )
 
-        // Cap routing table includes the cap.
-        XCTAssertNotNil(host.findCartridgeForCap("cap:respawn-test"), "Known caps must be findable before spawn")
+        XCTAssertTrue(try Self.advertises(host, "cap:respawn-test"), "Known caps must be advertised before spawn")
 
         // Inventory advertised to the engine includes the cartridge
         // with its registered cap_groups.
@@ -1384,10 +1658,12 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         let host = CartridgeHost.withFullPolicy()
 
         // Register with known_caps, but cartridge will advertise different caps via manifest
-        host.registerCartridge(path: "/fake/path", cartridgeDir: "", capGroups: capGroupsFromUrns(["cap:known-cap"]), bundleSHA256: nil)
+        let dir = makeCartridgeFixture(id: "known-fixture")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        host.registerCartridge(path: "\(dir)/known-fixture", cartridgeDir: dir, capGroups: capGroupsFromUrns(["cap:known-cap"]), bundleSHA256: nil)
 
-        // Before attach: known_cap should be findable
-        XCTAssertNotNil(host.findCartridgeForCap("cap:known-cap"), "Known cap must be findable before attach")
+        // Before attach: known_cap is advertised
+        XCTAssertTrue(try Self.advertises(host, "cap:known-cap"), "Known cap must be advertised before attach")
 
         // Attach the actual cartridge
         try host.attachCartridge(
@@ -1396,13 +1672,13 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         )
 
         // After attach: manifest caps should take precedence
-        XCTAssertNotNil(host.findCartridgeForCap("cap:manifest-cap"), "Manifest cap must be findable after attach")
+        XCTAssertTrue(try Self.advertises(host, "cap:manifest-cap"), "Manifest cap must be advertised after attach")
 
         try? await cartridgeTask.value
     }
 
-    // TEST665: Cap table aggregates caps from every healthy cartridge — attached/running cartridges contribute their post-HELLO cap_groups, registered-but-not-yet-spawned cartridges contribute their probe-time cap_groups. Both flow through the same `cap_urns()` view.
-    func test665_capTableMixedRunningAndNonRunning() async throws {
+    // TEST665: A host advertises the caps of every healthy cartridge — attached/running cartridges contribute their post-HELLO cap_groups, registered-but-not-yet-spawned cartridges contribute their probe-time cap_groups. Both are advertised from the cartridge's installed record.
+    func test665_advertisedCapsMixedRunningAndNonRunning() async throws {
         let hostToCartridge = Pipe()
         let cartridgeToHost = Pipe()
 
@@ -1432,20 +1708,17 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         )
 
         // Attach a running cartridge (no on-disk anchor — pre-connected
-        // for in-process / test use; cap_table routes it but the
-        // identity-filtered inventory does not advertise it).
+        // for in-process / test use; its identity comes from the manifest
+        // it sent at HELLO).
         try host.attachCartridge(
             stdinHandle: hostToCartridge.fileHandleForWriting,
             stdoutHandle: cartridgeToHost.fileHandleForReading
         )
 
-        // Cap routing table contains both cartridges' caps.
-        XCTAssertNotNil(host.findCartridgeForCap("cap:running"), "Running cartridge cap must be findable")
-        XCTAssertNotNil(host.findCartridgeForCap("cap:dormant"), "Dormant cartridge cap must be findable")
+        // The host advertises both cartridges' caps.
+        XCTAssertTrue(try Self.advertises(host, "cap:running"), "Running cartridge cap must be advertised")
+        XCTAssertTrue(try Self.advertises(host, "cap:dormant"), "Dormant cartridge cap must be advertised")
 
-        // The advertised inventory contains the dormant cartridge
-        // (it has identity via cartridge.json). The attached
-        // cartridge has no on-disk anchor and does not appear.
         let caps = host.capabilities
         XCTAssertFalse(caps.isEmpty, "dormant cartridge with identity must produce capabilities")
         let capsStr = String(data: caps, encoding: .utf8) ?? ""
@@ -1594,8 +1867,8 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(idx, 0, "First cartridge must be index 0")
 
         // Verify cartridge is registered and has caps
-        XCTAssertNotNil(host.findCartridgeForCap(CSCapIdentity), "Must find identity cap")
-        XCTAssertNotNil(host.findCartridgeForCap("cap:in=media:;test;out=media:"), "Must find test cap")
+        XCTAssertTrue(try Self.advertises(host, CSCapIdentity), "Must advertise identity cap")
+        XCTAssertTrue(try Self.advertises(host, "cap:in=media:;test;out=media:"), "Must advertise test cap")
 
         try await cartridgeTask.value
     }
@@ -1734,9 +2007,9 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         )
         XCTAssertEqual(idx2, 1, "Second cartridge must be index 1")
 
-        // Both cartridges should be findable by their caps
-        XCTAssertNotNil(host.findCartridgeForCap("cap:cartridge1"), "Cartridge 1 cap must be findable")
-        XCTAssertNotNil(host.findCartridgeForCap("cap:cartridge2"), "Cartridge 2 cap must be findable")
+        // Both cartridges' caps are advertised
+        XCTAssertTrue(try Self.advertises(host, "cap:cartridge1"), "Cartridge 1 cap must be advertised")
+        XCTAssertTrue(try Self.advertises(host, "cap:cartridge2"), "Cartridge 2 cap must be advertised")
 
         try await cartridge1Task.value
         try await cartridge2Task.value

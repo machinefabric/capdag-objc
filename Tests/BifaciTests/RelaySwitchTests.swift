@@ -249,6 +249,135 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(secondDone.wait(timeout: .now()), .timedOut, "the second engine call is still queued")
     }
 
+    // TEST7420: one master carries two cartridges that serve one cap. Each
+    // call is addressed to the cartridge the router chooses, the first
+    // attached, by its full identity, and admitted against that cartridge's
+    // pools: with its `all` pool of one held, a second call waits, though the
+    // other cartridge's pool is free.
+    func test7420_twoCartridgesOnOneMasterServeOneCapAndEachCallIsAddressedAndAdmittedOnTheChosenOne() throws {
+        let served = "cap:in=\"media:void\";stamp;out=\"media:void\""
+        func cartridge(_ id: String, _ sha256: String, all: Int) -> [String: Any] {
+            var pools = Self.testPoolStatesJSON(capUrns: [CSCapIdentity, served])
+            pools["all"] = ["declared": all, "configured": all, "active": 0, "queued": 0]
+            return [
+                "registry_url": NSNull(),
+                "channel": "release",
+                "id": id,
+                "version": "1.0.0",
+                "sha256": sha256,
+                "runtime_stats": [
+                    "running": true,
+                    "pools": pools,
+                    "active_request_count": 0,
+                    "peer_request_count": 0,
+                    "memory_footprint_mb": 0,
+                    "memory_rss_mb": 0,
+                    "restart_count": 0,
+                ] as [String: Any],
+                "cap_groups": [[
+                    "name": "stamp",
+                    "caps": [
+                        ["urn": CSCapIdentity, "title": "identity", "aliases": ["identity"], "args": [] as [Any]],
+                        ["urn": served, "title": "stamp", "aliases": ["stamp"], "args": [] as [Any]],
+                    ],
+                    "adapter_urns": [] as [String],
+                ]],
+            ]
+        }
+        let firstSha = String(repeating: "a", count: 64)
+        let secondSha = String(repeating: "b", count: 64)
+
+        let toEngine = FileHandle.socketPair()  // engine reads, master writes
+        let toMaster = FileHandle.socketPair()  // master reads, engine writes
+        let notified = DispatchSemaphore(value: 0)
+        /// The REQs the master is sent after the identity probe.
+        final class Received: @unchecked Sendable {
+            private let lock = NSLock()
+            private var frames: [Frame] = []
+            func append(_ frame: Frame) { lock.lock(); frames.append(frame); lock.unlock() }
+            var first: Frame? { lock.lock(); defer { lock.unlock() }; return frames.first }
+        }
+        let reqs = Received()
+        let reqSeen = DispatchSemaphore(value: 0)
+        let roster = try JSONSerialization.data(withJSONObject: [
+            "installed_cartridges": [cartridge("stamper-a", firstSha, all: 1), cartridge("stamper-b", secondSha, all: 8)]
+        ])
+        DispatchQueue.global().async {
+            var reader = FrameReader(handle: toMaster.read, limits: Limits())
+            let writer = FrameWriter(handle: toEngine.write, limits: Limits())
+            try! writer.write(Frame.relayNotify(manifest: roster, limits: Limits()))
+            notified.signal()
+            try! self.handleIdentityVerification(reader: reader, writer: writer)
+            while let frame = try? reader.read() {
+                guard frame.frameType == .req else { continue }
+                reqs.append(frame)
+                reqSeen.signal()
+            }
+        }
+        XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
+
+        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "master", read: toEngine.read, write: toMaster.write)], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+
+        try switch_.sendToMaster(Frame.req(id: MessageId.newUUID(), capUrn: served, payload: Data(), contentType: "application/cbor"))
+        XCTAssertEqual(reqSeen.wait(timeout: .now() + 2), .success, "the first call reaches the master")
+        let first = try XCTUnwrap(reqs.first)
+        let named = try XCTUnwrap(first.meta?[targetCartridgeMeta], "the switch names the cartridge the call is addressed to")
+        XCTAssertEqual(
+            try CartridgeAddress.fromMeta(named),
+            CartridgeAddress(registryURL: nil, channel: .release, id: "stamper-a", version: "1.0.0", sha256: firstSha),
+            "the call is addressed to the first attached cartridge"
+        )
+
+        let secondDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            try? switch_.sendToMaster(Frame.req(id: MessageId.newUUID(), capUrn: served, payload: Data(), contentType: "application/cbor"))
+            secondDone.signal()
+        }
+        XCTAssertEqual(
+            secondDone.wait(timeout: .now() + 0.2), .timedOut,
+            "the second call waits for the chosen cartridge's one permit, though the other cartridge is free"
+        )
+        XCTAssertEqual(reqSeen.wait(timeout: .now()), .timedOut, "no second call reaches the master")
+    }
+
+    // TEST7424: a master's identity probe is addressed to its first attached
+    // cartridge in attach order. A cartridge its host refused — a twin of
+    // another artifact of one identity among them — is not attached and is
+    // passed over; a master with no attached cartridge is not probed.
+    func test7424_theIdentityProbeIsAddressedToTheFirstAttachedCartridge() throws {
+        func record(_ id: String, _ sha256: String, refused: CartridgeAttachmentErrorKind?) -> InstalledCartridgeRecord {
+            InstalledCartridgeRecord(
+                registryURL: nil,
+                id: id,
+                channel: "release",
+                version: "1.0.0",
+                sha256: sha256,
+                capGroups: [],
+                attachmentError: refused.map {
+                    CartridgeAttachmentError(kind: $0, message: "\(id) is refused", detectedAtUnixSeconds: 0)
+                },
+                runtimeStats: nil,
+                lifecycle: .operational
+            )
+        }
+        let twin = record("twin", String(repeating: "a", count: 64), refused: .duplicate)
+        let first = record("first", String(repeating: "b", count: 64), refused: nil)
+        let second = record("second", String(repeating: "c", count: 64), refused: nil)
+
+        XCTAssertEqual(
+            try identityProbeTarget([twin, twin, first, second]),
+            try CartridgeAddress.of(first),
+            "the first attached cartridge is probed, past the refused twins"
+        )
+        XCTAssertEqual(
+            try identityProbeTarget([second, first]),
+            try CartridgeAddress.of(second),
+            "attach order decides, not the identity"
+        )
+        XCTAssertNil(try identityProbeTarget([twin, twin]), "nothing attached is probed")
+    }
+
     // TEST427: Multi-master cap routing
     func test427_multi_master_cap_routing() throws {
         // Create cross-connected socket pairs for two masters
