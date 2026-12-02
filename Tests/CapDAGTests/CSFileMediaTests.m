@@ -29,19 +29,21 @@
 
 /// Registry internals these tests hold to their contract (not in the public
 /// header): its session, the designated initializer, the cache folder of a
-/// manifest version, and the file types of a manifest.
+/// manifest version, the media index of a manifest, and how many times the
+/// pinned manifest's media index was read.
 @interface CSFabricRegistry (CSFileMediaTestsInternal)
 @property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, readonly) NSUInteger mediaIndexReads;
 - (instancetype)initWithCharter:(CSCharter *)charter
                          config:(CSFabricRegistryConfig *)config
                 manifestVersion:(uint32_t)manifestVersion
            bootstrapFromNetwork:(BOOL)bootstrapFromNetwork;
 + (NSString *)cacheFolderOfRegistryFolder:(NSString *)registryFolder manifestVersion:(uint32_t)manifestVersion;
-+ (nullable NSArray<NSArray *> *)fileTypesInCacheFolder:(NSString *)folder
-                                           manifestFile:(nullable NSString *)manifestFile
-                                        manifestVersion:(uint32_t)manifestVersion
-                                                  media:(NSDictionary<NSString *, NSNumber *> *)media
-                                                  error:(NSError *_Nullable *_Nullable)error;
++ (nullable NSDictionary<NSString *, NSArray<NSArray *> *> *)mediaIndexInCacheFolder:(NSString *)folder
+                                                                         manifestFile:(nullable NSString *)manifestFile
+                                                                      manifestVersion:(uint32_t)manifestVersion
+                                                                                media:(NSDictionary<NSString *, NSNumber *> *)media
+                                                                                error:(NSError *_Nullable *_Nullable)error;
 @end
 
 static const uint32_t CSFileMediaManifestVersion = 17;
@@ -622,87 +624,228 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     XCTAssertTrue([error.localizedDescription containsString:@"media:broken;enc=utf8;ext=txt;text=prose"], @"%@", error);
 }
 
-#pragma mark - The file types kept beside the manifest (Rust registry.rs: TEST7186-TEST7187)
+#pragma mark - The media index kept beside the manifest (Rust registry.rs: TEST7186-TEST7187, TEST7404-TEST7405)
 
-/// A manifest at 13 naming a file type and a content-only JSON record, kept
-/// in `cacheDir` as a fetched manifest is. Answers its media map, and the
-/// manifest file's path in *manifestFile.
-- (NSDictionary<NSString *, NSNumber *> *)keepManifestIn:(NSString *)cacheDir manifestFile:(NSString *_Nullable *_Nonnull)manifestFile {
-    [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
-    NSDictionary<NSString *, NSNumber *> *media = @{
-        @"media:enc=utf8;ext=csv;fmt=csv;list;record": @2,
-        @"media:download-result;enc=utf8;fmt=json;record": @1,
-    };
-    NSDictionary *manifest = @{@"version": @13, @"previous": @12, @"caps": @{}, @"media": media,
-                               @"aliases": @{}, @"dims": @{}};
-    NSString *file = [cacheDir stringByAppendingPathComponent:@"manifest.json"];
-    [[NSJSONSerialization dataWithJSONObject:manifest options:0 error:nil] writeToFile:file atomically:NO];
-    *manifestFile = file;
-    return media;
+/// The capdag libraries whose media index of the fixture manifest is a
+/// fixture (`Fixtures/media_index/<library>.json`).
+static NSArray<NSString *> *CSMediaIndexLibraries(void) {
+    return @[@"rs", @"go", @"py", @"objc"];
 }
 
-// TEST7186: the file types a manifest names are worked out once and kept
-// beside it, in its version's folder; read back while that manifest file is
-// unchanged, its media URNs are not parsed again; a manifest file that changed
-// (fetched again) is read afresh; a manifest made in memory, with no file,
-// leaves nothing behind
-- (void)test7186_fileTypesAreKeptBesideTheManifestTheyWereReadFrom {
+/// The fixture `name` of the media index every capdag library writes: the
+/// manifest file they were written for (`manifest.json`), and what each
+/// library wrote for it.
+static NSData *CSMediaIndexFixture(NSString *name) {
+    NSString *path = [NSString stringWithUTF8String:__FILE__];
+    path = [[[path stringByDeletingLastPathComponent] stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent:[@"Fixtures/media_index" stringByAppendingPathComponent:name]];
+    NSData *bytes = [NSData dataWithContentsOfFile:path];
+    if (!bytes) {
+        [NSException raise:NSInternalInconsistencyException format:@"the fixture %@ cannot be read", path];
+    }
+    return bytes;
+}
+
+/// The media index of the fixture manifest.
+static NSDictionary<NSString *, NSArray<NSArray *> *> *CSKeptManifestIndex(void) {
+    return @{@"file_types": @[@[@"media:enc=utf8;ext=csv;fmt=csv;list;record", @2]],
+             @"live_feeds": @[@[@"media:audio;live;microphone", @1], @[@"media:live;market-quotes", @3]]};
+}
+
+/// `media` with an entry that is no media URN.
+static NSDictionary<NSString *, NSNumber *> *CSWithUnparsable(NSDictionary<NSString *, NSNumber *> *media) {
+    NSMutableDictionary<NSString *, NSNumber *> *unparsable = [media mutableCopy];
+    unparsable[@"not a media urn"] = @1;
+    return unparsable;
+}
+
+/// The fixture manifest at 13 (a file type, two live feeds and a content-only
+/// JSON record), kept in `cacheDir` as a fetched manifest is. Answers its
+/// media map, and the manifest file's path in *manifestFile.
+- (NSDictionary<NSString *, NSNumber *> *)keepManifestIn:(NSString *)cacheDir manifestFile:(NSString *_Nullable *_Nonnull)manifestFile {
+    [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSData *bytes = CSMediaIndexFixture(@"manifest.json");
+    NSString *file = [cacheDir stringByAppendingPathComponent:@"manifest.json"];
+    XCTAssertTrue([bytes writeToFile:file atomically:NO]);
+    *manifestFile = file;
+    return [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil][@"media"];
+}
+
+// TEST7186: the media index of a manifest (its file types and its live feeds)
+// is worked out once and kept beside it, in its version's folder; read back
+// while that manifest file is unchanged, its media URNs are not parsed again; a
+// manifest file that changed (fetched again) is read afresh and its index
+// replaced; a manifest made in memory, with no file, leaves nothing behind; the
+// file types an older release kept are neither read nor removed
+- (void)test7186_theMediaIndexIsKeptBesideTheManifestItWasReadFrom {
     NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
     NSString *manifestFile = nil;
     NSDictionary<NSString *, NSNumber *> *media = [self keepManifestIn:cacheDir manifestFile:&manifestFile];
-    NSString *indexFile = [cacheDir stringByAppendingPathComponent:@"file_types.json"];
-    NSArray *csv = @[@[@"media:enc=utf8;ext=csv;fmt=csv;list;record", @2]];
+    NSString *indexFile = [cacheDir stringByAppendingPathComponent:@"media_index.json"];
+    NSString *older = [cacheDir stringByAppendingPathComponent:@"file_types.json"];
+    [@"an older release's file types" writeToFile:older atomically:NO encoding:NSUTF8StringEncoding error:nil];
     NSError *error = nil;
 
-    XCTAssertEqualObjects([CSFabricRegistry fileTypesInCacheFolder:cacheDir manifestFile:manifestFile
-                                                   manifestVersion:13 media:media error:&error], csv, @"%@", error);
-    XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:indexFile], @"the file types are kept beside the manifest");
+    XCTAssertEqualObjects([CSFabricRegistry mediaIndexInCacheFolder:cacheDir manifestFile:manifestFile
+                                                    manifestVersion:13 media:media error:&error],
+                          CSKeptManifestIndex(), @"%@", error);
+    XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:indexFile], @"the media index is kept beside the manifest");
 
     // The same manifest file, with an entry that is no media URN in the
     // manifest held in memory: the kept answer is given, so no URN of the
     // manifest was parsed.
-    NSMutableDictionary<NSString *, NSNumber *> *unparsable = [media mutableCopy];
-    unparsable[@"not a media urn"] = @1;
-    XCTAssertEqualObjects([CSFabricRegistry fileTypesInCacheFolder:cacheDir manifestFile:manifestFile
-                                                   manifestVersion:13 media:unparsable error:&error], csv, @"%@", error);
+    NSDictionary<NSString *, NSNumber *> *unparsable = CSWithUnparsable(media);
+    XCTAssertEqualObjects([CSFabricRegistry mediaIndexInCacheFolder:cacheDir manifestFile:manifestFile
+                                                    manifestVersion:13 media:unparsable error:&error],
+                          CSKeptManifestIndex(), @"%@", error);
 
-    // The manifest file changed: the kept file types are not its own.
-    NSDictionary *changed = @{@"version": @13, @"previous": @12, @"caps": @{}, @"media": unparsable,
-                              @"aliases": @{}, @"dims": @{}};
-    [[NSJSONSerialization dataWithJSONObject:changed options:0 error:nil] writeToFile:manifestFile atomically:NO];
+    // The manifest file changed: the kept index is not its own, and is worked
+    // out again and replaced.
+    NSMutableDictionary<NSString *, NSNumber *> *more = [media mutableCopy];
+    more[@"media:live;random-numbers"] = @4;
+    NSDictionary *(^manifestOf)(NSDictionary *) = ^NSDictionary *(NSDictionary *m) {
+        return @{@"version": @13, @"previous": @12, @"caps": @{}, @"media": m, @"aliases": @{}, @"dims": @{}};
+    };
+    [[NSJSONSerialization dataWithJSONObject:manifestOf(more) options:0 error:nil] writeToFile:manifestFile atomically:NO];
+    NSDictionary<NSString *, NSArray<NSArray *> *> *again = [CSFabricRegistry mediaIndexInCacheFolder:cacheDir manifestFile:manifestFile
+                                                                                     manifestVersion:13 media:more error:&error];
+    XCTAssertEqual(again[@"live_feeds"].count, 3u, @"%@ %@", again, error);
+    NSDictionary *kept = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:indexFile] options:0 error:nil];
+    XCTAssertEqual([kept[@"live_feeds"] count], 3u, @"the kept index is replaced");
+    [[NSJSONSerialization dataWithJSONObject:manifestOf(unparsable) options:0 error:nil] writeToFile:manifestFile atomically:NO];
     error = nil;
-    XCTAssertNil([CSFabricRegistry fileTypesInCacheFolder:cacheDir manifestFile:manifestFile
-                                          manifestVersion:13 media:unparsable error:&error],
+    XCTAssertNil([CSFabricRegistry mediaIndexInCacheFolder:cacheDir manifestFile:manifestFile
+                                           manifestVersion:13 media:unparsable error:&error],
                  @"a manifest file that changed is read afresh");
-    XCTAssertEqual(error.code, CSFabricRegistryErrorFileTypes, @"%@", error);
+    XCTAssertEqual(error.code, CSFabricRegistryErrorManifestInvalid, @"%@", error);
     XCTAssertTrue([error.localizedDescription containsString:@"'not a media urn'"], @"%@", error);
+    XCTAssertEqualObjects([NSString stringWithContentsOfFile:older encoding:NSUTF8StringEncoding error:nil],
+                          @"an older release's file types", @"left alone");
 
     NSString *memoryDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
     [[NSFileManager defaultManager] createDirectoryAtPath:memoryDir withIntermediateDirectories:YES attributes:nil error:nil];
     error = nil;
-    XCTAssertEqualObjects([CSFabricRegistry fileTypesInCacheFolder:memoryDir manifestFile:nil
-                                                   manifestVersion:13 media:media error:&error], csv, @"%@", error);
-    XCTAssertFalse([[NSFileManager defaultManager] fileExistsAtPath:[memoryDir stringByAppendingPathComponent:@"file_types.json"]],
+    XCTAssertEqualObjects([CSFabricRegistry mediaIndexInCacheFolder:memoryDir manifestFile:nil
+                                                    manifestVersion:13 media:media error:&error],
+                          CSKeptManifestIndex(), @"%@", error);
+    XCTAssertFalse([[NSFileManager defaultManager] fileExistsAtPath:[memoryDir stringByAppendingPathComponent:@"media_index.json"]],
                    @"nothing is kept for a manifest with no file");
 }
 
-// TEST7187: kept file types that cannot be read are an error naming their
-// file, never worked out again in silence
-- (void)test7187_corruptKeptFileTypesAreAnErrorNamingTheFile {
+// TEST7187: a kept media index that cannot be read is an error naming its
+// file, never worked out again in silence: one that does not parse, and one
+// that lacks a field (as the file types an older release kept do)
+- (void)test7187_aCorruptKeptMediaIndexIsAnErrorNamingTheFile {
     NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
     NSString *manifestFile = nil;
     NSDictionary<NSString *, NSNumber *> *media = [self keepManifestIn:cacheDir manifestFile:&manifestFile];
-    NSString *indexFile = [cacheDir stringByAppendingPathComponent:@"file_types.json"];
-    [@"{\"manifest_sha256\": \"ab" writeToFile:indexFile atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    NSString *indexFile = [cacheDir stringByAppendingPathComponent:@"media_index.json"];
+    NSString *sha = [NSJSONSerialization JSONObjectWithData:CSMediaIndexFixture(@"rs.json") options:0 error:nil][@"manifest_sha256"];
+    NSString *lacking = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:@{@"manifest_sha256": sha, @"file_types": @[]}
+                                                                                       options:0 error:nil]
+                                              encoding:NSUTF8StringEncoding];
+    for (NSString *corrupt in @[@"{\"manifest_sha256\": \"ab", lacking]) {
+        [corrupt writeToFile:indexFile atomically:NO encoding:NSUTF8StringEncoding error:nil];
+        NSError *error = nil;
+        XCTAssertNil([CSFabricRegistry mediaIndexInCacheFolder:cacheDir manifestFile:manifestFile
+                                               manifestVersion:13 media:media error:&error], @"a corrupt index is an error");
+        XCTAssertEqualObjects(error.domain, CSFabricRegistryErrorDomain);
+        XCTAssertEqual(error.code, CSFabricRegistryErrorCache, @"%@", error);
+        XCTAssertTrue([error.localizedDescription containsString:indexFile], @"names the file: %@", error);
+        XCTAssertTrue([error.localizedDescription containsString:@"corrupt"], @"%@", error);
+        XCTAssertEqualObjects([NSString stringWithContentsOfFile:indexFile encoding:NSUTF8StringEncoding error:nil], corrupt,
+                              @"the file is left for whoever reads the error");
+    }
+}
 
+// TEST7405: every capdag library reads the media index any of them wrote: each
+// one's index of the fixture manifest is read back, not worked out again, and
+// gives the same file types and live feeds; and the index this library writes
+// is the one its fixture holds, byte for byte
+- (void)test7405_everyLibraryReadsTheMediaIndexAnyOfThemWrote {
+    for (NSString *library in CSMediaIndexLibraries()) {
+        NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
+        NSString *manifestFile = nil;
+        NSDictionary<NSString *, NSNumber *> *media = [self keepManifestIn:cacheDir manifestFile:&manifestFile];
+        XCTAssertTrue([CSMediaIndexFixture([library stringByAppendingPathExtension:@"json"])
+                          writeToFile:[cacheDir stringByAppendingPathComponent:@"media_index.json"] atomically:NO]);
+        // An entry that is no media URN in the manifest held in memory: only
+        // an index read back answers.
+        NSError *error = nil;
+        XCTAssertEqualObjects([CSFabricRegistry mediaIndexInCacheFolder:cacheDir manifestFile:manifestFile
+                                                        manifestVersion:13 media:CSWithUnparsable(media) error:&error],
+                              CSKeptManifestIndex(), @"the index %@ wrote: %@", library, error);
+    }
+
+    NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
+    NSString *manifestFile = nil;
+    NSDictionary<NSString *, NSNumber *> *media = [self keepManifestIn:cacheDir manifestFile:&manifestFile];
     NSError *error = nil;
-    XCTAssertNil([CSFabricRegistry fileTypesInCacheFolder:cacheDir manifestFile:manifestFile
-                                          manifestVersion:13 media:media error:&error], @"a corrupt file is an error");
-    XCTAssertEqualObjects(error.domain, CSFabricRegistryErrorDomain);
-    XCTAssertEqual(error.code, CSFabricRegistryErrorCache, @"%@", error);
-    XCTAssertTrue([error.localizedDescription containsString:indexFile], @"names the file: %@", error);
-    XCTAssertTrue([error.localizedDescription containsString:@"corrupt"], @"%@", error);
-    XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:indexFile], @"the file is left for whoever reads the error");
+    XCTAssertNotNil([CSFabricRegistry mediaIndexInCacheFolder:cacheDir manifestFile:manifestFile
+                                              manifestVersion:13 media:media error:&error], @"%@", error);
+    NSData *written = [NSData dataWithContentsOfFile:[cacheDir stringByAppendingPathComponent:@"media_index.json"]];
+    XCTAssertEqualObjects(written, CSMediaIndexFixture(@"objc.json"),
+                          @"the Objective-C library writes the index its fixture holds; it wrote:\n%@",
+                          [[NSString alloc] initWithData:written encoding:NSUTF8StringEncoding]);
+}
+
+/// The live-source definitions of `registry`, failing the test on an error.
+- (NSArray<NSArray<NSString *> *> *)liveSourceDefsOf:(CSFabricRegistry *)registry {
+    XCTestExpectation *done = [self expectationWithDescription:@"live source defs"];
+    __block NSArray<NSArray<NSString *> *> *answer = nil;
+    [registry liveSourceDefs:^(NSArray<NSArray<NSString *> *> *defs, NSError *error) {
+        XCTAssertNotNil(defs, @"%@", error);
+        answer = defs;
+        [done fulfill];
+    }];
+    [self waitForExpectations:@[done] timeout:60];
+    return answer;
+}
+
+/// The file type bookends of `registry`, failing the test on an error.
+- (NSArray<CSMediaUrn *> *)fileTypeBookendsOf:(CSFabricRegistry *)registry {
+    XCTestExpectation *done = [self expectationWithDescription:@"file type bookends"];
+    __block NSArray<CSMediaUrn *> *answer = nil;
+    [registry fileTypeBookends:^(NSArray<CSMediaUrn *> *bookends, NSError *error) {
+        XCTAssertNotNil(bookends, @"%@", error);
+        answer = bookends;
+        [done fulfill];
+    }];
+    [self waitForExpectations:@[done] timeout:60];
+    return answer;
+}
+
+// TEST7404: the media of the pinned manifest are read once to tell its live
+// feeds and its file types: asking for the live feeds and the file types again,
+// any number of times, reads none of them again. A manifest whose media changed
+// is read again, once, and answers with its new feed.
+- (void)test7404_theLiveFeedsOfAManifestAreReadFromItOnce {
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    NSDictionary *(^feed)(NSString *) = ^NSDictionary *(NSString *urn) {
+        return @{@"urn": urn, @"version": @1, @"media_type": @"application/x-live-feed-reference",
+                 @"title": [urn stringByAppendingString:@" feed"],
+                 @"metadata": @{@"content": @"media:audio;audio-frames;pcm"}};
+    };
+    NSError *seedError = nil;
+    XCTAssertTrue([registry addMediaDef:feed(@"media:audio;live;microphone") error:&seedError], @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:audio;audio-frames;pcm", @"version": @1,
+                                           @"media_type": @"audio/x-raw", @"title": @"PCM"} error:&seedError]), @"%@", seedError);
+    XCTAssertTrue(([registry addMediaDef:@{@"urn": @"media:enc=utf8;ext=csv;fmt=csv;list;record", @"version": @1,
+                                           @"media_type": @"text/csv", @"title": @"CSV", @"extensions": @[@"csv"]}
+                                   error:&seedError]), @"%@", seedError);
+    XCTAssertEqual(registry.mediaIndexReads, 0u, @"nothing has asked yet");
+
+    for (int i = 0; i < 5; i++) {
+        XCTAssertEqual([self liveSourceDefsOf:registry].count, 1u);
+        XCTAssertEqual([self fileTypeBookendsOf:registry].count, 1u);
+    }
+    XCTAssertEqual(registry.mediaIndexReads, 1u, @"the manifest's media are read once");
+
+    XCTAssertTrue([registry addMediaDef:feed(@"media:live;market-quotes") error:&seedError], @"%@", seedError);
+    for (int i = 0; i < 5; i++) {
+        XCTAssertEqual([self liveSourceDefsOf:registry].count, 2u, @"the new feed is the manifest's");
+    }
+    XCTAssertEqual(registry.mediaIndexReads, 2u, @"a manifest whose media changed is read again, once");
 }
 
 #pragma mark - Complete kinds (Rust detection.rs: TEST7331-TEST7339)

@@ -7,9 +7,9 @@
 //  defs, aliases and dims together with a single HTTP client and one
 //  disk cache: the folder of the fabric manifest version the registry is
 //  pinned at, `<NSCachesDirectory>/capdag/<charter slug>/v<N>/`, holding
-//  `manifest.json`, `file_types.json` (which of the manifest's media
-//  definitions are file types, with the hash of the manifest file they were
-//  worked out from) and `caps/`, `media/`, `aliases/` and `dims/`, each
+//  `manifest.json`, `media_index.json` (which of the manifest's media
+//  definitions are file types and which are live feeds, with the hash of the
+//  manifest file they were worked out from) and `caps/`, `media/`, `aliases/` and `dims/`, each
 //  definition at `<kind>/<sha256 of its key>/<defver>.json`.
 //
 
@@ -341,8 +341,12 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// definitions in the live reference family (CSMediaUrnIsLiveFeed) with the
 /// content they pair with their feed (`metadata.content`), what a resolved
 /// feed delivers and what a plan begins on as a sequence. Read from the
-/// manifest's media listing, never the cache alone: no cap names a live
-/// reference, so nothing else loads them. Each definition is had through
+/// manifest's media index, never the cache alone: no cap names a live
+/// reference, so nothing else loads them. The index is read from the manifest
+/// once (as fileMediaForExtension:completion: reads it) and held in memory, so
+/// asking again parses none of the manifest's media URNs; a manifest entry
+/// that is no media URN completes with a `CSFabricRegistryErrorManifestInvalid`
+/// error naming it. Each definition is had through
 /// getMediaDef:completion:. `@[reference_urn, content_urn, title]` triples,
 /// sorted by reference. A definition that cannot be had completes with its
 /// error; a live definition without a content pairing is a fabric defect and
@@ -405,15 +409,17 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 ///
 /// The first call loads every file media definition the manifest names: those
 /// not cached are fetched, 16 at a time, into this manifest version's cache.
-/// Which of the manifest's media definitions are file types is worked out once
-/// and kept beside the cached manifest (`file_types.json`, with the sha256 of
-/// the manifest file), read back while that file is unchanged; a kept list
-/// that cannot be read is a `CSFabricRegistryErrorCache` error naming its
-/// file. Later calls answer from memory; calls made while the types load are
+/// Which of the manifest's media definitions are file types is read from its
+/// media index: worked out once and kept beside the cached manifest
+/// (`media_index.json`, with the sha256 of the manifest file), read back while
+/// that file is unchanged, and held in memory once read; a kept index that
+/// cannot be read is a `CSFabricRegistryErrorCache` error naming its file.
+/// Later calls answer from memory; calls made while the types load are
 /// answered when they have loaded. A definition that cannot be had fails the
-/// call (`CSFabricRegistryErrorFileTypes`, naming each one and why), and so
-/// does a manifest entry that is no media URN: an answer from part of the
-/// fabric's file types would be a wrong answer. Mirrors Rust
+/// call (`CSFabricRegistryErrorFileTypes`, naming each one and why), and a
+/// manifest entry that is no media URN fails it with
+/// `CSFabricRegistryErrorManifestInvalid`, naming the entry: an answer from
+/// part of the fabric's file types would be a wrong answer. Mirrors Rust
 /// `file_media_for_extension`.
 - (void)fileMediaForExtension:(NSString *)extension
                    completion:(void (^)(NSArray<NSDictionary *> *_Nullable definitions, NSError *_Nullable error))completion;
