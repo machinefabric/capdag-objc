@@ -639,23 +639,10 @@ private class ManagedCartridge {
     /// of truth for what caps this cartridge handles — populated at
     /// discovery time (probe HELLO) and refreshed at spawn/HELLO. The
     /// per-group `adapterUrns` are also needed by the engine to
-    /// register content-inspection adapters.
+    /// register content-inspection adapters. The host advertises them in
+    /// the cartridge's installed record; no parallel flat cap list is
+    /// carried that could drift.
     var capGroups: [CapGroup]
-    /// Flat de-duplicated cap-URN view derived from `capGroups`.
-    /// Computed each call so the host never carries a parallel
-    /// representation that can drift from the structural source.
-    var capUrns: [String] {
-        var seen = Set<String>()
-        var out: [String] = []
-        for group in capGroups {
-            for cap in group.caps {
-                if seen.insert(cap.urn).inserted {
-                    out.append(cap.urn)
-                }
-            }
-        }
-        return out
-    }
     var running: Bool
     /// Monotonic process generation. Reader events carry this value so a late
     /// event from a retired process cannot affect its replacement.
@@ -668,8 +655,8 @@ private class ManagedCartridge {
     /// pending routing state deterministically.
     var isRemoved: Bool
     /// Set when a discovery sync retired this cartridge while it still had
-    /// work in flight. It is already out of the cap table and the inventory,
-    /// so nothing new routes to it; the process stays alive until its
+    /// work in flight. It is already out of the inventory, so nothing new
+    /// routes to it; the process stays alive until its
     /// in-flight requests terminate or `retireDrainTimeout` expires.
     /// Mirrors the reference `retiring_since`.
     var retiringSince: Date?
@@ -865,11 +852,13 @@ private class ManagedCartridge {
             // attached cartridge is silently dropped from every
             // RelayNotify (identity gates advertisement), so the engine
             // never learns it exists and the relay switch waits forever
-            // for capabilities. Attached cartridges never hold an
-            // attachment error in production — tagging one is an upstream
+            // for capabilities. The one attachment error an attached
+            // cartridge holds is `duplicate` (a twin of another artifact
+            // of its identity on this host), which `refuseDuplicatesLocked`
+            // records from this very identity; any other is an upstream
             // bug, so fail hard rather than manufacturing a placeholder id.
-            if attachmentError != nil {
-                fatalError("BUG: attached cartridge (no cartridgeDir) carries an attachment error — this code path has no resolvable identity")
+            if let error = attachmentError, error.kind != .duplicate {
+                fatalError("BUG: attached cartridge (no cartridgeDir) carries the attachment error \(error.kind) — only a twin's duplicate is recorded on one")
             }
             guard let fromManifest = Self.installedCartridgeRecordFromManifest(manifest) else {
                 // Manifest does not parse — the record is honestly absent.
@@ -898,10 +887,42 @@ private class ManagedCartridge {
             version: baseRecord.version,
             sha256: baseRecord.sha256,
             capGroups: baseRecord.capGroups,
-            attachmentError: baseRecord.attachmentError,
+            attachmentError: attachmentError ?? baseRecord.attachmentError,
             runtimeStats: baseRecord.runtimeStats,
             lifecycle: lifecycle
         )
+    }
+
+    /// Whether the host left this cartridge unattached as a twin of another
+    /// artifact of its identity.
+    var isDuplicate: Bool {
+        attachmentError?.kind == .duplicate
+    }
+
+    /// What a call addressed to this cartridge is told when the cartridge
+    /// cannot serve it (`namedRefusal`), or nil when it can. One whose
+    /// handshake failed, or that cannot be started at all, is
+    /// `CARTRIDGE_UNAVAILABLE`; one the host refused — a twin of another
+    /// artifact of its identity, a failed identity check, a misplaced or
+    /// changed install — is `CARTRIDGE_REFUSED` with the refusal's words. One
+    /// the discovery scan is still inspecting or verifying has cleared no
+    /// gate yet and is `CARTRIDGE_UNAVAILABLE`, naming that phase; a
+    /// registered cartridge (`.discovered`, the sentinel `registerCartridge`
+    /// leaves) is started on demand. (matches Rust
+    /// `ManagedCartridge::named_refusal`, whose host has no discovery phases)
+    func namedRefusal(_ target: CartridgeAddress) -> (code: String, message: String)? {
+        if helloFailed {
+            if let error = attachmentError,
+               ![CartridgeAttachmentErrorKind.handshakeFailed, .manifestInvalid, .incompatible, .entryPointMissing].contains(error.kind)
+            {
+                return ("CARTRIDGE_REFUSED", error.message)
+            }
+            return ("CARTRIDGE_UNAVAILABLE", "Cartridge '\(target)' failed handshake and cannot be spawned")
+        }
+        if lifecycle == .inspecting || lifecycle == .verifying {
+            return ("CARTRIDGE_UNAVAILABLE", "Cartridge '\(target)' is \(lifecycle.rawValue), not yet operational")
+        }
+        return nil
     }
 
     /// Build the install identity for a cartridge attached over raw
@@ -1080,9 +1101,6 @@ public final class CartridgeHost: @unchecked Sendable {
     /// `stateLock`. (matches Rust CartridgeHostRuntime.policy)
     private var policy: HostPolicy?
 
-    /// Routing: cap_urn -> cartridge index.
-    private var capTable: [(String, Int)] = []
-
     /// List 1: OUTGOING_RIDS — tracks peer requests sent BY cartridges (RID → cartridge_idx).
     /// Used for death cleanup (ERR all pending peer requests when cartridge dies).
     /// Cleaned up only on cartridge death, never on terminal frames.
@@ -1175,7 +1193,7 @@ public final class CartridgeHost: @unchecked Sendable {
     /// Aggregate capabilities (serialized JSON manifest of all cartridge caps).
     private var _capabilities: Data = Data()
 
-    /// State lock — protects cartridges, capTable, outgoingRids, incomingRxids, capabilities, closed.
+    /// State lock — protects cartridges, outgoingRids, incomingRxids, capabilities, closed.
     private let stateLock = NSLock()
 
     /// Outbound writer — writes frames to the relay (toward engine).
@@ -1207,7 +1225,7 @@ public final class CartridgeHost: @unchecked Sendable {
     /// it is already serving.
     ///
     /// Retirement means "stop giving this install NEW work", not "destroy the
-    /// work it is doing". The cartridge is dropped from the cap table
+    /// work it is doing". The cartridge is dropped from the inventory
     /// immediately (so nothing new routes to it) and killed only once its
     /// in-flight requests have terminated. This bound is a backstop for a
     /// cartridge that never finishes; heartbeat monitoring still applies
@@ -1442,10 +1460,8 @@ public final class CartridgeHost: @unchecked Sendable {
     ///   - path: Path to the entry point binary (resolved from cartridge.json)
     ///   - cartridgeDir: Path to the version directory containing cartridge.json
     ///   - capGroups: Cap groups parsed from the cartridge's HELLO
-    ///     manifest at discovery time. The flat cap-URN list is
-    ///     derived from these groups when the host needs it (cap_table,
-    ///     RelayNotify); we don't carry a parallel `knownCaps` field
-    ///     that could drift.
+    ///     manifest at discovery time, advertised in RelayNotify; we
+    ///     don't carry a parallel flat cap list that could drift.
     ///   - bundleSHA256: For a bundled cartridge, the directory hash its
     ///     build's signed bundle manifest records (`DiscoveredCartridge.directory`'s
     ///     `bundleSHA256`); `nil` for an installed or dev one. When given it
@@ -1456,13 +1472,72 @@ public final class CartridgeHost: @unchecked Sendable {
         let cartridge = ManagedCartridge(
             path: path, cartridgeDir: cartridgeDir, capGroups: capGroups, bundleSHA256: bundleSHA256
         )
-        let idx = cartridges.count
         cartridges.append(cartridge)
-        for cap in cartridge.capUrns {
-            capTable.append((cap, idx))
-        }
+        refuseDuplicatesLocked()
         rebuildCapabilities()
         stateLock.unlock()
+    }
+
+    /// Leave unattached every cartridge another artifact of whose full
+    /// identity (registry, channel, id, version and directory SHA-256) is on
+    /// this host. A call is addressed to a cartridge by its identity, so two
+    /// of one identity cannot be addressed apart: each carries the attachment
+    /// error `duplicate`, naming the identity and where each is, and none of
+    /// their caps is advertised. One that is running drains its calls and is
+    /// shut down, as a retired cartridge is. A cartridge whose twin has gone
+    /// is attached again. Run after every change to the cartridges. Caller
+    /// must hold `stateLock`. (matches Rust `refuse_duplicates`)
+    private func refuseDuplicatesLocked() {
+        struct Identity: Hashable {
+            let registryURL: String?
+            let channel: String
+            let id: String
+            let version: String
+            let sha256: String
+        }
+        let identities: [Identity?] = cartridges.map { cartridge in
+            guard !cartridge.isRemoved, let record = cartridge.installedCartridgeRecord() else { return nil }
+            return Identity(
+                registryURL: record.registryURL, channel: record.channel,
+                id: record.id, version: record.version, sha256: record.sha256
+            )
+        }
+        for (idx, cartridge) in cartridges.enumerated() {
+            guard let identity = identities[idx] else { continue }
+            let twins = identities.indices.filter { identities[$0] == identity }
+            if twins.count == 1 {
+                if cartridge.isDuplicate {
+                    cartridge.attachmentError = nil
+                    cartridge.helloFailed = false
+                    cartridge.retiringSince = nil
+                }
+                continue
+            }
+            let address = cartridgeAddressText(
+                registryURL: identity.registryURL, channel: identity.channel,
+                id: identity.id, version: identity.version, sha256: identity.sha256
+            )
+            let places = twins.map { cartridgeLocationLocked($0) }
+            let message = "cartridge \(address) is on this host \(twins.count) times (\(places.joined(separator: ", "))): "
+                + "a call is addressed to a cartridge by its identity, so none of them is attached; remove all but one"
+            if !(cartridge.isDuplicate && cartridge.attachmentError?.message == message) {
+                cartridge.recordAttachmentError(kind: .duplicate, message: message)
+            }
+            cartridge.helloFailed = true
+            if cartridge.running && cartridge.retiringSince == nil {
+                cartridge.retiringSince = Date()
+            }
+        }
+    }
+
+    /// Where the cartridge at `idx` is, as a refusal names it: its version
+    /// directory, else its binary, else its attached connection. Caller must
+    /// hold `stateLock`. (matches Rust `cartridge_location`)
+    private func cartridgeLocationLocked(_ idx: Int) -> String {
+        let cartridge = cartridges[idx]
+        if !cartridge.cartridgeDir.isEmpty { return cartridge.cartridgeDir }
+        if !cartridge.path.isEmpty { return cartridge.path }
+        return "attached connection \(idx)"
     }
 
     /// Outcome of probing one cartridge directory during discovery.
@@ -1672,8 +1747,7 @@ public final class CartridgeHost: @unchecked Sendable {
                     // Clear any prior attachment error — the probe succeeded
                     // this time around. Update cap_groups so the host's
                     // RelayNotify carries them on the wire even before the
-                    // cartridge is spawned for a real REQ. The flat
-                    // cap-URN list rebuilds from these via `capUrns`.
+                    // cartridge is spawned for a real REQ.
                     cartridge.capGroups = capGroups
                     cartridge.bundleSHA256 = bundleSHA256
                     cartridge.helloFailed = false
@@ -1741,24 +1815,10 @@ public final class CartridgeHost: @unchecked Sendable {
             }
         }
 
-        // Rebuild capTable from scratch — covers new, updated, and removed
-        // cartridges. Only `.operational` cartridges contribute caps;
-        // `.discovered` / `.inspecting` / `.verifying` cartridges have
-        // capGroups == [] anyway (the host populates capGroups only on
-        // `.discovered`/`.operational` outcomes), but we filter
-        // explicitly so a future code path that pre-populates capGroups
-        // can't accidentally expose an un-verified cartridge for
-        // dispatch. Failed cartridges (helloFailed) also contribute no
-        // caps. The flat cap-URN list comes from each cartridge's
-        // `capUrns` view over its `capGroups` (the source of truth).
-        capTable.removeAll()
-        for (idx, cartridge) in cartridges.enumerated()
-            where !cartridge.isRemoved && !cartridge.helloFailed && cartridge.lifecycle == .operational
-        {
-            for cap in cartridge.capUrns {
-                capTable.append((cap, idx))
-            }
-        }
+        // An outcome above clears a twin's refusal with the rest of its
+        // record; twins still on disk are refused again, and a former twin
+        // whose other artifact left is attached.
+        refuseDuplicatesLocked()
     }
 
     /// Attach a pre-connected cartridge (already running, ready for handshake).
@@ -1813,12 +1873,10 @@ public final class CartridgeHost: @unchecked Sendable {
         stateLock.lock()
         let idx = cartridges.count
         cartridges.append(cartridge)
+        refuseDuplicatesLocked()
         // The identity check is the only request a cartridge serves before
         // its policy; it is given the policy before anything is routed.
         givePolicyLocked(idx)
-        for cap in capUrns {
-            capTable.append((cap, idx))
-        }
         rebuildCapabilities()
         let observerPid = cartridge.pid
         let observerName = (cartridge.path as NSString).lastPathComponent
@@ -1848,57 +1906,6 @@ public final class CartridgeHost: @unchecked Sendable {
         stateLock.lock()
         defer { stateLock.unlock() }
         return _capabilities
-    }
-
-    /// Find which cartridge handles a given cap URN.
-    ///
-    /// Uses exact string match first, then URN-level accepts() for semantic matching.
-    ///
-    /// - Parameter capUrn: The cap URN to look up
-    /// - Returns: Cartridge index, or nil if no cartridge handles this cap
-    public func findCartridgeForCap(_ capUrn: String) -> Int? {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return findCartridgeForCapLocked(capUrn)
-    }
-
-    /// Internal: find cartridge for cap (must hold stateLock).
-    ///
-    /// Uses `isDispatchable(candidate, request)` to find cartridges that can
-    /// legally handle the request, then ranks by specificity.
-    ///
-    /// Ranking prefers:
-    /// 1. Equivalent matches (distance 0)
-    /// 2. More specific candidates (positive distance) - refinements
-    /// 3. More generic candidates (negative distance) - fallbacks
-    private func findCartridgeForCapLocked(_ capUrn: String) -> Int? {
-        guard let requestUrn = try? CSCapUrn.fromString(capUrn) else { return nil }
-
-        let requestSpecificity = Int(requestUrn.specificity())
-        var matches: [(cartridgeIdx: Int, signedDistance: Int)] = []
-
-        for (registeredCap, cartridgeIdx) in capTable {
-            if let registeredUrn = try? CSCapUrn.fromString(registeredCap) {
-                if registeredUrn.isDispatchable(requestUrn) {
-                    let specificity = Int(registeredUrn.specificity())
-                    let signedDistance = specificity - requestSpecificity
-                    matches.append((cartridgeIdx, signedDistance))
-                }
-            }
-        }
-
-        guard !matches.isEmpty else { return nil }
-
-        // Ranking: prefer equivalent (0), then more specific (+), then more generic (-)
-        matches.sort { a, b in
-            let (_, distA) = a
-            let (_, distB) = b
-            if distA >= 0 && distB < 0 { return true }
-            if distA < 0 && distB >= 0 { return false }
-            return abs(distA) < abs(distB)
-        }
-
-        return matches.first?.cartridgeIdx
     }
 
     // MARK: - Main Run Loop
@@ -2150,7 +2157,8 @@ public final class CartridgeHost: @unchecked Sendable {
     /// Handle a frame received from the relay (engine side).
     ///
     /// All relay frames MUST have XID (assigned by RelaySwitch).
-    /// Routes incoming REQs to cartridges by cap URN, continuation frames by (XID, RID).
+    /// Delivers incoming REQs to the cartridge each names (`targetCartridgeMeta`),
+    /// continuation frames by (XID, RID).
     /// NEVER cleans up incomingRxids on terminal frames — intentionally leaked until cartridge death.
     private func handleRelayFrame(_ frame: Frame) {
         if frame.frameType != .log {
@@ -2187,50 +2195,51 @@ public final class CartridgeHost: @unchecked Sendable {
                 return
             }
 
-            // Check for target_cartridge in meta — if present, route directly
-            let targetCartridgeId: String? = frame.meta.flatMap { meta in
-                if case let .utf8String(s) = meta["target_cartridge"] {
-                    return s
+            // The switch names the cartridge every call is addressed to, by
+            // its full identity, the identity probe included; the host
+            // delivers the call there and chooses nothing of its own. A REQ
+            // naming none, or naming one in words that are not an address,
+            // did not come from a switch: it is refused and routed nowhere.
+            // The cartridge is delivered the REQ without the name.
+            var delivered = frame
+            let target: CartridgeAddress
+            do {
+                guard let named = try takeTargetCartridge(&delivered) else {
+                    throw CartridgeAddressError.invalid("names no cartridge ('\(targetCartridgeMeta)')")
                 }
-                return nil
+                target = named
+            } catch {
+                var err = Frame.err(
+                    id: frame.id, code: "PROTOCOL_VIOLATION", attributionClass: .internal,
+                    message: "request for '\(capUrn)' \(error.localizedDescription): the switch addresses every call to its cartridge"
+                )
+                err.routingId = xid
+                sendToRelay(err)
+                return
             }
 
+            // What a call naming a cartridge that cannot serve it is told
+            // (`namedRefusal`). Two artifacts of one identity are both
+            // refused (`duplicate`), so a name matches one cartridge at most.
             stateLock.lock()
-            let cartridgeIdx: Int
-            if let targetId = targetCartridgeId {
-                // Direct routing by cartridge identity
-                if let foundIdx = cartridges.firstIndex(where: {
-                    $0.installedCartridgeRecord()?.id == targetId
-                }) {
-                    if cartridges[foundIdx].helloFailed {
-                        stateLock.unlock()
-                        var err = Frame.err(id: frame.id, code: "CARTRIDGE_UNAVAILABLE", attributionClass: .environment,
-                                           message: "Cartridge '\(targetId)' failed handshake and cannot be spawned")
-                        err.routingId = xid
-                        sendToRelay(err)
-                        return
-                    }
-                    cartridgeIdx = foundIdx
-                } else {
-                    stateLock.unlock()
-                    var err = Frame.err(id: frame.id, code: "CARTRIDGE_NOT_FOUND", attributionClass: .environment,
-                                       message: "Cartridge '\(targetId)' not found on this host")
-                    err.routingId = xid
-                    sendToRelay(err)
-                    return
-                }
-            } else {
-                // Standard cap-based dispatch
-                guard let foundIdx = findCartridgeForCapLocked(capUrn) else {
-                    stateLock.unlock()
-                    var err = Frame.err(id: frame.id, code: "NO_HANDLER", attributionClass: .environment, message: "No cartridge handles cap: \(capUrn)")
-                    err.routingId = xid
-                    sendToRelay(err)
-                    return
-                }
-                cartridgeIdx = foundIdx
+            guard let cartridgeIdx = cartridges.firstIndex(where: { cartridge in
+                !cartridge.isRemoved && cartridge.installedCartridgeRecord().map { target.names($0) } == true
+            }) else {
+                stateLock.unlock()
+                var err = Frame.err(id: frame.id, code: "CARTRIDGE_NOT_FOUND", attributionClass: .environment,
+                                   message: "Cartridge '\(target)' not found on this host")
+                err.routingId = xid
+                sendToRelay(err)
+                return
             }
-            let needsSpawn = !cartridges[cartridgeIdx].running && !cartridges[cartridgeIdx].helloFailed
+            if let refusal = cartridges[cartridgeIdx].namedRefusal(target) {
+                stateLock.unlock()
+                var err = Frame.err(id: frame.id, code: refusal.code, attributionClass: .environment, message: refusal.message)
+                err.routingId = xid
+                sendToRelay(err)
+                return
+            }
+            let needsSpawn = !cartridges[cartridgeIdx].running
             stateLock.unlock()
 
             // Spawn on demand if registered but not running
@@ -2262,7 +2271,7 @@ public final class CartridgeHost: @unchecked Sendable {
             stateLock.unlock()
 
             os_log(.debug, log: Self.log, "[handleRelayFrame] REQ dispatched to cartridge %d cap=%{public}@ xid=%{public}@ rid=%{public}@", cartridgeIdx, String(describing: frame.cap), String(describing: xid), String(describing: frame.id))
-            if !cartridge.writeFrame(frame) {
+            if !cartridge.writeFrame(delivered) {
                 // Cartridge is dead — send ERR with XID and clean up
                 let deathMsg = cartridge.lastDeathMessage ?? "Cartridge exited while processing request"
                 var err = Frame.err(id: frame.id, code: "CARTRIDGE_DIED", attributionClass: .environment, message: deathMsg)
@@ -3010,16 +3019,8 @@ public final class CartridgeHost: @unchecked Sendable {
             cartridge.lastDeathMessage = nil
         }
 
-        // Rebuild capTable for on-demand respawn routing — driven by
-        // the cartridge's `capUrns` view over its (still-known) cap
-        // groups. The cartridge's manifest persists past death so
-        // on-demand spawn knows which caps to advertise.
-        capTable.removeAll { $0.1 == cartridgeIdx }
-        if !cartridge.isRemoved && !cartridge.helloFailed {
-            for cap in cartridge.capUrns {
-                capTable.append((cap, cartridgeIdx))
-            }
-        }
+        // The cartridge's cap groups persist past death, so it is still
+        // advertised and a call addressed to it spawns it again on demand.
         rebuildCapabilities()
         stateLock.unlock()
 
@@ -3537,7 +3538,6 @@ public final class CartridgeHost: @unchecked Sendable {
                 os_log(.error, log: Self.log, "[CartridgeHost] bundled cartridge refused: %{public}@", refusal)
                 stateLock.lock()
                 cartridges[idx].recordAttachmentError(kind: .misplaced, message: refusal)
-                capTable.removeAll { $0.1 == idx }
                 rebuildCapabilities()
                 stateLock.unlock()
                 throw CartridgeHostError.cartridgeRefused(refusal)
@@ -3597,7 +3597,6 @@ public final class CartridgeHost: @unchecked Sendable {
             let msg = "posix_spawn failed for \(path): \(desc)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: .entryPointMissing, message: msg)
-            capTable.removeAll { $0.1 == idx }
             rebuildCapabilities()
             stateLock.unlock()
             throw CartridgeHostError.handshakeFailed(msg)
@@ -3644,7 +3643,6 @@ public final class CartridgeHost: @unchecked Sendable {
             let msg = "HELLO failed for \(path): \(error.localizedDescription)\(stderrSaid)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: .handshakeFailed, message: msg)
-            capTable.removeAll { $0.1 == idx }
             rebuildCapabilities()
             stateLock.unlock()
 
@@ -3672,7 +3670,6 @@ public final class CartridgeHost: @unchecked Sendable {
             let msg = "Cartridge \(label) for \(path): \(extractErr)\(stderrSaid)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: kind, message: msg)
-            capTable.removeAll { $0.1 == idx }
             rebuildCapabilities()
             stateLock.unlock()
 
@@ -3695,14 +3692,13 @@ public final class CartridgeHost: @unchecked Sendable {
             let msg = "Identity verification failed for \(path): \(error.localizedDescription)\(stderrSaid)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: .identityRejected, message: msg)
-            capTable.removeAll { $0.1 == idx }
             rebuildCapabilities()
             stateLock.unlock()
 
             throw CartridgeHostError.handshakeFailed(msg)
         }
 
-        // Flatten cap-urns out of the groups for routing.
+        // The caps the lifecycle observer is told the cartridge serves.
         let capUrns = capGroups.flatMap { $0.caps.map { $0.urn } }
 
         // Update cartridge state under lock. The writer is the sole
@@ -3731,11 +3727,9 @@ public final class CartridgeHost: @unchecked Sendable {
         // writer is ordered, so the policy precedes it.
         givePolicyLocked(idx)
 
-        // Update capTable with actual caps from manifest
-        capTable.removeAll { $0.1 == idx }
-        for cap in capUrns {
-            capTable.append((cap, idx))
-        }
+        // The started process's directory is hashed afresh, so its identity
+        // is held against the others' again.
+        refuseDuplicatesLocked()
         rebuildCapabilities()
         // Capture observer payload while we still hold the lock so the
         // values match the running=true state above. Fire the callback
@@ -3925,6 +3919,17 @@ public final class CartridgeHost: @unchecked Sendable {
         stateLock.lock()
         defer { stateLock.unlock() }
         return buildInstalledCartridgeRecordsLocked()
+    }
+
+    /// The address of the cartridge at `idx`, as a switch names it in a REQ,
+    /// for tests that play the switch. (matches Rust `cartridge_address`)
+    internal func cartridgeAddressForTest(_ idx: Int) throws -> CartridgeAddress {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard let record = cartridges[idx].installedCartridgeRecord() else {
+            preconditionFailure("an attached or registered cartridge has an identity")
+        }
+        return try CartridgeAddress.of(record)
     }
 
     /// Test-only inspection of the per-session outbound writer.

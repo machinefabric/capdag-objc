@@ -352,6 +352,17 @@ public struct InProcessHostIdentity {
         self.sha256 = sha256
     }
 
+    /// Whether `target` names this host: an in-process host is one
+    /// cartridge, addressed by this identity.
+    /// (matches Rust `InProcessHostIdentity::address`)
+    public func isAddressed(by target: CartridgeAddress) -> Bool {
+        target.registryURL == registryURL
+            && target.channel.asString == channel
+            && target.id == id
+            && target.version == version
+            && target.sha256 == sha256
+    }
+
     /// Identity values for unit/integration tests. Carries a
     /// fixed-bytes sha256 so engine-side non-empty-hash assertions
     /// pass; tests that need to distinguish multiple in-process
@@ -593,6 +604,38 @@ public final class InProcessCartridgeHost {
                         id: rid, code: "INVALID_REQUEST", attributionClass: .internal,
                         message: "REQ cap '\(capUrn)' is no cap URN: \(error.localizedDescription)"
                     )
+                    err.routingId = xid
+                    writeContinuation.yield(err)
+                    continue
+                }
+
+                // The switch addresses every call to a cartridge, the
+                // identity probe included; this host is one, and serves only
+                // calls addressed to it. A REQ naming none, or naming one in
+                // words that are no address, did not come from a switch.
+                var addressed = frame
+                let refusal: (code: String, attributionClass: AttributionClass, message: String)?
+                do {
+                    if let target = try takeTargetCartridge(&addressed) {
+                        if identity.isAddressed(by: target) {
+                            refusal = nil
+                        } else {
+                            refusal = ("CARTRIDGE_NOT_FOUND", .environment, "Cartridge '\(target)' not found on this host")
+                        }
+                    } else {
+                        refusal = (
+                            "PROTOCOL_VIOLATION", .internal,
+                            "request for '\(capUrn)' names no cartridge ('\(targetCartridgeMeta)'): the switch addresses every call to its cartridge"
+                        )
+                    }
+                } catch {
+                    refusal = (
+                        "PROTOCOL_VIOLATION", .internal,
+                        "request for '\(capUrn)' \(error.localizedDescription): the switch addresses every call to its cartridge"
+                    )
+                }
+                if let refusal {
+                    var err = Frame.err(id: rid, code: refusal.code, attributionClass: refusal.attributionClass, message: refusal.message)
                     err.routingId = xid
                     writeContinuation.yield(err)
                     continue

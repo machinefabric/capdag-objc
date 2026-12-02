@@ -834,14 +834,16 @@ final class ProtocolSwitchTests: XCTestCase {
         // destination 0, and the cancel path WRITES a Cancel frame to that
         // destination (the reference test likewise runs against an attached
         // cartridge host). Init BLOCKS reading each master's initial
-        // RelayNotify, so the mock master must send it up front (empty caps
-        // → no identity probe). The far ends stay alive until shutdown so
-        // the Cancel write lands instead of failing.
+        // RelayNotify and probing its attached cartridge, so the mock master
+        // sends it up front and answers the probe. The far ends stay alive
+        // until shutdown so the Cancel write lands instead of failing.
         let pair1 = FileHandle.socketPair() // switch reads, master writes
         let pair2 = FileHandle.socketPair() // master reads, switch writes
         DispatchQueue.global().async {
+            let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [], limits: Limits())
+            try! self.handleIdentityVerification(reader: reader, writer: writer)
         }
         let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
         defer {
@@ -908,20 +910,25 @@ final class ProtocolSwitchTests: XCTestCase {
         let bMayRenotify = DispatchSemaphore(value: 0)
 
         // Init BLOCKS reading each master's initial RelayNotify, so BOTH
-        // masters must notify up front. Empty caps → no identity probe →
-        // the masters stay healthy and their limits count.
+        // masters must notify up front and answer the identity probe of
+        // their attached cartridge, so they stay healthy and their limits
+        // count.
         // Master A proposes the DEFAULT limits.
         DispatchQueue.global().async {
+            let reader = FrameReader(handle: pairA2.read, limits: Limits())
             let writer = FrameWriter(handle: pairA1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [], limits: Limits())
+            try! self.handleIdentityVerification(reader: reader, writer: writer)
             aNotified.signal()
         }
         // Master B first proposes the default too, then — once released —
         // RENEGOTIATES down to initialCredit=8 via a RelayNotify update
         // (the same wire path a live host uses to republish its limits).
         DispatchQueue.global().async {
+            let reader = FrameReader(handle: pairB2.read, limits: Limits())
             let writer = FrameWriter(handle: pairB1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [], limits: Limits())
+            try! self.handleIdentityVerification(reader: reader, writer: writer)
             bMayRenotify.wait()
             var low = Limits()
             low.initialCredit = 8
