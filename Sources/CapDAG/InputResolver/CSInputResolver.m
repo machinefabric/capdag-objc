@@ -19,6 +19,8 @@ NSString * const CSInputResolverExtensionKey = @"CSInputResolverExtension";
 NSString * const CSInputResolverFirstKindKey = @"CSInputResolverFirstKind";
 NSString * const CSInputResolverSecondKindKey = @"CSInputResolverSecondKind";
 NSString * const CSInputResolverProvenKey = @"CSInputResolverProven";
+NSString * const CSInputResolverKindsKey = @"CSInputResolverKinds";
+NSString * const CSInputResolverJoinKey = @"CSInputResolverJoin";
 
 #pragma mark - CSResolvedFile Implementation
 
