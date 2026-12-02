@@ -55,11 +55,40 @@ private func manifest(_ caps: [CapDefinition]) -> Manifest {
     )
 }
 
-/// The outputs of `capUrn` on streams that record every frame they send.
-private func recordedOutputs(_ capUrn: String, _ manifest: Manifest?) throws -> (ResponseOutputs, RecordingFrameSender) {
+/// A manifest whose caps besides identity are `capUrns`, each taking its
+/// `in=` and declaring its `out=` as one required value (no output when
+/// `out=` is void).
+func defined(_ capUrns: String...) -> Manifest {
+    let void = try! CSMediaUrn.fromString("media:void")
+    let caps: [CapDefinition] = capUrns.enumerated().map { i, capUrn in
+        let urn = try! CSCapUrn.fromString(capUrn)
+        let input = urn.getInSpec()
+        let out = urn.getOutSpec()
+        let args = (try! CSMediaUrn.fromString(input)).isEquivalent(to: void)
+            ? [] : [CapArg(mediaUrn: input, name: "input", required: true, sources: [.stdin(input)])]
+        let outputs = (try! CSMediaUrn.fromString(out)).isEquivalent(to: void)
+            ? [] : [CapOutput(mediaUrn: out, name: "output", outputDescription: "What it makes")]
+        return CapDefinition(urn: capUrn, title: "Defined \(i)", aliases: ["defined-\(i)"], args: args, outputs: outputs)
+    }
+    return Manifest(
+        name: "Defined",
+        version: "1.0.0",
+        channel: "release",
+        registryURL: nil,
+        description: "Test",
+        capGroups: [CapGroup(name: "default", caps: [identityCapDefinition()] + caps)]
+    )
+}
+
+/// The outputs of `capUrn`, served with the definition the runtime serves it
+/// with for `manifest`, on streams that record every frame they send.
+private func recordedOutputs(_ capUrn: String, _ manifest: Manifest) throws -> (ResponseOutputs, RecordingFrameSender) {
     let sender = RecordingFrameSender()
     let rid = MessageId.newUUID()
-    let outputs = try ResponseOutputs.forCap(capUrn, manifest: manifest) { label in
+    guard let definition = definitionFor(manifest, try CSCapUrn.fromString(capUrn)) else {
+        throw CartridgeRuntimeError.handlerError("'\(capUrn)' has no definition to be served with")
+    }
+    let outputs = try ResponseOutputs.forCap(capUrn, definition: definition, implementation: manifest.name) { label in
         Bifaci.OutputStream(
             sender: sender,
             streamId: UUID().uuidString,
@@ -180,7 +209,7 @@ final class ResponseOutputsTests: XCTestCase {
         }
 
         // Inside the declared output: the stream opens with the stated label.
-        var (outputs, sender) = try recordedOutputs(save, nil)
+        var (outputs, sender) = try recordedOutputs(save, defined(save))
         try outputs.main.stream.label(listOfRecords)
         try outputs.main.stream.start(isSequence: false)
         XCTAssertEqual(starts(sender)[0].label, listOfRecords.toString())
@@ -189,12 +218,12 @@ final class ResponseOutputsTests: XCTestCase {
         XCTAssertTrue(after.contains("before the stream starts") && after.contains(listOfRecords.toString()), after)
 
         // Unstated, the stream opens with its default: the declared output.
-        (outputs, sender) = try recordedOutputs(save, nil)
+        (outputs, sender) = try recordedOutputs(save, defined(save))
         try outputs.main.stream.start(isSequence: false)
         XCTAssertEqual(starts(sender)[0].label, declaredOut)
 
         // Outside the declared output: refused, naming both, and nothing sent.
-        (outputs, sender) = try recordedOutputs(save, nil)
+        (outputs, sender) = try recordedOutputs(save, defined(save))
         let outside = refusal(outputs.main.stream, yaml)
         XCTAssertTrue(outside.contains(yaml.toString()) && outside.contains(declaredOut), outside)
         // A tag the declared output does not say, read complete, is outside it.
@@ -204,7 +233,7 @@ final class ResponseOutputsTests: XCTestCase {
 
         // The main output of an effect=none cap is what it was sent.
         let tidy = "cap:effect=none;in=\"media:enc=utf8;fmt=json\";tidy;out=\"media:enc=utf8;fmt=json\""
-        (outputs, _) = try recordedOutputs(tidy, nil)
+        (outputs, _) = try recordedOutputs(tidy, defined(tidy))
         let fixed = refusal(outputs.main.stream, listOfRecords)
         XCTAssertTrue(fixed.contains("fixed by its input"), fixed)
         let json = try CSMediaUrn.fromString("media:enc=utf8;fmt=json").toString()
@@ -298,6 +327,80 @@ final class ResponseOutputsTests: XCTestCase {
         }
     }
 
+    /// A manifest of identity and `caps`, named `name`.
+    private func inspectorManifest(_ name: String, _ caps: [CapDefinition]) -> Manifest {
+        Manifest(
+            name: name,
+            version: "1.0.0",
+            channel: "release",
+            registryURL: nil,
+            description: "Test",
+            capGroups: [CapGroup(name: "default", caps: [identityCapDefinition()] + caps)]
+        )
+    }
+
+    // TEST7358: a cartridge that inspects no file answers adapter selection
+    // with no claim: the runtime serves the cap with its own definition, whose
+    // output is optional, whether or not the manifest declares it, and its
+    // default handler drains the content it is given and ends the request with
+    // END and no stream, never ERR. A manifest that declares the cap as the
+    // library defines it is served the same way.
+    func test7358_theDefaultAdapterSelectionEndsWithNoStream() throws {
+        for (how, manifest) in [
+            ("left out of", inspectorManifest("Plain", [])),
+            ("declared by", inspectorManifest("Plain", [adapterSelectionCapDefinition()])),
+        ] {
+            let runtime = CartridgeRuntime(manifest: try JSONEncoder().encode(manifest))
+            XCTAssertNotNil(try runtime.findHandler(capUrn: CSCapAdapterSelection),
+                "with the cap \(how) the manifest, the runtime serves adapter selection")
+            let (outputs, sender) = try recordedOutputs(CSCapAdapterSelection, manifest)
+            try dispatchOp(op: AnyOp(AdapterSelectionOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
+            XCTAssertTrue(sender.snapshot().isEmpty, "with the cap \(how) the manifest, no claim opens no stream")
+        }
+    }
+
+    // TEST7359: a manifest that declares one of the runtime's built-in caps
+    // with another output contract than the runtime serves it with is refused
+    // when the runtime is made, naming the cartridge, the cap and the output:
+    // adapter selection declared with its output required. (The runtime's
+    // initializer stops on the refusal this states; a test cannot survive
+    // that stop, so it reads the refusal itself.)
+    func test7359_aBuiltInCapDeclaredWithAnotherOutputContractIsRefused() {
+        let own = adapterSelectionCapDefinition()
+        let required = CapDefinition(
+            urn: own.urn,
+            title: own.title,
+            aliases: own.aliases,
+            capDescription: own.capDescription,
+            args: own.args,
+            outputs: own.outputs.map {
+                CapOutput(mediaUrn: $0.mediaUrn, name: $0.name, outputDescription: $0.outputDescription, optional: false)
+            }
+        )
+        XCTAssertEqual(
+            builtInContractError(inspectorManifest("Inspector", [required])),
+            "the manifest of 'Inspector' declares the runtime's cap '\(own.urn)' with the output 'output' "
+                + "(media:adapter-selection;enc=utf8;fmt=json;record), required as one value, where the runtime serves it as "
+                + "'output' (media:adapter-selection;enc=utf8;fmt=json;record), optional as one value; the runtime serves it "
+                + "with its own definition"
+        )
+        XCTAssertNil(builtInContractError(inspectorManifest("Inspector", [own])), "the library's own definition is kept")
+    }
+
+    // TEST7360: every cap the runtime serves has a definition, the manifest's
+    // or the runtime's own: a handler registered for a cap with neither is
+    // never chosen, so a request for that cap has no handler (a REQ for it is
+    // answered NO_HANDLER). Declared in the manifest, the same cap is served.
+    func test7360_aHandlerForACapWithNoDefinitionIsNeverChosen() throws {
+        let shout = "cap:in=\"media:enc=utf8\";shout;out=\"media:enc=utf8;shouted\""
+        let undeclared = CartridgeRuntime(manifest: try JSONEncoder().encode(inspectorManifest("Plain", [])))
+        undeclared.register_op_type(capUrn: shout, make: SilentOp.init)
+        XCTAssertNil(try undeclared.findHandler(capUrn: shout), "a handler for a cap the manifest does not define is never chosen")
+        let declared = CartridgeRuntime(manifest: try JSONEncoder().encode(defined(shout)))
+        declared.register_op_type(capUrn: shout, make: SilentOp.init)
+        XCTAssertNotNil(try declared.findHandler(capUrn: shout), "the cap the manifest defines is served")
+    }
+
     // TEST7370: what the runtime does for an output the handler did not write
     // to, once it has returned OK. A required single value fails the request,
     // HANDLER_ERROR, class internal, naming the cartridge, the output and the
@@ -380,9 +483,8 @@ final class ResponseOutputsTests: XCTestCase {
     // required sequence and not the required single value fails, and what it
     // wrote is left open — the request ends with ERR. A handler that failed
     // gets nothing sent on its behalf. A cap whose `out=` is void has no
-    // output; one served without a definition answers on the one output its
-    // URN states, a single value it must write; a main output declared a
-    // sequence is sent empty; one declared optional is not sent.
+    // output; a main output declared a sequence is sent empty; one declared
+    // optional is not sent.
     func test12720_unwrittenOutputsWhenTheHandlerReturns() throws {
         let cap = regressCap()
         let regressManifest = manifest([cap])
@@ -408,7 +510,8 @@ final class ResponseOutputsTests: XCTestCase {
         XCTAssertFalse(sender.snapshot().contains { $0.frameType == .streamEnd })
 
         // A cap whose `out=` is void has no output: nothing is opened for it.
-        (outputs, sender) = try recordedOutputs("cap:in=\"media:enc=utf8\";sink;out=media:void", nil)
+        let sink = "cap:in=\"media:enc=utf8\";sink;out=media:void"
+        (outputs, sender) = try recordedOutputs(sink, defined(sink))
         try dispatchOp(op: AnyOp(SilentOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
         XCTAssertTrue(sender.snapshot().isEmpty)
 
@@ -416,29 +519,13 @@ final class ResponseOutputsTests: XCTestCase {
         // name: a cap that passes its input through labels the stream with the
         // input's type and names no output.
         let pass = "cap:effect=none;in=\"media:enc=utf8;line\";out=\"media:enc=utf8\";pass"
-        (outputs, sender) = try recordedOutputs(pass, nil)
+        (outputs, sender) = try recordedOutputs(pass, defined(pass))
         try dispatchOp(op: AnyOp(MainOnlyOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
         sent = starts(sender)
         XCTAssertEqual(sent.count, 1)
         XCTAssertNil(sent.first?.output, "the main output's stream names no output")
         XCTAssertEqual(sent.first?.label, try deriveResponseMedia(capUrn: pass))
         XCTAssertNotEqual(sent.first?.label, "media:enc=utf8", "the label is the input's type")
-
-        // A cap served without a definition answers on the one output its URN
-        // states: a single value, which a handler that wrote nothing did not
-        // give, named by its URN for want of a name.
-        let count = "cap:in=\"media:enc=utf8\";count;out=\"media:integer\""
-        (outputs, sender) = try recordedOutputs(count, nil)
-        try dispatchOp(op: AnyOp(MainOnlyOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())
-        sent = starts(sender)
-        XCTAssertEqual(sent.count, 1)
-        XCTAssertNil(sent.first?.output)
-        XCTAssertEqual(sent.first?.label, "media:integer")
-        (outputs, sender) = try recordedOutputs(count, nil)
-        XCTAssertThrowsError(try dispatchOp(op: AnyOp(SilentOp()), input: emptyInput(), outputs: outputs, peer: NoPeerInvoker(), network: fullNetwork())) { error in
-            XCTAssertTrue(handlerMessage(error).contains("'media:integer'"), "\(error)")
-        }
-        XCTAssertTrue(sender.snapshot().isEmpty)
 
         // A cap of one text input and the one output `declare` makes.
         func oneOutput(_ urn: String, _ name: String, _ declare: (String) -> CapOutput) throws -> (CapDefinition, Manifest) {

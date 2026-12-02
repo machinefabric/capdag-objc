@@ -3244,7 +3244,7 @@ struct ResponseOutputPlan: Sendable {
         /// The output it names: nil for the main output.
         let names: String?
         /// What a failure names the output by: its declared name, or its
-        /// media URN for a cap served without a definition.
+        /// media URN for the void `out=` of a cap that declares no output.
         let name: String
         /// Whether the cap requires this output. When the handler returns
         /// without writing to it, a required sequence is sent empty (a
@@ -3264,16 +3264,19 @@ struct ResponseOutputPlan: Sendable {
     let main: Output
     let others: [Output]
 
-    /// The outputs of `capUrn` as `manifest` defines it.
+    /// The outputs of `capUrn` as `definition` declares them: the definition
+    /// the runtime serves the request's cap with (`definitionFor`), the
+    /// runtime's own for its built-in caps and the manifest's for every other.
+    /// `implementation` is what a failure names the cartridge by.
     ///
     /// The main output's default label is the one the cap URN's effect derives
     /// (`deriveResponseMedia`) and it names no output; another output's is its
     /// own media URN, or the cap's declared input when it carries the input,
     /// and it names itself. Each holds what its handler states of it to its
-    /// `LabelRule`. A cap served without a definition in the manifest (a
-    /// built-in the cartridge did not advertise) answers on the one output its
-    /// URN states.
-    static func forCap(_ capUrn: String, manifest: Manifest?) throws -> ResponseOutputPlan {
+    /// `LabelRule`. A cap whose `out=` is void has no output: its main stream
+    /// exists for progress and logs, and is never opened on the handler's
+    /// behalf.
+    static func forCap(_ capUrn: String, definition: CapDefinition, implementation: String) throws -> ResponseOutputPlan {
         let cap: CSCapUrn
         do {
             cap = try CSCapUrn.fromString(capUrn)
@@ -3288,30 +3291,39 @@ struct ResponseOutputPlan: Sendable {
                     "cap '\(capUrn)' declares an output that is not a media URN ('\(urn)'): \(error.localizedDescription)")
             }
         }
-        let definition = manifest?.allCaps().first { candidate in
-            guard let candidateUrn = try? CSCapUrn.fromString(candidate.urn) else { return false }
-            return candidateUrn.isEquivalent(cap)
-        }
-        let declaredMain = definition?.mainOutput()
+        let declaredMain = definition.mainOutput()
         let outSpec = cap.getOutSpec()
         let outIsVoid = try parse(outSpec).isEquivalent(to: try parse("media:void"))
 
-        let mainUrn = declaredMain?.mediaUrn ?? outSpec
-        _ = try parse(mainUrn)
-        let main = Output(
-            urn: mainUrn,
-            label: try deriveResponseMedia(capUrn: capUrn),
-            rule: LabelRule.forMainOutput(cap),
-            names: nil,
-            name: declaredMain?.name ?? mainUrn,
-            // A cap whose `out=` is void has no output: its stream exists for
-            // progress and logs, and is never opened on the handler's behalf.
-            required: !outIsVoid && !(declaredMain?.optional ?? false),
-            isSequence: declaredMain?.isSequence ?? false
-        )
+        let main: Output
+        if let declaredMain {
+            _ = try parse(declaredMain.mediaUrn)
+            main = Output(
+                urn: declaredMain.mediaUrn,
+                label: try deriveResponseMedia(capUrn: capUrn),
+                rule: LabelRule.forMainOutput(cap),
+                names: nil,
+                name: declaredMain.name,
+                required: !declaredMain.optional,
+                isSequence: declaredMain.isSequence
+            )
+        } else if outIsVoid {
+            main = Output(
+                urn: outSpec,
+                label: try deriveResponseMedia(capUrn: capUrn),
+                rule: LabelRule.forMainOutput(cap),
+                names: nil,
+                name: outSpec,
+                required: false,
+                isSequence: false
+            )
+        } else {
+            throw CartridgeRuntimeError.handlerError(
+                "the definition of cap '\(definition.urn)' declares no output for its out= '\(outSpec)'")
+        }
 
         var others: [Output] = []
-        for output in definition?.outputs ?? [] {
+        for output in definition.outputs {
             if let declaredMain, declaredMain.mediaUrn == output.mediaUrn { continue }
             _ = try parse(output.mediaUrn)
             let carriesInput = output.carries == .input
@@ -3325,7 +3337,7 @@ struct ResponseOutputPlan: Sendable {
                 isSequence: output.isSequence
             ))
         }
-        return ResponseOutputPlan(capUrn: capUrn, implementation: manifest?.name ?? "the cartridge", main: main, others: others)
+        return ResponseOutputPlan(capUrn: capUrn, implementation: implementation, main: main, others: others)
     }
 
     /// The outputs with a stream each: `open` builds one stream from the label
@@ -3380,10 +3392,10 @@ final class ResponseOutputs: @unchecked Sendable {
         self.others = others
     }
 
-    /// The outputs of `capUrn` as `manifest` defines it, each on the stream
-    /// `open` builds from its label.
-    static func forCap(_ capUrn: String, manifest: Manifest?, open: (String) -> OutputStream) throws -> ResponseOutputs {
-        try ResponseOutputPlan.forCap(capUrn, manifest: manifest).open(open)
+    /// The outputs of `capUrn` as `definition` declares them, each on the
+    /// stream `open` builds from its label.
+    static func forCap(_ capUrn: String, definition: CapDefinition, implementation: String, open: (String) -> OutputStream) throws -> ResponseOutputs {
+        try ResponseOutputPlan.forCap(capUrn, definition: definition, implementation: implementation).open(open)
     }
 
     /// One undeclared output on a stream built elsewhere: what a request has
@@ -3475,15 +3487,17 @@ public struct DiscardOp: Op, Sendable {
     }
 }
 
-/// Default adapter selection handler — returns empty END (no match).
+/// Default adapter selection handler — claims nothing, and ends with an empty
+/// END.
 ///
 /// This is the standard default for cartridges that do not inspect file content.
 /// Cartridges that provide content inspection override this by registering their
 /// own handler for CSCapAdapterSelection.
 ///
-/// The empty END frame (exit code 0, no stream output) is the ONLY valid "no match"
-/// response. The orchestrator treats any stream output that isn't valid
-/// {"media_urns": [...]} as a runtime error.
+/// The cap's output is optional, and an empty END (the output not fired) is the
+/// one way to say "no claim". An answer that fires names at least one claim: a
+/// stream with no body, `{"media_urns": []}`, or anything that is not
+/// `{"media_urns": [...]}` holding strings is an error to the host.
 public struct AdapterSelectionOp: Op, Sendable {
     public typealias Output = Void
     public init() {}
@@ -3497,10 +3511,11 @@ public struct AdapterSelectionOp: Op, Sendable {
                 _ = try chunkResult.get()
             }
         }
-        // Return without starting output — produces empty END frame
+        // No claim: the optional output does not fire, and the request ends
+        // with an empty END.
     }
     public func metadata() -> OpMetadata {
-        OpMetadata.builder("AdapterSelectionOp").description("Default adapter selection — returns empty END (no match)").build()
+        OpMetadata.builder("AdapterSelectionOp").description("Default adapter selection — claims nothing, ending with an empty END").build()
     }
 }
 
@@ -4108,6 +4123,133 @@ public func identityCapDefinition() -> CapDefinition {
             CapOutput(mediaUrn: "media:", name: "output", outputDescription: "The input data, unchanged")
         ]
     )
+}
+
+/// The canonical discard cap definition: the terminal morphism, which accepts
+/// any input and declares no output (`out=media:void`, RULE21).
+public func discardCapDefinition() -> CapDefinition {
+    CapDefinition(
+        urn: CSCapDiscard as String,
+        title: "Discard",
+        aliases: ["discard"],
+        capDescription:
+            "The terminal morphism. Accepts any input and produces void output. Standard but not mandatory.",
+        args: [
+            CapArg(
+                mediaUrn: "media:",
+                name: "input",
+                required: true,
+                sources: [.stdin("media:")]
+            )
+        ],
+        outputs: []
+    )
+}
+
+/// The canonical adapter-selection cap definition. It takes any file content
+/// (`media:`) and answers a JSON record whose `media_urns` lists the media
+/// URNs the cartridge claims the file is, at least one. The output is
+/// optional: a cartridge with nothing to claim gives no answer, and the
+/// request ends with an empty END. The runtime serves the cap with this
+/// definition whether or not a cartridge's manifest declares it.
+public func adapterSelectionCapDefinition() -> CapDefinition {
+    CapDefinition(
+        urn: CSCapAdapterSelection as String,
+        title: "Adapter Selection",
+        aliases: ["adapter-selection"],
+        capDescription:
+            "Content inspection adapter. Inspects file content and answers the media URNs it claims the file is; with no claim it gives no answer, and its output does not fire.",
+        args: [
+            CapArg(
+                mediaUrn: "media:",
+                name: "input",
+                required: true,
+                sources: [.stdin("media:")]
+            )
+        ],
+        outputs: [
+            CapOutput(
+                mediaUrn: CSMediaAdapterSelection as String,
+                name: "output",
+                outputDescription:
+                    "JSON object whose media_urns array names the kinds the file is claimed as, at least one; absent when the cartridge claims nothing",
+                optional: true
+            )
+        ]
+    )
+}
+
+/// The definitions of the caps the runtime serves itself — identity, discard
+/// and adapter selection — which it holds whether or not a manifest declares
+/// them.
+let runtimeDefinitions: [CapDefinition] = [
+    identityCapDefinition(),
+    discardCapDefinition(),
+    adapterSelectionCapDefinition(),
+]
+
+/// The definition `cap` is served with: the runtime's own for one of its
+/// built-in caps, else the manifest's. nil for a cap with neither, which no
+/// handler serves.
+func definitionFor(_ manifest: Manifest?, _ cap: CSCapUrn) -> CapDefinition? {
+    func serves(_ definition: CapDefinition) -> Bool {
+        guard let urn = try? CSCapUrn.fromString(definition.urn) else { return false }
+        return urn.isEquivalent(cap)
+    }
+    if let own = runtimeDefinitions.first(where: serves) { return own }
+    return manifest?.allCaps().first(where: serves)
+}
+
+/// What a failure names the cartridge by: its manifest's name.
+func implementationName(_ manifest: Manifest?) -> String {
+    manifest?.name ?? "the cartridge"
+}
+
+/// An output's contract, as a person reads it.
+func outputContract(_ output: CapOutput) -> String {
+    "'\(output.name)' (\(output.mediaUrn)), \(output.optional ? "optional" : "required") "
+        + "\(output.isSequence ? "as a sequence" : "as one value")"
+        + (output.carries == .input ? ", carrying the input" : "")
+}
+
+/// Why `declared`, a manifest's definition of one of the runtime's built-in
+/// caps, does not have the output contract of `own`, the runtime's: nil when
+/// it does.
+func anotherOutputContract(own: CapDefinition, declared: CapDefinition) -> String? {
+    func sameUrn(_ a: String, _ b: String) -> Bool {
+        guard let left = try? CSMediaUrn.fromString(a), let right = try? CSMediaUrn.fromString(b) else { return false }
+        return left.isEquivalent(to: right)
+    }
+    for output in own.outputs {
+        guard let found = declared.outputs.first(where: { sameUrn($0.mediaUrn, output.mediaUrn) }) else {
+            return "without the output \(outputContract(output))"
+        }
+        if found.optional != output.optional || found.isSequence != output.isSequence || found.carries != output.carries {
+            return "with the output \(outputContract(found)), where the runtime serves it as \(outputContract(output))"
+        }
+    }
+    if let extra = declared.outputs.first(where: { candidate in !own.outputs.contains { sameUrn($0.mediaUrn, candidate.mediaUrn) } }) {
+        return "with the output \(outputContract(extra)), which the runtime's definition does not have"
+    }
+    return nil
+}
+
+/// Why a manifest is refused for declaring one of the runtime's built-in caps
+/// with another output contract than the runtime serves it with, naming the
+/// cap and the output; nil when it declares none so. The runtime refuses such
+/// a manifest when it is made.
+func builtInContractError(_ manifest: Manifest) -> String? {
+    for own in runtimeDefinitions {
+        guard let ownUrn = try? CSCapUrn.fromString(own.urn) else { continue }
+        for declared in manifest.allCaps() {
+            guard let declaredUrn = try? CSCapUrn.fromString(declared.urn), declaredUrn.isEquivalent(ownUrn) else { continue }
+            if let why = anotherOutputContract(own: own, declared: declared) {
+                return "the manifest of '\(manifest.name)' declares the runtime's cap '\(own.urn)' \(why); "
+                    + "the runtime serves it with its own definition"
+            }
+        }
+    }
+    return nil
 }
 
 /// What a cap produces. Mirrors the reference `capdag::cap::definition::CapOutput`
@@ -5167,6 +5309,9 @@ public final class CartridgeRuntime: @unchecked Sendable {
             if let ruleError = definitionRuleError(manifest) {
                 preconditionFailure("Manifest validation failed - \(ruleError)")
             }
+            if let contractError = builtInContractError(parsed) {
+                preconditionFailure(contractError)
+            }
         }
 
         // Auto-register standard capability handlers
@@ -5182,8 +5327,10 @@ public final class CartridgeRuntime: @unchecked Sendable {
         self.init(manifest: data)
     }
 
-    /// Auto-register standard capability handlers.
-    /// Called during initialization to provide mandatory and optional standard caps.
+    /// Register the runtime's handlers for its built-in caps: identity,
+    /// discard and adapter selection, each served with the library's own
+    /// definition (`runtimeDefinitions`) whether or not the manifest declares
+    /// it. Cartridge authors can override any of them after construction.
     private func autoRegisterStandardCaps() {
         // CAP_IDENTITY: "cap:effect=none" (mandatory)
         if !hasStandardHandler(CSCapIdentity) {
@@ -5267,15 +5414,19 @@ public final class CartridgeRuntime: @unchecked Sendable {
     ///
     /// The proved ranking chooses (`CSCapUrn.selectFromCandidates`) among the
     /// registered caps that serve the request; of handlers that rank alike,
-    /// the first registered serves. Throws when `capUrn` does not parse.
-    /// (matches Rust find_handler_with_pattern)
+    /// the first registered serves. Only a cap with a definition is served —
+    /// the runtime's own for its built-in caps, the manifest's for every other
+    /// (`definitionFor`): a handler registered for a cap with neither is never
+    /// chosen, and a request only it would serve has no handler. Throws when
+    /// `capUrn` does not parse. (matches Rust find_handler_with_pattern)
     func findHandlerWithPattern(capUrn: String) throws -> (factory: OpFactory, pattern: String)? {
         let request = try CSCapUrn.fromString(capUrn)
         handlersLock.lock()
         defer { handlersLock.unlock() }
-        let i = CSCapUrn.selectFromCandidates(handlers.map { $0.cap }, forRequest: request)
+        let served = handlers.filter { definitionFor(parsedManifest, $0.cap) != nil }
+        let i = CSCapUrn.selectFromCandidates(served.map { $0.cap }, forRequest: request)
         guard i != NSNotFound else { return nil }
-        return (handlers[Int(i)].factory, handlers[Int(i)].cap.toString())
+        return (served[Int(i)].factory, served[Int(i)].cap.toString())
     }
 
     // MARK: - Main Run Loop
@@ -5508,7 +5659,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
         // surface for the same contract, not a wildcard-labeled side channel.
         let cliSender = CliFrameSender()
         var cliStreams = 0
-        let outputs = try ResponseOutputs.forCap(cap.urn, manifest: parsedManifest) { label in
+        let outputs = try ResponseOutputs.forCap(cap.urn, definition: cap, implementation: implementationName(parsedManifest)) { label in
             cliStreams += 1
             return OutputStream(
                 sender: cliSender,
@@ -6237,7 +6388,15 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 // it is registered — never falls back).
                 let outputPlan: ResponseOutputPlan
                 do {
-                    outputPlan = try ResponseOutputPlan.forCap(capUrn, manifest: self.parsedManifest)
+                    // The handler was chosen for a cap with a definition
+                    // (findHandlerWithPattern): the one its outputs are
+                    // made from.
+                    guard let chosen = try? CSCapUrn.fromString(pattern),
+                          let definition = definitionFor(self.parsedManifest, chosen) else {
+                        fatalError("BUG: a handler was chosen for '\(pattern)', which has no definition")
+                    }
+                    outputPlan = try ResponseOutputPlan.forCap(
+                        capUrn, definition: definition, implementation: implementationName(self.parsedManifest))
                 } catch {
                     CartridgeLog.error("response media derivation FAILED: cap='\(capUrn)' rid=\(frame.id) error=\(error)")
                     var err = Frame.err(

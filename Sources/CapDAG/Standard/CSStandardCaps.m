@@ -28,8 +28,10 @@ NSString * const CSCapDiscard = @"cap:out=media:void";
 
 /**
  * Adapter selection capability — content inspection for file type detection.
- * Standard, NOT mandatory. Every cartridge gets a default implementation that
- * returns empty END (no match). Cartridges that inspect file content override
- * this with a handler that returns {"media_urns": [...]}.
+ * Standard, NOT mandatory. Its output is optional: a cartridge with nothing to
+ * claim gives no answer. Every cartridge gets a default implementation that
+ * ends with an empty END (no claim). Cartridges that inspect file content
+ * override it with a handler that answers {"media_urns": [...]}, naming at
+ * least one claim, when it has one.
  */
 NSString * const CSCapAdapterSelection = @"cap:in=\"media:\";out=\"media:adapter-selection;enc=utf8;fmt=json;record\"";

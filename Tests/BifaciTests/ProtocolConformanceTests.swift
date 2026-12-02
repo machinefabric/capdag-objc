@@ -515,7 +515,7 @@ final class ProtocolConformanceTests: XCTestCase {
             ticket: 0,
             routingId: nil,
             requestId: .newUUID(),
-            outputs: try! ResponseOutputPlan.forCap(CSCapIdentity, manifest: nil),
+            outputs: try! ResponseOutputPlan.forCap(CSCapIdentity, definition: identityCapDefinition(), implementation: "the cartridge"),
             frames: BlockingQueue<Frame>()
         )
     }

@@ -738,7 +738,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
 
     // TEST293: Test CartridgeRuntime Op registration and lookup by exact and non-existent cap URN
     func test293_cartridgeRuntimeHandlerRegistration() throws {
-        let runtime = CartridgeRuntime(manifest: CborRuntimeTests.testManifestData)
+        let runtime = CartridgeRuntime(manifest: CborRuntimeTests.makeManifest(name: "TestCartridge", caps: ["cap:transform"]))
 
         runtime.register_op_type(capUrn: CSCapIdentity, make: EchoAllBytesOp.init)
         runtime.register_op_type(capUrn: "cap:transform", make: TransformOp.init)

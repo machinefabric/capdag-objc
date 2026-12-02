@@ -248,7 +248,7 @@ final class CartridgeRuntimeTests: XCTestCase {
     // MARK: - Test Constants
 
     static let testManifestJSON = """
-    {"name":"TestCartridge","version":"1.0.0","channel":"release","description":"Test cartridge","cap_groups":[{"name":"default","caps":[{"urn":"cap:effect=none","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},{"urn":"cap:in=media:;test;out=media:","title":"Test","aliases":["test"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"Test output"}]}]}]}
+    {"name":"TestCartridge","version":"1.0.0","channel":"release","registry_url":null,"description":"Test cartridge","cap_groups":[{"name":"default","caps":[{"urn":"cap:effect=none","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},{"urn":"cap:in=media:;test;out=media:","title":"Test","aliases":["test"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"Test output"}]}]}]}
     """
     static let testManifestData = testManifestJSON.data(using: .utf8)!
 
@@ -268,7 +268,7 @@ final class CartridgeRuntimeTests: XCTestCase {
 
     // TEST249: Test register_op handler echoes bytes directly
     func test249_rawHandler() throws {
-        let runtime = CartridgeRuntime(manifest: Self.testManifestData)
+        let runtime = CartridgeRuntime(manifest: try JSONEncoder().encode(defined("cap:raw")))
 
         runtime.register_op(capUrn: "cap:raw") { AnyOp(EchoAllBytesOp()) }
 
@@ -297,7 +297,7 @@ final class CartridgeRuntimeTests: XCTestCase {
 
     // TEST270: Test registering multiple Op handlers for different caps and finding each independently
     func test270_multipleHandlers() throws {
-        let runtime = CartridgeRuntime(manifest: Self.testManifestData)
+        let runtime = CartridgeRuntime(manifest: try JSONEncoder().encode(defined("cap:alpha", "cap:beta", "cap:gamma")))
 
         runtime.register_op(capUrn: "cap:alpha") { AnyOp(WriteFixedOp(data: Data("a".utf8))) }
         runtime.register_op(capUrn: "cap:beta")  { AnyOp(WriteFixedOp(data: Data("b".utf8))) }
@@ -351,7 +351,7 @@ final class CartridgeRuntimeTests: XCTestCase {
 
         for (first, second) in [(x, y), (y, x)] {
             for _ in 0..<64 {
-                let runtime = CartridgeRuntime(manifest: Self.testManifestData)
+                let runtime = CartridgeRuntime(manifest: try JSONEncoder().encode(defined(first, second)))
                 runtime.register_op(capUrn: first, factory: noop)
                 runtime.register_op(capUrn: second, factory: noop)
                 let found = try XCTUnwrap(try runtime.findHandlerWithPattern(capUrn: "cap:op"),
