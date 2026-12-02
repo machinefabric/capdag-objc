@@ -227,6 +227,15 @@ static BOOL CSNodeReaches(CSMediaUrn *node, CSMediaUrn *target) {
     return [node satisfies:target];
 }
 
+/// Whether a route arrives at `target` at `node`: the node is inside the target
+/// (CSNodeReaches) and ends on bookends (isBookend:). A plan ends on a file type,
+/// so a node inside the target that ends on none (content no file holds, such as
+/// JSON a save cap has yet to write) is a step on the way, searched past like any
+/// other. Mirrors Rust: LiveCapFab::arrives
+- (BOOL)arrivesAt:(CSMediaUrn *)node target:(CSMediaUrn *)target {
+    return CSNodeReaches(node, target) && [self isBookend:node];
+}
+
 /// `urns` in structural order, each named once.
 static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns) {
     NSArray<CSMediaUrn *> *sorted = [urns sortedArrayUsingComparator:^NSComparisonResult(CSMediaUrn *a, CSMediaUrn *b) {
@@ -690,27 +699,24 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     // reaches each bookend it ends on, one target each. The bookends are
     // precomputed at sync time from the live media registry — no registry call
     // here.
-    NSMutableDictionary<CSMediaUrn *, CSReachableTargetInfo *> *byBookend = [NSMutableDictionary dictionary];
+    NSMutableArray<CSReachableTargetInfo *> *targets = [NSMutableArray array];
     for (CSMediaUrn *reachedNode in results) {
-        CSReachableTargetInfo *reached = results[reachedNode];
-        for (CSMediaUrn *bookend in self.bookendNodes[reachedNode]) {
-            CSReachableTargetInfo *target = byBookend[bookend];
-            if (target) {
-                target.minDepth = MIN(target.minDepth, reached.minDepth);
-                target.pathCount += reached.pathCount;
-            } else {
-                target = [[CSReachableTargetInfo alloc] init];
-                target.mediaUrn = [bookend toString];
-                target.displayName = [bookend toString];
-                target.minDepth = reached.minDepth;
-                target.pathCount = reached.pathCount;
-                byBookend[bookend] = target;
-            }
+        // A node equivalent to the source is not listed: a round trip offers
+        // what the source already is.
+        if ([reachedNode isEquivalentTo:source]) continue;
+        NSArray<CSMediaUrn *> *bookends = self.bookendNodes[reachedNode];
+        if (bookends.count == 0) continue;
+        CSReachableTargetInfo *target = results[reachedNode];
+        NSMutableArray<NSString *> *bookendTexts = [NSMutableArray arrayWithCapacity:bookends.count];
+        for (CSMediaUrn *bookend in bookends) {
+            [bookendTexts addObject:[bookend toString]];
         }
+        target.bookends = bookendTexts;
+        [targets addObject:target];
     }
 
     // Sort by (minDepth, displayName)
-    NSArray<CSReachableTargetInfo *> *sorted = [[byBookend allValues] sortedArrayUsingComparator:
+    NSArray<CSReachableTargetInfo *> *sorted = [targets sortedArrayUsingComparator:
         ^NSComparisonResult(CSReachableTargetInfo *a, CSReachableTargetInfo *b) {
             if (a.minDepth != b.minDepth) {
                 return a.minDepth < b.minDepth ? NSOrderedAscending : NSOrderedDescending;
@@ -762,8 +768,9 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
                 stepsInto[nextKey] = into;
             }
             [into addObject:fromKey];
-            // The target: media inside it, reached by a step, not waiting on a ForEach's cap.
-            if (!nextPendingForEach && CSNodeReaches(edge.toSpec, target)) {
+            // The target: media inside it that ends on bookends, reached by a step, not
+            // waiting on a ForEach's cap.
+            if (!nextPendingForEach && [self arrivesAt:edge.toSpec target:target]) {
                 [targetStates addObject:nextKey];
             }
             if (![seen containsObject:nextKey]) {
@@ -894,10 +901,11 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     BOOL pendingForEach = currentPath.count > 0 &&
         currentPath.lastObject.stepType == CSStrandStepTypeForEach;
 
-    // The target is reached when the node is inside it. Not at the starting node
-    // (empty path): a path takes at least one step. A ForEach boundary is
-    // incomplete until its scalar body cap follows it.
-    if (currentPath.count > 0 && !pendingForEach && CSNodeReaches(current, target)) {
+    // A route arrives where its node is inside the target and ends on bookends
+    // (arrivesAt:target:). Not at the starting node (empty path): a path takes at
+    // least one step. A ForEach boundary is incomplete until its scalar body cap
+    // follows it.
+    if (currentPath.count > 0 && !pendingForEach && [self arrivesAt:current target:target]) {
         NSMutableArray<NSString *> *titles = [NSMutableArray array];
         NSInteger capStepCount = 0;
         for (CSStrandStep *step in currentPath) {
@@ -914,13 +922,16 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         path.capStepCount = capStepCount;
         path.pathDescription = [titles componentsJoinedByString:@" → "];
         [allPaths addObject:path];
-        return;
+        // The search goes on past a node that arrives while depth remains: a route
+        // may pass through nodes inside the target before its end.
+        if (allPaths.count >= maxPaths) return;
     }
 
     if (currentPath.count >= maxDepth) return;
 
-    // Track (urn, isSequence) pairs to avoid infinite ForEach/Collect loops
-    CSSearchState *currentKey = [CSSearchState media:current isSequence:isSequence pendingForEach:NO];
+    // A route is loop-free: it never steps into a state equivalent to one it has
+    // been at, its start included, so it never returns to the source's own type.
+    CSSearchState *currentKey = [CSSearchState media:current isSequence:isSequence pendingForEach:pendingForEach];
     [visited addObject:currentKey];
 
     // The steps a route through the next state has left to reach the target.
@@ -941,7 +952,9 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         if (distance == nil || distance.unsignedIntegerValue > stepsLeft) {
             continue;
         }
-        CSSearchState *nextKey = [CSSearchState media:edge.toSpec isSequence:nextIsSequence pendingForEach:NO];
+        CSSearchState *nextKey = [CSSearchState media:edge.toSpec
+                                           isSequence:nextIsSequence
+                                       pendingForEach:edge.edgeType == CSLiveMachinePlanEdgeTypeForEach];
 
         if (![visited containsObject:nextKey]) {
             // Convert edge type to step info

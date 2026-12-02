@@ -47,8 +47,12 @@ typedef NS_ENUM(NSInteger, CSStrandStepType) {
 // MARK: - Supporting Structures
 
 /// Information about a reachable target with metadata
+/// A reachable target: a node a route reaches, one target however many file
+/// types it may be. `mediaUrn` is what its routes give; `bookends` the file
+/// types it ends on, in structural order: one, or one for each shape it may have.
 @interface CSReachableTargetInfo : NSObject
 @property (nonatomic, copy) NSString *mediaUrn;
+@property (nonatomic, copy) NSArray<NSString *> *bookends;
 @property (nonatomic, copy) NSString *displayName;
 @property (nonatomic, assign) NSUInteger minDepth;
 @property (nonatomic, assign) NSUInteger maxDepth;

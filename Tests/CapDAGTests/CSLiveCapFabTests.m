@@ -730,8 +730,8 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
 
 // TEST7229: a node that may have several shapes ends on the bookends its shapes are,
 // read complete. A save that gives JSON which may or may not be a list and may or may
-// not be a record ends on the four JSON file types, each a target of a route through
-// it; a search for the JSON file type, which holds all four, finds the route, and one
+// not be a record ends on the four JSON file types, and is one target carrying all
+// four; a search for the JSON file type, which holds all four, finds the route, and one
 // for the JSON record file does not, since the save may give a list or a value. A node
 // one of whose shapes is no file type ends on none.
 - (void)test7229_aNodeOfSeveralShapesEndsOnEachBookendItMayBe {
@@ -764,13 +764,11 @@ static CSCap *makeTaggedTestCap(NSString *tagsText, NSString *title) {
     XCTAssertEqualObjects(mediaTexts([graph endsOn:media(saved)]), sortedMediaTexts(files),
                           @"one bookend for each shape");
 
-    NSMutableArray<CSMediaUrn *> *targets = [NSMutableArray array];
-    for (CSReachableTargetInfo *target in [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:source maxDepth:3 isSequence:NO error:e]; }]) {
-        XCTAssertEqual(target.minDepth, 1u, @"%@ is one save away", target.mediaUrn);
-        [targets addObject:media(target.mediaUrn)];
-    }
-    XCTAssertEqualObjects(sortedMediaTexts(targets), sortedMediaTexts(files),
-                          @"every file type the save may give is a target");
+    NSArray<CSReachableTargetInfo *> *targets = [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:source maxDepth:3 isSequence:NO error:e]; }];
+    XCTAssertEqual(targets.count, 1u, @"the save's result is one target, however many file types it may be");
+    XCTAssertTrue([media(targets.firstObject.mediaUrn) isEquivalentTo:media(saved)], @"the target is what the save gives");
+    XCTAssertEqual(targets.firstObject.minDepth, 1u, @"one save away");
+    XCTAssertEqualObjects(targets.firstObject.bookends, sortedMediaTexts(files), @"it carries every file type it may be");
 
     NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:files[0] maxDepth:3 maxPaths:10 isSequence:NO error:e]; }];
     XCTAssertEqual(paths.count, 1u, @"the route through the save");
@@ -1178,6 +1176,87 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
     XCTAssertNotEqual(indexOfCap(caps, kSaveAsJsonRecord), NSNotFound, @"%@", caps);
     XCTAssertEqual(indexOfCap(caps, kSaveAsJson), NSNotFound,
                    @"the generic save may write a list or a value, so it does not reach a JSON record file: %@", caps);
+}
+
+// TEST1290: A route is loop-free: from a type to itself, A→B and B→A give no route, since every route back steps into the source.
+- (void)test1290_iddfsFindsNoRouteBackToTheSource {
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph addCap:makeTestCap(@"media:a", @"media:b", @"a-to-b", @"A to B")];
+    [graph addCap:makeTestCap(@"media:b", @"media:a", @"b-to-a", @"B to A")];
+    CSMediaUrn *source = mediaOf(@"media:a");
+    [graph setBookends:@[source, mediaOf(@"media:b")]];
+    NSArray<CSStrand *> *routes = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:source maxDepth:5 maxPaths:100 isSequence:NO error:e]; }];
+    XCTAssertEqual(routes.count, 0u, @"no loop-free route returns to the source");
+}
+
+// TEST1292: Reachable targets and the path search agree on a cycle: from A in A→B→C→A, B and C are listed and found, and A neither.
+- (void)test1292_bfsIddfsAgreeOnACycle {
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph addCap:makeTestCap(@"media:a", @"media:b", @"a-to-b", @"A to B")];
+    [graph addCap:makeTestCap(@"media:b", @"media:c", @"b-to-c", @"B to C")];
+    [graph addCap:makeTestCap(@"media:c", @"media:a", @"c-to-a", @"C to A")];
+    [graph setBookends:@[mediaOf(@"media:a"), mediaOf(@"media:b"), mediaOf(@"media:c")]];
+    CSMediaUrn *source = mediaOf(@"media:a");
+    NSMutableArray<NSString *> *listed = [NSMutableArray array];
+    for (CSReachableTargetInfo *target in [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:source maxDepth:5 isSequence:NO error:e]; }]) {
+        [listed addObject:target.mediaUrn];
+    }
+    [listed sortUsingSelector:@selector(compare:)];
+    XCTAssertEqualObjects(listed, (@[@"media:b", @"media:c"]), @"the source's own type is no target");
+}
+
+// TEST7428: A route may pass through a node inside the target before its end: with a → t1 and t1 → t2, both inside the target and both file types, the route to t1 and the route on to t2 are both found, the shorter first
+- (void)test7428_aRoutePassesThroughANodeInsideTheTarget {
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph addCap:makeTestCap(@"media:a", @"media:t;one", @"a-to-t1", @"A to T1")];
+    [graph addCap:makeTestCap(@"media:t;one", @"media:t;two", @"t1-to-t2", @"T1 to T2")];
+    [graph setBookends:@[mediaOf(@"media:a"), mediaOf(@"media:t;one"), mediaOf(@"media:t;two")]];
+    NSArray<CSStrand *> *routes = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:mediaOf(@"media:a") target:mediaOf(@"media:t") maxDepth:4 maxPaths:10 isSequence:NO error:e]; }];
+    XCTAssertEqual(routes.count, 2u, @"both routes are found");
+    XCTAssertTrue([mediaOf(routes[0].targetMediaUrn) isEquivalentTo:mediaOf(@"media:t;one")]);
+    XCTAssertEqual(routes[0].capStepCount, 1);
+    XCTAssertTrue([mediaOf(routes[1].targetMediaUrn) isEquivalentTo:mediaOf(@"media:t;two")]);
+    XCTAssertEqual(routes[1].capStepCount, 2);
+}
+
+// TEST7429: What a source can become is one target per node: from a YAML record, the generic JSON save's result is listed once, carrying the four JSON file types it may be, and its route is not counted toward the JSON record file, which only the record save gives
+- (void)test7429_aReachedNodeIsOneTargetCarryingItsBookends {
+    CSLiveCapFab *graph = jsonSavesGraph();
+    CSMediaUrn *source = mediaOf(@"media:enc=utf8;ext=yaml;fmt=yaml;record");
+    NSArray<CSReachableTargetInfo *> *targets = [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:source maxDepth:4 isSequence:NO error:e]; }];
+    CSMediaUrn *saved = mediaOf(@"media:enc=utf8;ext=json;fmt=json;?list;?record");
+    CSMediaUrn *recordFile = mediaOf(@"media:enc=utf8;ext=json;fmt=json;record");
+    NSMutableArray<CSReachableTargetInfo *> *generic = [NSMutableArray array];
+    NSMutableArray<CSReachableTargetInfo *> *record = [NSMutableArray array];
+    for (CSReachableTargetInfo *target in targets) {
+        CSMediaUrn *gives = mediaOf(target.mediaUrn);
+        if ([gives isEquivalentTo:saved]) [generic addObject:target];
+        if ([gives isEquivalentTo:recordFile]) [record addObject:target];
+        XCTAssertFalse([gives isEquivalentTo:source], @"the source's own type is no target");
+    }
+    XCTAssertEqual(generic.count, 1u, @"the generic save's result is listed once");
+    NSArray<CSMediaUrn *> *files = @[mediaOf(@"media:enc=utf8;ext=json;fmt=json"),
+                                    mediaOf(@"media:enc=utf8;ext=json;fmt=json;list"),
+                                    recordFile,
+                                    mediaOf(@"media:enc=utf8;ext=json;fmt=json;list;record")];
+    XCTAssertEqualObjects(generic.firstObject.bookends, sortedMediaTexts(files), @"with every JSON file type it may be");
+    XCTAssertEqual(record.count, 1u, @"the record save's result is its own target");
+    XCTAssertEqual(record.firstObject.pathCount, 1, @"only the record save's route reaches it");
+}
+
+// TEST7430: A route ends on a file type, whatever its target: from a YAML record to JSON content (media:enc=utf8;fmt=json), every route found ends in a save, giving a JSON file type, and none ends on the JSON record content the conversion gives, which no file holds
+- (void)test7430_aRouteToContentEndsInASave {
+    CSLiveCapFab *graph = jsonSavesGraph();
+    CSMediaUrn *source = mediaOf(@"media:enc=utf8;ext=yaml;fmt=yaml;record");
+    NSArray<CSStrand *> *routes = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:mediaOf(@"media:enc=utf8;fmt=json") maxDepth:4 maxPaths:50 isSequence:NO error:e]; }];
+    XCTAssertGreaterThan(routes.count, 0u, @"the saves of the converted JSON reach the target");
+    CSMediaUrn *content = mediaOf(@"media:enc=utf8;fmt=json;record;!ext");
+    for (CSStrand *route in routes) {
+        CSMediaUrn *gives = mediaOf(route.targetMediaUrn);
+        XCTAssertTrue([graph isBookend:gives], @"%@ ends on a file type", route.pathDescription);
+        XCTAssertTrue([[route.steps.lastObject title] hasPrefix:@"Save as JSON"], @"%@ ends in a save", route.pathDescription);
+        XCTAssertFalse([gives isEquivalentTo:content], @"no route ends on JSON content no file holds");
+    }
 }
 
 @end
