@@ -224,8 +224,9 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 //
 //     <caches>/capdag/<charter slug>/          the registry's folder; its charter
 //       v<N>/manifest.json                     manifest N, as the registry served it
-//       v<N>/file_types.json                   which of manifest N's media are file types, worked
-//                                              out once from manifest.json (and its hash)
+//       v<N>/media_index.json                  which of manifest N's media are file types and
+//                                              which are live feeds, worked out once from
+//                                              manifest.json (and its hash)
 //       v<N>/caps/<sha256 of URN>/<defver>.json
 //       v<N>/media/<sha256 of URN>/<defver>.json
 //       v<N>/aliases/<sha256 of name>/<defver>.json
@@ -265,7 +266,7 @@ static NSString * const CSFabricCacheManifestFile = @"manifest.json";
 /// The file the file types a manifest version's manifest names are kept in,
 /// in its folder: which of its media definitions carry the `ext=` tag, with
 /// the hash of the manifest file they were worked out from.
-static NSString * const CSFabricCacheFileTypesFile = @"file_types.json";
+static NSString * const CSFabricCacheMediaIndexFile = @"media_index.json";
 
 /// How many file media definitions are fetched at once when the file media
 /// index loads on a cold cache.
@@ -548,77 +549,105 @@ static NSError *_Nullable CSManifestRefusal(NSDictionary *manifest) {
     return nil;
 }
 
-// MARK: - The file types of a manifest
+// MARK: - The media index of a manifest
 
-/// The media definitions of a manifest (`media`: URN → defver, of manifest
-/// `manifestVersion`) that are file types: those whose URN carries the `ext=`
-/// file-type tag, each as `@[URN, defver]`, in URN order. A manifest entry
-/// that is no media URN is a FileTypes error naming the manifest version and
-/// the entry. Mirrors Rust `derive_file_types`.
-static NSArray<NSArray *> *_Nullable CSDeriveFileTypes(NSDictionary<NSString *, NSNumber *> *media,
-                                                       uint32_t manifestVersion,
-                                                       NSError *_Nullable *_Nullable error) {
+/// Order `[URN, defver]` pairs by URN (code points), then defver.
+static void CSSortPinnedMedia(NSMutableArray<NSArray *> *pinned) {
+    [pinned sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
+        NSComparisonResult byUrn = [(NSString *)a[0] compare:b[0] options:NSLiteralSearch];
+        return byUrn != NSOrderedSame ? byUrn : [(NSNumber *)a[1] compare:b[1]];
+    }];
+}
+
+/// The media index of a manifest (`media`: URN → defver, of manifest
+/// `manifestVersion`), worked out by parsing every media URN it names, once
+/// each: `@{@"file_types": …, @"live_feeds": …}`, each a list of `@[URN,
+/// defver]` in URN order. File types are the definitions whose URN carries the
+/// `ext=` file-type tag (every definition that lists extensions carries an
+/// `ext` value, so reading only these drops none); live feeds are those in the
+/// live reference family, whose URN carries the `live` marker, which no cap
+/// names. A manifest entry that is no media URN is a ManifestInvalid error
+/// naming the manifest version and the entry: neither list could be told
+/// without it. Mirrors Rust `derive_media_index`.
+static NSDictionary<NSString *, NSArray<NSArray *> *> *_Nullable CSDeriveMediaIndex(NSDictionary<NSString *, NSNumber *> *media,
+                                                                                   uint32_t manifestVersion,
+                                                                                   NSError *_Nullable *_Nullable error) {
     NSMutableArray<NSArray *> *fileTypes = [NSMutableArray array];
+    NSMutableArray<NSArray *> *liveFeeds = [NSMutableArray array];
     for (NSString *urn in media) {
         NSError *parseError = nil;
         CSMediaUrn *parsed = [CSMediaUrn fromString:urn error:&parseError];
         if (!parsed) {
-            if (error) *error = CSRegistryError(CSFabricRegistryErrorFileTypes, [NSString stringWithFormat:
+            if (error) *error = CSRegistryError(CSFabricRegistryErrorManifestInvalid, [NSString stringWithFormat:
                 @"manifest v%u names '%@' as a media definition, and it is no media URN: %@",
                 manifestVersion, urn, parseError.localizedDescription ?: @"it does not parse"], parseError);
             return nil;
         }
+        NSArray *pinned = @[urn, @([media[urn] unsignedIntValue])];
         if ([parsed getTag:@"ext"] != nil) {
-            [fileTypes addObject:@[urn, @([media[urn] unsignedIntValue])]];
+            [fileTypes addObject:pinned];
+        }
+        if (CSMediaUrnIsLiveFeed(urn)) {
+            [liveFeeds addObject:pinned];
         }
     }
-    [fileTypes sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
-        NSComparisonResult byUrn = [(NSString *)a[0] compare:b[0] options:NSLiteralSearch];
-        return byUrn != NSOrderedSame ? byUrn : [(NSNumber *)a[1] compare:b[1]];
-    }];
-    return fileTypes;
+    CSSortPinnedMedia(fileTypes);
+    CSSortPinnedMedia(liveFeeds);
+    return @{@"file_types": fileTypes, @"live_feeds": liveFeeds};
 }
 
-/// The file types kept at `path` (`{"manifest_sha256": <hex>, "file_types":
-/// [[<URN>, <defver>], ...]}`, as every capdag library keeps them) and the
-/// hash of the manifest file they were worked out from. Answers YES with both
-/// nil when nothing is kept there, YES with both when the file holds them, and
-/// NO with an error naming the file when it is there and cannot be read or is
-/// not that. Mirrors Rust `read_entry::<KeptFileTypes>`.
-static BOOL CSReadKeptFileTypes(NSString *path,
-                                NSString *_Nullable *_Nonnull outManifestSha256,
-                                NSArray<NSArray *> *_Nullable *_Nonnull outFileTypes,
-                                NSError *_Nullable *_Nullable error) {
-    *outManifestSha256 = nil;
-    *outFileTypes = nil;
-    NSDictionary *kept = nil;
-    if (!CSReadCacheFile(path, @"file types", &kept, error)) return NO;
-    if (!kept) return YES;
-    id sha = kept[@"manifest_sha256"];
-    if (![sha isKindOfClass:[NSString class]]) {
-        if (error) *error = CSCacheCorrupt(path, @"file types", [NSString stringWithFormat:
-            @"its 'manifest_sha256' is %@", sha ? @"not a string" : @"missing"]);
-        return NO;
-    }
-    id list = kept[@"file_types"];
+/// The `[URN, defver]` pairs of `field` of the kept media index `kept`, read
+/// from `path`; nil with an error naming the file when it is not that list.
+static NSArray<NSArray *> *_Nullable CSKeptPinnedMedia(NSDictionary *kept, NSString *field, NSString *path,
+                                                       NSError *_Nullable *_Nullable error) {
+    id list = kept[field];
     if (![list isKindOfClass:[NSArray class]]) {
-        if (error) *error = CSCacheCorrupt(path, @"file types", [NSString stringWithFormat:
-            @"its 'file_types' is %@", list ? @"not a list" : @"missing"]);
-        return NO;
+        if (error) *error = CSCacheCorrupt(path, @"media index", [NSString stringWithFormat:
+            @"its '%@' is %@", field, list ? @"not a list" : @"missing"]);
+        return nil;
     }
-    NSMutableArray<NSArray *> *fileTypes = [NSMutableArray arrayWithCapacity:[(NSArray *)list count]];
+    NSMutableArray<NSArray *> *pinned = [NSMutableArray arrayWithCapacity:[(NSArray *)list count]];
     for (id entry in (NSArray *)list) {
         if (![entry isKindOfClass:[NSArray class]] || [(NSArray *)entry count] != 2
             || ![((NSArray *)entry)[0] isKindOfClass:[NSString class]]
             || ![((NSArray *)entry)[1] isKindOfClass:[NSNumber class]]) {
-            if (error) *error = CSCacheCorrupt(path, @"file types",
-                @"an entry of its 'file_types' is not a [media URN, defver] pair");
-            return NO;
+            if (error) *error = CSCacheCorrupt(path, @"media index", [NSString stringWithFormat:
+                @"an entry of its '%@' is not a [media URN, defver] pair", field]);
+            return nil;
         }
-        [fileTypes addObject:@[((NSArray *)entry)[0], @([((NSArray *)entry)[1] unsignedIntValue])]];
+        [pinned addObject:@[((NSArray *)entry)[0], @([((NSArray *)entry)[1] unsignedIntValue])]];
     }
+    return pinned;
+}
+
+/// The media index kept at `path` (`{"manifest_sha256": <hex>, "file_types":
+/// [[<URN>, <defver>], ...], "live_feeds": [[<URN>, <defver>], ...]}`, as
+/// every capdag library keeps it) and the hash of the manifest file it was
+/// worked out from. Answers YES with both nil when nothing is kept there, YES
+/// with both when the file holds them, and NO with an error naming the file
+/// when it is there and cannot be read or is not that. Mirrors Rust
+/// `read_entry::<KeptMediaIndex>`.
+static BOOL CSReadKeptMediaIndex(NSString *path,
+                                 NSString *_Nullable *_Nonnull outManifestSha256,
+                                 NSDictionary<NSString *, NSArray<NSArray *> *> *_Nullable *_Nonnull outIndex,
+                                 NSError *_Nullable *_Nullable error) {
+    *outManifestSha256 = nil;
+    *outIndex = nil;
+    NSDictionary *kept = nil;
+    if (!CSReadCacheFile(path, @"media index", &kept, error)) return NO;
+    if (!kept) return YES;
+    id sha = kept[@"manifest_sha256"];
+    if (![sha isKindOfClass:[NSString class]]) {
+        if (error) *error = CSCacheCorrupt(path, @"media index", [NSString stringWithFormat:
+            @"its 'manifest_sha256' is %@", sha ? @"not a string" : @"missing"]);
+        return NO;
+    }
+    NSArray<NSArray *> *fileTypes = CSKeptPinnedMedia(kept, @"file_types", path, error);
+    if (!fileTypes) return NO;
+    NSArray<NSArray *> *liveFeeds = CSKeptPinnedMedia(kept, @"live_feeds", path, error);
+    if (!liveFeeds) return NO;
     *outManifestSha256 = sha;
-    *outFileTypes = fileTypes;
+    *outIndex = @{@"file_types": fileTypes, @"live_feeds": liveFeeds};
     return YES;
 }
 
@@ -676,10 +705,22 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 // The callers waiting on the file media index while it loads; nil when no
 // load runs, so the index loads once. Guarded by cacheLock.
 @property (nonatomic, strong, nullable) NSMutableArray<CSFileMediaIndexCompletion> *fileMediaWaiters;
-// The cached manifest file the manifest maps were read from: the file types it
-// names are kept beside it. nil for a manifest made in memory, and once a test
-// helper has changed the manifest's media. Guarded by cacheLock.
+// The cached manifest file the manifest maps were read from: its media index is
+// kept beside it. nil for a manifest made in memory, and once a test helper has
+// changed the manifest's media. Guarded by cacheLock.
 @property (nonatomic, copy, nullable) NSString *manifestFile;
+// The manifest's media index (its file types and its live feeds, as
+// CSDeriveMediaIndex gives them), once it has been read: it is read once for
+// the manifest this registry is pinned at, and forgotten only when a test
+// helper changes that manifest's media. nil until then. Guarded by cacheLock.
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSArray<NSArray *> *> *mediaIndex;
+// How many times the test helpers changed the manifest's media, so a media
+// index read from a manifest that changed while it was read is not kept as the
+// manifest's. Guarded by cacheLock.
+@property (nonatomic) NSUInteger mediaChanges;
+// How many times the media index was read from the manifest: what a test
+// counts to tell that the manifest's media are read once. Guarded by cacheLock.
+@property (nonatomic) NSUInteger mediaIndexReads;
 @property (nonatomic, strong) NSLock *cacheLock;
 // What the last failed fetch of each media def came to, by normalized URN,
 // until a fetch of it succeeds: the synchronous lookup says this rather than
@@ -1563,8 +1604,7 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     [self.cacheLock lock];
     self.cachedSpecs[normalized] = spec;
     self.manifestMedia[normalized] = @(specVersion);
-    // The manifest is no longer the file it was read from.
-    self.manifestFile = nil;
+    [self manifestMediaChanged];
     [self.cacheLock unlock];
     return YES;
 }
@@ -1578,9 +1618,53 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     }
     [self.cacheLock lock];
     self.manifestMedia[normalized] = @(defver);
-    // The manifest is no longer the file it was read from.
-    self.manifestFile = nil;
+    [self manifestMediaChanged];
     [self.cacheLock unlock];
+}
+
+// After a test helper changed the pinned manifest's media, with cacheLock held:
+// the manifest is no longer the file it was read from, and what was read from
+// its media (the media index and the file media loaded by it) is no longer its
+// own.
+- (void)manifestMediaChanged {
+    self.manifestFile = nil;
+    self.mediaChanges += 1;
+    self.mediaIndex = nil;
+    self.fileMediaIndex = nil;
+}
+
+// The pinned manifest's media index: read from it the first time it is asked
+// for (mediaIndexInCacheFolder:..., which keeps it beside the manifest file),
+// and from memory after, so the manifest's media URNs are not parsed again
+// however often the file types or live feeds are asked for. The manifest is
+// read as it stands, without holding cacheLock. nil with the error naming a
+// manifest entry that is no media URN, or a kept index that cannot be read.
+// Mirrors Rust `FabricRegistry::media_index`.
+- (nullable NSDictionary<NSString *, NSArray<NSArray *> *> *)loadMediaIndex:(NSError *_Nullable *_Nullable)error {
+    [self.cacheLock lock];
+    NSDictionary<NSString *, NSArray<NSArray *> *> *held = self.mediaIndex;
+    if (held) {
+        [self.cacheLock unlock];
+        return held;
+    }
+    self.mediaIndexReads += 1;
+    NSUInteger changes = self.mediaChanges;
+    NSDictionary<NSString *, NSNumber *> *media = [self.manifestMedia copy];
+    NSString *manifestFile = self.manifestFile;
+    [self.cacheLock unlock];
+
+    NSDictionary<NSString *, NSArray<NSArray *> *> *index = [[self class] mediaIndexInCacheFolder:self.cacheDirectory
+                                                                                     manifestFile:manifestFile
+                                                                                  manifestVersion:self.manifestVersion
+                                                                                            media:media
+                                                                                            error:error];
+    if (!index) return nil;
+    [self.cacheLock lock];
+    if (self.mediaChanges == changes) {
+        self.mediaIndex = index;
+    }
+    [self.cacheLock unlock];
+    return index;
 }
 
 // MARK: - File media types
@@ -1630,16 +1714,19 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 }
 
 - (void)liveSourceDefs:(void (^)(NSArray<NSArray<NSString *> *> *_Nullable defs, NSError *_Nullable error))completion {
-    // The manifest's live-family URNs, snapshot under the lock: no cap names
-    // a live reference, so the manifest is the one place they are listed.
-    [self.cacheLock lock];
-    NSArray<NSString *> *published = [self.manifestMedia allKeys];
-    [self.cacheLock unlock];
-    NSMutableArray<NSString *> *live = [NSMutableArray array];
-    for (NSString *urn in published) {
-        if (CSMediaUrnIsLiveFeed(urn)) [live addObject:urn];
+    // The manifest's live-family URNs, from its media index, read once for the
+    // manifest: no cap names a live reference, so the manifest is the one
+    // place they are listed, and asking again parses none of its media URNs.
+    NSError *indexError = nil;
+    NSDictionary<NSString *, NSArray<NSArray *> *> *index = [self loadMediaIndex:&indexError];
+    if (!index) {
+        completion(nil, indexError);
+        return;
     }
-    [live sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) { return CSCompareCodePoints(a, b); }];
+    NSMutableArray<NSString *> *live = [NSMutableArray array];
+    for (NSArray *pinned in index[@"live_feeds"]) {
+        [live addObject:pinned[0]];
+    }
     NSMutableDictionary<NSString *, NSDictionary *> *specs = [NSMutableDictionary dictionaryWithCapacity:live.count];
     NSMutableDictionary<NSString *, NSError *> *failures = [NSMutableDictionary dictionary];
     dispatch_group_t group = dispatch_group_create();
@@ -1692,7 +1779,7 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 }
 
 // The file media index, loaded when first asked: which of the manifest's media
-// definitions are file types (fileTypesInCacheFolder:...), each from the cache
+// definitions are file types (loadMediaIndex:), each from the cache
 // or fetched, CSFileMediaFetchesAtOnce at a time. A caller arriving while it
 // loads waits for that load. A load that fails keeps nothing, so the next
 // caller loads again. Mirrors Rust `file_media_index`.
@@ -1710,21 +1797,16 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         return;
     }
     self.fileMediaWaiters = [NSMutableArray arrayWithObject:[completion copy]];
-    NSDictionary<NSString *, NSNumber *> *media = [self.manifestMedia copy];
-    NSString *manifestFile = self.manifestFile;
     NSDictionary<NSString *, NSDictionary *> *cached = [self.cachedSpecs copy];
     [self.cacheLock unlock];
 
     NSError *error = nil;
-    NSArray<NSArray *> *fileTypes = [[self class] fileTypesInCacheFolder:self.cacheDirectory
-                                                            manifestFile:manifestFile
-                                                         manifestVersion:self.manifestVersion
-                                                                   media:media
-                                                                   error:&error];
-    if (!fileTypes) {
+    NSDictionary<NSString *, NSArray<NSArray *> *> *mediaIndex = [self loadMediaIndex:&error];
+    if (!mediaIndex) {
         [self finishFileMediaLoad:nil error:error];
         return;
     }
+    NSArray<NSArray *> *fileTypes = mediaIndex[@"file_types"];
     CSFileMediaLoad *load = [[CSFileMediaLoad alloc] init];
     load.queue = [NSMutableArray array];
     load.definitions = [NSMutableArray array];
@@ -1868,24 +1950,26 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     }
 }
 
-// The file types of the manifest whose media map is `media`, in the cache
-// folder `folder` of its version. `manifestFile` is the cached manifest file
-// the map was read from, nil for a manifest made in memory.
+// The media index of the manifest whose media map is `media` (as
+// CSDeriveMediaIndex gives it), in the cache folder `folder` of its version.
+// `manifestFile` is the cached manifest file the map was read from, nil for a
+// manifest made in memory.
 //
-// Working them out parses every media URN the manifest names (tens of
-// thousands), which every file a host detects would otherwise pay for. So they
-// are kept beside the manifest file (CSFabricCacheFileTypesFile), with the
-// sha256 of its bytes, and read back while that file is unchanged; a manifest
-// fetched again has other bytes and its file types are worked out afresh. Kept
-// file types that cannot be read are an error naming their file. A manifest
-// with no file keeps nothing. Mirrors Rust `file_types_of`.
-+ (nullable NSArray<NSArray *> *)fileTypesInCacheFolder:(NSString *)folder
-                                           manifestFile:(nullable NSString *)manifestFile
-                                        manifestVersion:(uint32_t)manifestVersion
-                                                  media:(NSDictionary<NSString *, NSNumber *> *)media
-                                                  error:(NSError *_Nullable *_Nullable)error {
+// Working it out parses every media URN the manifest names (32,933 in manifest
+// 19), which every file a host detects and every plan from a live feed would
+// otherwise pay for. So it is kept beside the manifest file
+// (CSFabricCacheMediaIndexFile), with the sha256 of its bytes, and read back
+// while that file is unchanged; a manifest fetched again has other bytes and
+// its index is worked out afresh. A kept index that cannot be read is an error
+// naming its file. A manifest with no file keeps nothing. Mirrors Rust
+// `media_index_of`.
++ (nullable NSDictionary<NSString *, NSArray<NSArray *> *> *)mediaIndexInCacheFolder:(NSString *)folder
+                                                                         manifestFile:(nullable NSString *)manifestFile
+                                                                      manifestVersion:(uint32_t)manifestVersion
+                                                                                media:(NSDictionary<NSString *, NSNumber *> *)media
+                                                                                error:(NSError *_Nullable *_Nullable)error {
     if (!manifestFile) {
-        return CSDeriveFileTypes(media, manifestVersion, error);
+        return CSDeriveMediaIndex(media, manifestVersion, error);
     }
     NSError *readError = nil;
     NSData *bytes = [NSData dataWithContentsOfFile:manifestFile options:0 error:&readError];
@@ -1895,22 +1979,24 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         return nil;
     }
     NSString *manifestSha256 = CSSha256HexOfData(bytes);
-    NSString *keptFile = [folder stringByAppendingPathComponent:CSFabricCacheFileTypesFile];
+    NSString *keptFile = [folder stringByAppendingPathComponent:CSFabricCacheMediaIndexFile];
     NSString *keptSha256 = nil;
-    NSArray<NSArray *> *kept = nil;
-    if (!CSReadKeptFileTypes(keptFile, &keptSha256, &kept, error)) return nil;
+    NSDictionary<NSString *, NSArray<NSArray *> *> *kept = nil;
+    if (!CSReadKeptMediaIndex(keptFile, &keptSha256, &kept, error)) return nil;
     if (kept && [keptSha256 isEqualToString:manifestSha256]) {
         return kept;
     }
-    NSArray<NSArray *> *fileTypes = CSDeriveFileTypes(media, manifestVersion, error);
-    if (!fileTypes) return nil;
-    if (![self storeCacheEntry:@{@"manifest_sha256": manifestSha256, @"file_types": fileTypes}
+    NSDictionary<NSString *, NSArray<NSArray *> *> *index = CSDeriveMediaIndex(media, manifestVersion, error);
+    if (!index) return nil;
+    if (![self storeCacheEntry:@{@"manifest_sha256": manifestSha256,
+                                 @"file_types": index[@"file_types"],
+                                 @"live_feeds": index[@"live_feeds"]}
                         atPath:keptFile
-                          what:@"file types"
+                          what:@"media index"
                          error:error]) {
         return nil;
     }
-    return fileTypes;
+    return index;
 }
 
 // MARK: - Cache lifecycle
@@ -2241,7 +2327,12 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         return NO;
     }
     NSError *serializeError = nil;
-    NSData *bytes = [NSJSONSerialization dataWithJSONObject:entry options:NSJSONWritingPrettyPrinted error:&serializeError];
+    // Sorted keys: an entry's bytes are the same on every write, so every
+    // capdag library reads what one wrote as the same entry (the media index
+    // fixtures hold each library's).
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:entry
+                                                    options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
+                                                      error:&serializeError];
     if (!bytes) {
         if (error) *error = CSCacheError([NSString stringWithFormat:@"failed to serialize the %@ cache entry: %@",
                                           what, serializeError.localizedDescription], serializeError);
