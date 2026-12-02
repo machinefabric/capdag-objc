@@ -12,6 +12,9 @@
 //     project's manifest, then copy it under the per-user cartridge root's
 //     reserved `dev` slug so the capdag host discovers it. Re-running overwrites
 //     the same version directory — the update step of the edit/reinstall loop.
+//   - `checkMediaPublished` — every media type a dev cap names is the
+//     fabric's: a cap naming a type the host's fabric manifest publishes no
+//     definition of is refused, one line for each such shape.
 //   - `findDevCapByAlias` + `checkNoFabricConflict` — the local-manifest run
 //     path: when `capdag run <alias>` names a cap the fabric does NOT define, a
 //     locally installed dev cartridge's OWN manifest answers it, as long as the
@@ -42,6 +45,11 @@ public enum DevError: Error, CustomStringConvertible {
     case manifestSpawn(entry: String, reason: String)
     case manifestFailed(entry: String, code: Int32, stderr: String)
     case manifestParse(entry: String, reason: String)
+    /// The dev cap names media the host's fabric publishes no definition of:
+    /// one line for each such shape.
+    case unpublishedMedia(lines: [String])
+    /// Whether the dev cap's media are published could not be checked.
+    case mediaUnchecked(capURN: String, reason: String)
 
     public var description: String {
         switch self {
@@ -77,6 +85,10 @@ public enum DevError: Error, CustomStringConvertible {
             return "the cartridge entry '\(entry)' exited \(code) when asked for its manifest: \(stderr)"
         case .manifestParse(let entry, let reason):
             return "the cartridge entry '\(entry)' printed a manifest capdag cannot parse: \(reason)"
+        case .unpublishedMedia(let lines):
+            return lines.joined(separator: "\n")
+        case .mediaUnchecked(let capURN, let reason):
+            return "whether the media cap '\(capURN)' names are published could not be checked: \(reason)"
         }
     }
 }
@@ -491,6 +503,24 @@ func readSubdirs(_ directory: String) -> [String] {
             return nil
         }
         return path
+    }
+}
+
+/// Verify a dev cap names only the fabric's types: every shape of every media
+/// URN it names has a definition in the host's fabric manifest.
+///
+/// A development cartridge's caps are its own, and the types they name are the
+/// fabric's; a type a cartridge needs is published in the fabric first. Throws
+/// `DevError.unpublishedMedia` with one line for each shape the manifest lacks.
+public func checkMediaPublished(registry: CSFabricRegistry, cap: CSCap) throws {
+    let lines: [String]
+    do {
+        lines = try registry.unpublishedShapes(for: cap)
+    } catch {
+        throw DevError.mediaUnchecked(capURN: cap.capUrn.toString(), reason: error.localizedDescription)
+    }
+    if !lines.isEmpty {
+        throw DevError.unpublishedMedia(lines: lines)
     }
 }
 

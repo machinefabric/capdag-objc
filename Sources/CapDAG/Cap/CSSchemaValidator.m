@@ -220,30 +220,38 @@ NSString * const CSSchemaValidationErrorValidationErrorsKey = @"CSSchemaValidati
                withValue:(id)value
                 registry:(CSFabricRegistry *)registry
                    error:(NSError **)error {
-    NSDictionary *schema = [self resolveArgumentSchema:argument registry:registry error:error];
-    if (!schema) {
-        // If there's an error, it's already set.
-        // No schema in the resolved spec → no validation needed.
-        return error == nil || *error == nil;
+    BOOL taken = NO;
+    NSArray<NSString *> *refusals = [self shapeRefusalsOfMediaUrn:argument.mediaUrn
+                                                            value:value
+                                                         registry:registry
+                                                            taken:&taken
+                                                            error:error];
+    if (!refusals) return NO;
+    if (taken) return YES;
+    if (error) {
+        *error = [CSSchemaValidationError mediaValidationError:argument.mediaUrn
+                                              validationErrors:refusals
+                                                         value:value];
     }
-    return [self validateValue:value
-                 againstSchema:schema
-                       context:[NSString stringWithFormat:@"argument '%@'", argument.mediaUrn]
-                         error:error];
+    return NO;
 }
 
 - (BOOL)validateOutput:(CSCapOutput *)output
              withValue:(id)value
               registry:(CSFabricRegistry *)registry
                  error:(NSError **)error {
-    NSDictionary *schema = [self resolveOutputSchema:output registry:registry error:error];
-    if (!schema) {
-        return error == nil || *error == nil;
+    BOOL taken = NO;
+    NSArray<NSString *> *refusals = [self shapeRefusalsOfMediaUrn:output.mediaUrn
+                                                            value:value
+                                                         registry:registry
+                                                            taken:&taken
+                                                            error:error];
+    if (!refusals) return NO;
+    if (taken) return YES;
+    if (error) {
+        *error = [CSSchemaValidationError outputValidationError:refusals value:value];
     }
-    return [self validateValue:value
-                 againstSchema:schema
-                       context:@"output"
-                         error:error];
+    return NO;
 }
 
 - (BOOL)validateArguments:(CSCap *)cap
@@ -323,46 +331,38 @@ NSString * const CSSchemaValidationErrorValidationErrorsKey = @"CSSchemaValidati
 
 #pragma mark - Private Methods
 
-- (nullable NSDictionary *)resolveArgumentSchema:(CSCapArg *)argument
-                                        registry:(CSFabricRegistry *)registry
-                                           error:(NSError **)error {
-    NSString *specId = argument.mediaUrn;
-    if (!specId) {
-        return nil;
-    }
-    NSError *resolveError = nil;
-    CSMediaDef *mediaDef = CSResolveMediaUrn(specId, registry, &resolveError);
-    if (!mediaDef) {
-        if (error && resolveError) {
-            *error = resolveError;
+/// Why no definition `mediaUrn` resolves to (CSResolveMediaUrn: the
+/// definition of each shape of its base) takes `value` by its schema, one
+/// entry for each definition, naming it: "media def '<urn>': <errors joined
+/// by '; '>". *taken is YES when one declares no schema, or its schema takes
+/// the value; the entries are then of no account. nil with the resolution's
+/// error when the URN cannot be resolved.
+- (nullable NSArray<NSString *> *)shapeRefusalsOfMediaUrn:(NSString *)mediaUrn
+                                                    value:(id)value
+                                                 registry:(CSFabricRegistry *)registry
+                                                    taken:(BOOL *)taken
+                                                    error:(NSError **)error {
+    *taken = NO;
+    NSArray<CSMediaDef *> *definitions = CSResolveMediaUrn(mediaUrn, registry, error);
+    if (!definitions) return nil;
+    NSMutableArray<NSString *> *refusals = [NSMutableArray arrayWithCapacity:definitions.count];
+    for (CSMediaDef *definition in definitions) {
+        if (!definition.schema) {
+            *taken = YES;
+            return refusals;
         }
-        return nil;
+        NSArray<NSString *> *schemaErrors = [self schemaErrorsOfValue:value schema:definition.schema];
+        if (schemaErrors.count == 0) {
+            *taken = YES;
+            return refusals;
+        }
+        [refusals addObject:[NSString stringWithFormat:@"media def '%@': %@",
+                             definition.mediaUrn, [schemaErrors componentsJoinedByString:@"; "]]];
     }
-    return mediaDef.schema;
+    return refusals;
 }
 
-- (nullable NSDictionary *)resolveOutputSchema:(CSCapOutput *)output
-                                      registry:(CSFabricRegistry *)registry
-                                         error:(NSError **)error {
-    NSString *specId = output.mediaUrn;
-    if (!specId) {
-        return nil;
-    }
-    NSError *resolveError = nil;
-    CSMediaDef *mediaDef = CSResolveMediaUrn(specId, registry, &resolveError);
-    if (!mediaDef) {
-        if (error && resolveError) {
-            *error = resolveError;
-        }
-        return nil;
-    }
-    return mediaDef.schema;
-}
-
-- (BOOL)validateValue:(id)value
-        againstSchema:(NSDictionary *)schema
-              context:(NSString *)context
-                error:(NSError **)error {
+- (NSArray<NSString *> *)schemaErrorsOfValue:(id)value schema:(NSDictionary *)schema {
     // Basic JSON Schema Draft-7 validation implementation
     // This is a simplified implementation - for production use, consider a full JSON Schema library
 
@@ -371,9 +371,7 @@ NSString * const CSSchemaValidationErrorValidationErrorsKey = @"CSSchemaValidati
     // Validate type
     NSString *expectedType = schema[@"type"];
     if (expectedType) {
-        if (![self validateValueType:value expectedType:expectedType errors:errors]) {
-            // Type validation failed, add to errors array
-        }
+        [self validateValueType:value expectedType:expectedType errors:errors];
     }
 
     // Validate properties for objects
@@ -397,23 +395,7 @@ NSString * const CSSchemaValidationErrorValidationErrorsKey = @"CSSchemaValidati
         [self validateNumberConstraints:(NSNumber *)value schema:schema errors:errors];
     }
 
-    // Check for validation errors
-    if (errors.count > 0) {
-        if (error) {
-            if ([context hasPrefix:@"argument"]) {
-                NSString *argumentName = [context stringByReplacingOccurrencesOfString:@"argument '" withString:@""];
-                argumentName = [argumentName stringByReplacingOccurrencesOfString:@"'" withString:@""];
-                *error = [CSSchemaValidationError mediaValidationError:argumentName
-                                                         validationErrors:errors
-                                                                    value:value];
-            } else {
-                *error = [CSSchemaValidationError outputValidationError:errors value:value];
-            }
-        }
-        return NO;
-    }
-
-    return YES;
+    return errors;
 }
 
 - (BOOL)validateValueType:(id)value expectedType:(NSString *)expectedType errors:(NSMutableArray<NSString *> *)errors {
@@ -470,11 +452,7 @@ NSString * const CSSchemaValidationErrorValidationErrorsKey = @"CSSchemaValidati
             NSDictionary *propSchema = properties[propName];
             if (propSchema) {
                 // Recursively validate property
-                NSMutableArray *propErrors = [NSMutableArray array];
-                if (![self validateValue:object[propName]
-                          againstSchema:propSchema
-                                context:[NSString stringWithFormat:@"property '%@'", propName]
-                                  error:nil]) {
+                if ([self schemaErrorsOfValue:object[propName] schema:propSchema].count > 0) {
                     [errors addObject:[NSString stringWithFormat:@"Property '%@' validation failed", propName]];
                 }
             }
@@ -501,11 +479,7 @@ NSString * const CSSchemaValidationErrorValidationErrorsKey = @"CSSchemaValidati
     // Validate each item
     if (items) {
         for (NSUInteger i = 0; i < array.count; i++) {
-            NSMutableArray *itemErrors = [NSMutableArray array];
-            if (![self validateValue:array[i]
-                      againstSchema:items
-                            context:[NSString stringWithFormat:@"array item %lu", (unsigned long)i]
-                              error:nil]) {
+            if ([self schemaErrorsOfValue:array[i] schema:items].count > 0) {
                 [errors addObject:[NSString stringWithFormat:@"Array item %lu validation failed", (unsigned long)i]];
             }
         }

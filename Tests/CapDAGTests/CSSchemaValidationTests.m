@@ -30,6 +30,23 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     return registry;
 }
 
+static NSString * const CSSizeUrn = @"media:enc=utf8;size=large|small";
+static NSString * const CSSmallUrn = @"media:enc=utf8;size=small";
+static NSString * const CSLargeUrn = @"media:enc=utf8;size=large";
+
+/// A registry holding the definitions of the two shapes of CSSizeUrn: a small
+/// size of at most 3 characters and a large one of at least 10, each stating
+/// it in its JSON schema and its validation rules.
+static CSFabricRegistry *sizeRegistry(void) {
+    return registryWithSpecs(@[
+        @{@"urn": CSSmallUrn, @"media_type": @"text/plain", @"title": CSSmallUrn,
+          @"schema": @{@"type": @"string", @"maxLength": @3},
+          @"validation": @{@"max_length": @3}},
+        @{@"urn": CSLargeUrn, @"media_type": @"text/plain", @"title": CSLargeUrn,
+          @"schema": @{@"type": @"string", @"minLength": @10},
+          @"validation": @{@"min_length": @10}},
+    ]);
+}
 
 @implementation CSSchemaValidationTests
 
@@ -350,7 +367,10 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     XCTAssertTrue([error isKindOfClass:[CSValidationError class]]);
 
     CSValidationError *validationError = (CSValidationError *)error;
-    XCTAssertEqual(validationError.validationType, CSValidationErrorTypeSchemaValidationFailed);
+    XCTAssertEqual(validationError.validationType, CSValidationErrorTypeInvalidArgumentType);
+    XCTAssertEqual(validationError.refusals.count, 1u, @"one refusal for the one definition: %@", error);
+    XCTAssertEqualObjects(validationError.refusals.firstObject.mediaUrn, @"media:enc=utf8;record;user");
+    XCTAssertNotNil(validationError.refusals.firstObject.schemaErrors, @"the schema refuses the value: %@", error);
 }
 
 // TEST6373: Integration with output validation
@@ -420,7 +440,9 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
     XCTAssertTrue([error isKindOfClass:[CSValidationError class]]);
 
     CSValidationError *validationError = (CSValidationError *)error;
-    XCTAssertEqual(validationError.validationType, CSValidationErrorTypeSchemaValidationFailed);
+    XCTAssertEqual(validationError.validationType, CSValidationErrorTypeInvalidOutputType);
+    XCTAssertEqual(validationError.refusals.count, 1u, @"one refusal for the one definition: %@", error);
+    XCTAssertNotNil(validationError.refusals.firstObject.schemaErrors, @"the schema refuses the value: %@", error);
 }
 
 #pragma mark - Complex Schema Validation Tests
@@ -810,5 +832,146 @@ static CSFabricRegistry *registryWithSpecs(NSArray<NSDictionary *> *specs) {
 // XV5 (no-inline-media-def-redefinition) tests removed: caps no
 // longer carry inline `mediaDefs` arrays, so the situation the rule
 // guarded against is structurally impossible.
+
+#pragma mark - A media URN naming a set of values
+
+// TEST7352: an argument whose type names a set of values is held to the
+// definition of each shape: a value one of them takes passes, and one none
+// takes is refused naming each definition. The schema validator holds it the
+// same way.
+- (void)test7352_anArgumentOfASetOfValuesIsHeldToAShapesDefinition {
+    CSFabricRegistry *registry = sizeRegistry();
+    NSError *error = nil;
+    CSCapUrn *urn = [CSCapUrn fromString:@"cap:in=\"media:void\";measure;out=\"media:void\"" error:&error];
+    XCTAssertNotNil(urn, @"%@", error);
+    CSCap *cap = [CSCap capWithUrn:urn title:@"Measure" aliases:@[@"measure"]];
+    CSCapArg *arg = [CSCapArg argWithMediaUrn:CSSizeUrn name:@"size" required:YES
+                                      sources:@[[CSArgSource positionSource:0]]];
+    [cap addArg:arg];
+
+    for (NSString *taken in @[@"ab", @"abcdefghijk"]) {
+        error = nil;
+        XCTAssertTrue([CSInputValidator validateArguments:@[taken] cap:cap registry:registry error:&error],
+                      @"'%@' is a value of one shape: %@", taken, error);
+    }
+    error = nil;
+    XCTAssertFalse([CSInputValidator validateArguments:@[@"abcdef"] cap:cap registry:registry error:&error],
+                   @"a value of neither shape is refused");
+    XCTAssertTrue([error isKindOfClass:[CSValidationError class]], @"%@", error);
+    XCTAssertEqual(((CSValidationError *)error).validationType, CSValidationErrorTypeInvalidArgumentType, @"%@", error);
+    XCTAssertEqual(((CSValidationError *)error).refusals.count, 2u, @"one refusal for each definition: %@", error);
+    XCTAssertTrue([error.localizedDescription containsString:CSSmallUrn] &&
+                  [error.localizedDescription containsString:CSLargeUrn],
+                  @"each definition is named: %@", error.localizedDescription);
+
+    CSJSONSchemaValidator *schemas = [CSJSONSchemaValidator validator];
+    for (NSString *taken in @[@"ab", @"abcdefghijk"]) {
+        error = nil;
+        XCTAssertTrue([schemas validateArgument:arg withValue:taken registry:registry error:&error],
+                      @"'%@' matches one shape's schema: %@", taken, error);
+    }
+    error = nil;
+    XCTAssertFalse([schemas validateArgument:arg withValue:@"abcdef" registry:registry error:&error],
+                   @"a value no shape's schema takes is refused");
+    XCTAssertTrue([error.localizedDescription containsString:CSSmallUrn] &&
+                  [error.localizedDescription containsString:CSLargeUrn],
+                  @"each definition is named: %@", error.localizedDescription);
+}
+
+// TEST7353: an output whose type names a set of values is held to the
+// definition of each shape, as an argument is.
+- (void)test7353_anOutputOfASetOfValuesIsHeldToAShapesDefinition {
+    CSFabricRegistry *registry = sizeRegistry();
+    NSError *error = nil;
+    CSCapUrn *urn = [CSCapUrn fromString:[NSString stringWithFormat:@"cap:in=\"media:void\";measure;out=\"%@\"", CSSizeUrn]
+                                   error:&error];
+    XCTAssertNotNil(urn, @"%@", error);
+    CSCap *cap = [CSCap capWithUrn:urn title:@"Measure" aliases:@[@"measure"]];
+    CSCapOutput *output = [CSCapOutput outputWithMediaUrn:CSSizeUrn name:@"size" outputDescription:@"The size"];
+    [cap addOutput:output];
+    XCTAssertNotNil([cap mainOutput], @"the output is the cap's out=");
+
+    for (NSString *taken in @[@"ab", @"abcdefghijk"]) {
+        error = nil;
+        XCTAssertTrue([CSOutputValidator validateOutput:taken cap:cap registry:registry error:&error],
+                      @"'%@' is a value of one shape: %@", taken, error);
+    }
+    error = nil;
+    XCTAssertFalse([CSOutputValidator validateOutput:@"abcdef" cap:cap registry:registry error:&error],
+                   @"a value of neither shape is refused");
+    XCTAssertTrue([error isKindOfClass:[CSValidationError class]], @"%@", error);
+    XCTAssertEqual(((CSValidationError *)error).validationType, CSValidationErrorTypeInvalidOutputType, @"%@", error);
+    XCTAssertTrue([error.localizedDescription containsString:CSSmallUrn] &&
+                  [error.localizedDescription containsString:CSLargeUrn],
+                  @"each definition is named: %@", error.localizedDescription);
+
+    CSJSONSchemaValidator *schemas = [CSJSONSchemaValidator validator];
+    for (NSString *taken in @[@"ab", @"abcdefghijk"]) {
+        error = nil;
+        XCTAssertTrue([schemas validateOutput:output withValue:taken registry:registry error:&error],
+                      @"'%@' matches one shape's schema: %@", taken, error);
+    }
+    error = nil;
+    XCTAssertFalse([schemas validateOutput:output withValue:@"abcdef" registry:registry error:&error],
+                   @"a value no shape's schema takes is refused");
+    XCTAssertTrue([error.localizedDescription containsString:CSSmallUrn] &&
+                  [error.localizedDescription containsString:CSLargeUrn],
+                  @"each definition is named: %@", error.localizedDescription);
+}
+
+// TEST7356: a media definition's profile URL is no rule: a definition naming
+// a profile and declaring neither a schema nor validation keys takes every
+// value, a string under a URL ending /schema/integer among them, as an
+// argument's value and as an output. capdag-objc fetches nothing from it.
+- (void)test7356_aProfileUrlIsNoRuleAndNothingIsFetched {
+    NSString *count = @"media:count;numeric";
+    CSFabricRegistry *registry = registryWithSpecs(@[
+        @{@"urn": count, @"media_type": @"application/json", @"title": @"Count",
+          @"profile_uri": @"https://capdag.com/schema/integer"},
+    ]);
+    NSError *error = nil;
+    CSCapUrn *urn = [CSCapUrn fromString:[NSString stringWithFormat:@"cap:in=\"media:void\";count;out=\"%@\"", count]
+                                   error:&error];
+    XCTAssertNotNil(urn, @"%@", error);
+    CSCap *cap = [CSCap capWithUrn:urn title:@"Count" aliases:@[@"count"]];
+    [cap addArg:[CSCapArg argWithMediaUrn:count name:@"count" required:YES
+                                  sources:@[[CSArgSource positionSource:0]]]];
+    [cap addOutput:[CSCapOutput outputWithMediaUrn:count name:@"count" outputDescription:@"The count"]];
+
+    for (id value in @[@"twelve", @2.5, @{@"n": @1}, @12]) {
+        error = nil;
+        XCTAssertTrue([CSInputValidator validateArguments:@[value] cap:cap registry:registry error:&error],
+                      @"%@ is an argument value: %@", value, error);
+        error = nil;
+        XCTAssertTrue([CSOutputValidator validateOutput:value cap:cap registry:registry error:&error],
+                      @"%@ is an output: %@", value, error);
+    }
+}
+
+// TEST8517: every definition a media URN resolves to is judged: a definition
+// whose validation pattern does not compile fails the call as a malformed cap
+// schema naming it, even when another definition takes the value.
+- (void)test8517_aMalformedRuleOfAnyShapeIsTheCapsError {
+    CSFabricRegistry *registry = registryWithSpecs(@[
+        @{@"urn": CSSmallUrn, @"media_type": @"text/plain", @"title": @"Small",
+          @"validation": @{@"max_length": @3}},
+        @{@"urn": CSLargeUrn, @"media_type": @"text/plain", @"title": @"Large",
+          @"validation": @{@"pattern": @"(unclosed"}},
+    ]);
+    NSError *error = nil;
+    CSCapUrn *urn = [CSCapUrn fromString:@"cap:in=\"media:void\";measure;out=\"media:void\"" error:&error];
+    XCTAssertNotNil(urn, @"%@", error);
+    CSCap *cap = [CSCap capWithUrn:urn title:@"Measure" aliases:@[@"measure"]];
+    [cap addArg:[CSCapArg argWithMediaUrn:CSSizeUrn name:@"size" required:YES
+                                  sources:@[[CSArgSource positionSource:0]]]];
+
+    XCTAssertFalse([CSInputValidator validateArguments:@[@"ab"] cap:cap registry:registry error:&error],
+                   @"the small definition takes 'ab', and the large one's pattern is still judged");
+    XCTAssertTrue([error isKindOfClass:[CSValidationError class]], @"%@", error);
+    XCTAssertEqual(((CSValidationError *)error).validationType, CSValidationErrorTypeInvalidCapSchema, @"%@", error);
+    XCTAssertTrue([error.localizedDescription containsString:@"(unclosed"] &&
+                  [error.localizedDescription containsString:CSLargeUrn],
+                  @"the pattern and its definition are named: %@", error.localizedDescription);
+}
 
 @end

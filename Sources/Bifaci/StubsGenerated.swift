@@ -53,7 +53,7 @@ public let stubLanguages: [StubLanguage] = [
 #!/usr/bin/env python3
 """__CARTRIDGE_NAME__ — a CapDAG cartridge (Python), scaffolded by `capdag dev new`.
 
-Reads UTF-8 text on stdin and emits a single tag word: `positive`,
+Reads prose on stdin and emits a label set of one label: `positive`,
 `neutral`, or `negative`.
 
 The judgment is made by a REAL model: this cartridge does no inference itself,
@@ -166,11 +166,12 @@ class TagOp(Op):
         )
 
 
-# --- URN + manifest. Media/cap URNs are seeded from the project name so they -
-#     are unique per project and never collide with the published fabric. -----
+# --- URN + manifest. The cap URN is seeded from the project name, so it is ----
+#     unique per project; the types it names are the fabric's: a type a -------
+#     cartridge names is published in the fabric first. ----------------------
 
-IN_MEDIA = "media:enc=utf8;__CARTRIDGE_NAME__-input"
-OUT_MEDIA = "media:enc=utf8;__CARTRIDGE_NAME__-tag"
+IN_MEDIA = "media:enc=utf8;text=prose"
+OUT_MEDIA = "media:enc=utf8;label-set"
 
 
 def _cap_urn() -> CapUrn:
@@ -214,7 +215,7 @@ def build_manifest() -> CapManifest:
         CapOutput(
             media_urn=OUT_MEDIA,
             name="tag",
-            output_description="One of the literal strings 'positive', 'neutral', or 'negative'.",
+            output_description="A label set of one label: 'positive', 'neutral' or 'negative'.",
         )
     )
 
@@ -223,7 +224,7 @@ def build_manifest() -> CapManifest:
 
     return CapManifest(
         name="__CARTRIDGE_NAME__",
-        version="1.247.2662",
+        version="1.248.2681",
         channel="nightly",          # 'nightly' or 'release'; nightly for dev.
         registry_url=None,           # None => dev cartridge (installed locally).
         description="Classify a piece of text as positive, neutral, or negative.",
@@ -316,7 +317,7 @@ cartridge.json
                 contents: ##"""
 //! __CARTRIDGE_NAME__ — a CapDAG cartridge (Rust), scaffolded by `capdag dev new`.
 //!
-//! Reads UTF-8 text on stdin and emits a single tag word: `positive`,
+//! Reads prose on stdin and emits a label set of one label: `positive`,
 //! `neutral`, or `negative`.
 //!
 //! The judgment is made by a REAL model: this cartridge does no inference
@@ -442,11 +443,12 @@ impl Op<()> for TagOp {
     }
 }
 
-// --- URN + manifest. Media/cap URNs are seeded from the project name so they -
-//     are unique per project and never collide with the published fabric. -----
+// --- URN + manifest. The cap URN is seeded from the project name, so it is ----
+//     unique per project; the types it names are the fabric's: a type a -------
+//     cartridge names is published in the fabric first. ----------------------
 
-const IN_MEDIA: &str = "media:enc=utf8;__CARTRIDGE_NAME__-input";
-const OUT_MEDIA: &str = "media:enc=utf8;__CARTRIDGE_NAME__-tag";
+const IN_MEDIA: &str = "media:enc=utf8;text=prose";
+const OUT_MEDIA: &str = "media:enc=utf8;label-set";
 
 /// Build the cap URN ONCE via the builder, so the string we register with
 /// matches the runtime's canonical (alphabetically-sorted) byte form.
@@ -492,7 +494,7 @@ fn build_manifest() -> CapManifest {
     cap.add_output(CapOutput::new(
         OUT_MEDIA,
         "tag",
-        "One of the literal strings 'positive', 'neutral', or 'negative'.",
+        "A label set of one label: 'positive', 'neutral' or 'negative'.",
     ));
 
     // Every cartridge advertises CAP_IDENTITY; the runtime auto-registers its handler.
@@ -529,7 +531,7 @@ async fn main() -> Result<()> {
                 contents: #"""
 [package]
 name = "__CARTRIDGE_NAME__"
-version = "1.247.2662"
+version = "1.248.2681"
 edition = "2021"
 
 [dependencies]
@@ -558,7 +560,7 @@ tokio = { version = "1.0", features = ["full"] }
 # They pin which fabric manifest and which cartridge registry regime this
 # cartridge is compiled against, and they must match the capdag version above.
 [env]
-MFR_FABRIC_MANIFEST_VERSION = "17"
+MFR_FABRIC_MANIFEST_VERSION = "19"
 MFR_CARTRIDGE_REGISTRY_VERSION = "4"
 
 """#,
@@ -650,7 +652,7 @@ cartridge.json
                 contents: #"""
 // __CARTRIDGE_NAME__ — a CapDAG cartridge (Go), scaffolded by `capdag dev new`.
 //
-// Reads UTF-8 text on stdin and emits a single tag word: `positive`,
+// Reads prose on stdin and emits a label set of one label: `positive`,
 // `neutral`, or `negative`.
 //
 // The judgment is made by a REAL model: this cartridge does no inference
@@ -774,12 +776,13 @@ func collectText(frames <-chan bifaci.Frame) (string, error) {
 	return string(payload), nil
 }
 
-// --- URN + manifest. Media/cap URNs are seeded from the project name so they -
-//     are unique per project and never collide with the published fabric. -----
+// --- URN + manifest. The cap URN is seeded from the project name, so it is ----
+//     unique per project; the types it names are the fabric's: a type a -------
+//     cartridge names is published in the fabric first. ----------------------
 
 const (
-	inMedia  = "media:enc=utf8;__CARTRIDGE_NAME__-input"
-	outMedia = "media:enc=utf8;__CARTRIDGE_NAME__-tag"
+	inMedia  = "media:enc=utf8;text=prose"
+	outMedia = "media:enc=utf8;label-set"
 )
 
 // capURN builds the cap URN ONCE via the builder, so the string we register
@@ -821,7 +824,7 @@ func buildManifest() *bifaci.CapManifest {
 	)}
 	c.AddOutput(*cap.NewCapOutput(
 		outMedia, "tag",
-		"One of the literal strings 'positive', 'neutral', or 'negative'.",
+		"A label set of one label: 'positive', 'neutral' or 'negative'.",
 	))
 
 	// Every cartridge advertises CAP_IDENTITY; the runtime auto-registers its handler.
@@ -832,7 +835,7 @@ func buildManifest() *bifaci.CapManifest {
 
 	return capdag.NewCapManifest(
 		"__CARTRIDGE_NAME__",
-		"1.247.2662",
+		"1.248.2681",
 		"nightly", // 'nightly' or 'release'; nightly for dev.
 		nil,       // nil => dev cartridge (installed locally).
 		"Classify a piece of text as positive, neutral, or negative.",
@@ -950,7 +953,7 @@ cartridge.json
                 contents: #"""
 // __CARTRIDGE_NAME__ — a CapDAG cartridge (Swift), scaffolded by `capdag dev new`.
 //
-// Reads UTF-8 text on stdin and emits a single tag word: `positive`,
+// Reads prose on stdin and emits a label set of one label: `positive`,
 // `neutral`, or `negative`.
 //
 // The judgment is made by a REAL model: this cartridge does no inference
@@ -1048,11 +1051,12 @@ struct TagOp: Op, Sendable {
     }
 }
 
-// --- URN + manifest. Media/cap URNs are seeded from the project name so they -
-//     are unique per project and never collide with the published fabric. -----
+// --- URN + manifest. The cap URN is seeded from the project name, so it is ----
+//     unique per project; the types it names are the fabric's: a type a -------
+//     cartridge names is published in the fabric first. ----------------------
 
-let inMedia = "media:enc=utf8;__CARTRIDGE_NAME__-input"
-let outMedia = "media:enc=utf8;__CARTRIDGE_NAME__-tag"
+let inMedia = "media:enc=utf8;text=prose"
+let outMedia = "media:enc=utf8;label-set"
 
 /// Build the cap URN ONCE via the builder, so the string we register with
 /// matches the runtime's canonical (alphabetically-sorted) byte form.
@@ -1097,7 +1101,7 @@ func buildManifest() -> Manifest {
             CapOutput(
                 mediaUrn: outMedia,
                 name: "tag",
-                outputDescription: "One of the literal strings 'positive', 'neutral', or 'negative'."
+                outputDescription: "A label set of one label: 'positive', 'neutral' or 'negative'."
             )
         ],
         // The fabric dim the `language=en` tag comes from, and the value chosen
@@ -1111,7 +1115,7 @@ func buildManifest() -> Manifest {
 
     return Manifest(
         name: "__CARTRIDGE_NAME__",
-        version: "1.247.2662",
+        version: "1.248.2681",
         channel: "nightly",   // 'nightly' or 'release'; nightly for dev.
         registryURL: nil,     // nil => dev cartridge (installed locally).
         description: "Classify a piece of text as positive, neutral, or negative.",

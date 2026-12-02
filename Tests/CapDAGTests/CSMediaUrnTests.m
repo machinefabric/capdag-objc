@@ -240,7 +240,7 @@ static NSArray<NSString *> *CSMediaTexts(NSArray<CSMediaUrn *> *urns) {
     XCTAssertFalse([[CSMediaUrn fromString:@"media:enc=utf8" error:&e] isJson]);
 }
 
-// TEST067: A media is characters iff it declares an encoding (`enc=`). Every textual value carries it — free text and the textual serializations alike (a JSON record is UTF-8) — while a boolean, a number, an image and the top type do not. Whether text is written to be read is `plain-text`'s to say (TEST1973), never enc's.
+// TEST067: A media is characters iff it declares an encoding (`enc=`). Every textual value carries it — free text and the textual serializations alike (a JSON record is UTF-8) — while a boolean, a number, an image and the top type do not. What a text is for is `text`'s to say (TEST1973), never enc's.
 - (void)test067_is_text {
     NSError *e;
     // Has enc= → characters
@@ -254,7 +254,7 @@ static NSArray<NSString *> *CSMediaTexts(NSArray<CSMediaUrn *> *urns) {
     XCTAssertNil([[CSMediaUrn fromString:CSMediaObject error:&e] getTag:@"enc"]);      // media:record
 }
 
-// TEST1973: Plain text is UTF-8 text written to be read. Every prose file type and the kinds of plain text conform to MEDIA_PLAIN_TEXT; a bare UTF-8 string, markup and serialized data do not. Every textual value — plain text and the textual serializations alike — is a UTF-8 string and conforms to MEDIA_STRING.
+// TEST1973: Prose is UTF-8 text written to be read. Every prose file type, a document page and the kinds of prose conform to MEDIA_PLAIN_TEXT; a bare UTF-8 string, markup, serialized data and pip requirements do not. Every textual value — prose and the textual serializations alike — is a UTF-8 string and conforms to MEDIA_STRING.
 - (void)test1973_plain_text_and_utf8_strings {
     NSError *e;
     CSMediaUrn *plain = [CSMediaUrn fromString:CSMediaPlainText error:&e];
@@ -264,10 +264,11 @@ static NSArray<NSString *> *CSMediaTexts(NSArray<CSMediaUrn *> *urns) {
     for (NSString *urn in @[CSMediaTxt, CSMediaMd, CSMediaRst, CSMediaLog, CSMediaTextablePage,
                             @"media:enc=utf8;text=prose;text-kind=digitized",
                             @"media:enc=utf8;text=prose;text-kind=image-description"]) {
-        XCTAssertTrue([[CSMediaUrn fromString:urn error:&e] conformsTo:plain], @"%@ is plain text", urn);
+        XCTAssertTrue([[CSMediaUrn fromString:urn error:&e] conformsTo:plain], @"%@ is prose", urn);
     }
-    for (NSString *urn in @[CSMediaString, CSMediaHtml, CSMediaJson, CSMediaYaml, CSMediaCsv, @"media:code;enc=utf8;python"]) {
-        XCTAssertFalse([[CSMediaUrn fromString:urn error:&e] conformsTo:plain], @"%@ is not plain text", urn);
+    for (NSString *urn in @[CSMediaString, CSMediaHtml, CSMediaJson, CSMediaYaml, CSMediaCsv, @"media:code;enc=utf8;python",
+                            @"media:enc=utf8;ext=txt;text=pip-requirements"]) {
+        XCTAssertFalse([[CSMediaUrn fromString:urn error:&e] conformsTo:plain], @"%@ is not prose", urn);
     }
     for (NSString *urn in @[CSMediaPlainText, CSMediaTxt, CSMediaHtml, CSMediaJson, CSMediaJsonList, CSMediaYaml, CSMediaCsv]) {
         XCTAssertTrue([[CSMediaUrn fromString:urn error:&e] conformsTo:string], @"%@ is a UTF-8 string", urn);
