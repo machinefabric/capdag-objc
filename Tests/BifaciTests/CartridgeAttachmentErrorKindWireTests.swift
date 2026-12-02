@@ -41,6 +41,7 @@ final class CartridgeAttachmentErrorKindWireTests: XCTestCase {
             (.disabled,            "disabled"),
             (.registryUnverified,  "registry_unverified"),
             (.fabricManifestVersionMismatch, "fabric_manifest_version_mismatch"),
+            (.duplicate,           "duplicate"),
         ]
         for (kind, expectedRaw) in expected {
             XCTAssertEqual(
@@ -63,7 +64,7 @@ final class CartridgeAttachmentErrorKindWireTests: XCTestCase {
             .incompatible, .manifestInvalid, .handshakeFailed,
             .identityRejected, .entryPointMissing, .quarantined,
             .misplaced, .notListed, .disabled, .registryUnverified,
-            .fabricManifestVersionMismatch,
+            .fabricManifestVersionMismatch, .duplicate,
         ]
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
@@ -103,6 +104,7 @@ final class CartridgeAttachmentErrorKindWireTests: XCTestCase {
             ("disabled",            .disabled),
             ("registry_unverified", .registryUnverified),
             ("fabric_manifest_version_mismatch", .fabricManifestVersionMismatch),
+            ("duplicate", .duplicate),
         ]
         let decoder = JSONDecoder()
         for (raw, expectedKind) in wireExpectations {

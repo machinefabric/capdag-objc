@@ -417,6 +417,22 @@ private final class ResponseChannel: @unchecked Sendable {
 ///
 /// Routes requests based on cap URN matching and tracks bidirectional request/response flows.
 /// Uses XID (routing ID) presence to distinguish response direction from request direction.
+/// One cap of one attached cartridge in the switch's cap table: the cap, the
+/// master that reaches the cartridge, and the cartridge's identity.
+struct RouteEntry: Equatable {
+    let cap: String
+    let masterIdx: Int
+    let cartridge: CartridgeAddress
+}
+
+/// Where a call goes: the cartridge chosen for it, the cap of that cartridge
+/// that serves it, and the master that reaches the cartridge.
+public struct Route: Equatable, Sendable {
+    public let masterIdx: Int
+    public let cap: String
+    public let cartridge: CartridgeAddress
+}
+
 @available(macOS 10.15.4, iOS 13.4, *)
 public final class RelaySwitch: @unchecked Sendable {
     private var masters: [MasterConnection] = []
@@ -425,7 +441,9 @@ public final class RelaySwitch: @unchecked Sendable {
     /// many requests the switch dispatches through it at a time. Mirrors
     /// the reference `RelaySwitch.admission`.
     internal let admission = AdmissionController()
-    private var capTable: [(capUrn: String, masterIdx: Int)] = []
+    /// One entry per cap of every attached cartridge of every healthy
+    /// master, in attach order: the cartridges a call can be routed to.
+    private var capTable: [RouteEntry] = []
 
     /// Unified per-request state (L7): routing, origin, peer markers,
     /// cancel-cascade children, external response channel, per-stream flow
@@ -636,18 +654,25 @@ public final class RelaySwitch: @unchecked Sendable {
             // regardless of whether we run the identity probe.
             let seqAssigner = SeqAssigner()
 
-            // End-to-end identity verification. The probe traverses the
-            // relay chain to a cartridge — it is only meaningful when the
-            // host has at least one advertised cap. An empty cap list
-            // means "no cartridges attached successfully"; the master
+            // End-to-end identity verification, addressed to the master's
+            // first attached cartridge. A master with no attached cartridge
+            // is not probed: there is no cartridge to echo the nonce, and it
             // still joins so its `installed_cartridges` attachment errors
             // reach the engine.
-            if !caps.isEmpty {
+            let probeTarget: CartridgeAddress?
+            do {
+                probeTarget = try identityProbeTarget(notifyPayload.installedCartridges)
+            } catch {
+                throw RelaySwitchError.protocolError("master \(masterIdx): identity verification: \(error.localizedDescription)")
+            }
+            if let target = probeTarget {
                 xidCounter += 1
                 let xid = MessageId.uint(xidCounter)
 
                 let reqId = MessageId.newUUID()
-                for var frame in identityProbeFrames(rid: reqId, xid: xid) {
+                var probe = identityProbeFrames(rid: reqId, xid: xid)
+                target.stamp(&probe[0])
+                for var frame in probe {
                     seqAssigner.assign(&frame)
                     try socketWriter.write(frame)
                 }
@@ -1008,7 +1033,13 @@ public final class RelaySwitch: @unchecked Sendable {
         // failure into `identity_failure` and registers unhealthy rather
         // than returning Err.
         var identityFailure: String? = nil
-        if !caps.isEmpty {
+        let probeTarget: CartridgeAddress?
+        do {
+            probeTarget = try identityProbeTarget(notifyPayload.installedCartridges)
+        } catch {
+            throw RelaySwitchError.protocolError("new master \(masterIdx): identity verification: \(error.localizedDescription)")
+        }
+        if let target = probeTarget {
             lock.lock()
             xidCounter += 1
             let xid = MessageId.uint(xidCounter)
@@ -1017,7 +1048,9 @@ public final class RelaySwitch: @unchecked Sendable {
             let reqId = MessageId.newUUID()
 
             do {
-                for var frame in identityProbeFrames(rid: reqId, xid: xid) {
+                var probe = identityProbeFrames(rid: reqId, xid: xid)
+                target.stamp(&probe[0])
+                for var frame in probe {
                     seqAssigner.assign(&frame)
                     try socketWriter.write(frame)
                 }
@@ -1196,14 +1229,14 @@ public final class RelaySwitch: @unchecked Sendable {
 
     /// Diagnostic / test hook: which master (if any) a REQ for `capUrn`
     /// would route to right now. Goes through the real dispatch path
-    /// (`findMasterForCap` → `isDispatchable` + specificity ranking over
+    /// (`findRouteForCap` → `isDispatchable` + specificity ranking over
     /// the HEALTHY-only cap table) — never a string comparison of URNs.
     /// Mirrors Rust's `find_master_for_cap(cap, preferred)` used by the
     /// parity tests to assert routability.
     func routableMaster(forCap capUrn: String, preferredCap: String? = nil) -> Int? {
         lock.lock()
         defer { lock.unlock() }
-        return findMasterForCap(capUrn, preferredCap: preferredCap)
+        return findRouteForCap(capUrn, preferredCap: preferredCap)?.masterIdx
     }
 
     /// Subscribe to changes in the *routable* capability set. The
@@ -1261,19 +1294,27 @@ public final class RelaySwitch: @unchecked Sendable {
     ) throws {
         var available = Set<AdmissionKey>()
         for record in cartridges {
+            // A record the host did not attach (attachment error set) is
+            // inventory, not a handler: it was never spawned, has no runtime
+            // stats, and the cap table leaves it out, so nothing is admitted
+            // against it. It must not cost the master its admission.
+            if record.attachmentError != nil { continue }
             guard let stats = record.runtimeStats else {
                 throw RelaySwitchError.protocolError(
                     "cartridge '\(record.id)' on master \(masterIdx) is missing mandatory runtime_stats"
                 )
             }
             let key = Self.admissionKey(masterIdx: masterIdx, record: record)
-            // A host may expose several process instances of the same logical
-            // install. They share one admission identity: preserve the first
-            // host-ordered record, matching host dispatch.
-            if available.insert(key).inserted {
-                admission.configurePools(
-                    key, pools: try Self.poolCapacities(stats, cartridgeId: record.id))
+            // Two artifacts of one identity on a master are refused by its
+            // host when they attach, so each key here is one cartridge.
+            guard available.insert(key).inserted else {
+                throw RelaySwitchError.protocolError(
+                    "master \(masterIdx) advertises cartridge \(record.id) \(record.version) "
+                        + "(\(record.channel), \(record.registryURL ?? "dev"), sha256 \(record.sha256)) attached twice: "
+                        + "a host refuses two artifacts of one identity")
             }
+            admission.configurePools(
+                key, pools: try Self.poolCapacities(stats, cartridgeId: record.id))
         }
         admission.reconcileMaster(masterIdx, available: available)
     }
@@ -1353,40 +1394,24 @@ public final class RelaySwitch: @unchecked Sendable {
         }
     }
 
-    /// The cap's admission CHAIN — each (install, pool) permit domain a
-    /// dispatch is held against, in order (singleton, declared pools,
-    /// `all`), paired with per-pool effective capacities — on this master.
-    /// Caller must hold `lock`. Mirrors `cap_admission_target`.
-    internal func capAdmissionTargetLocked(
-        _ masterIdx: Int,
-        _ registeredCap: String
-    ) throws -> [(key: PoolKey, capacity: UInt64)] {
+    /// The pool CHAIN a call routed by `route` is admitted against: the
+    /// chosen cartridge's, for the cap of it that serves the call — each
+    /// (install, pool) permit domain in order (singleton, declared pools,
+    /// `all`), paired with per-pool effective capacities. Caller must hold
+    /// `lock`. Mirrors `cap_admission_target`.
+    internal func capAdmissionTargetLocked(_ route: Route) throws -> [(key: PoolKey, capacity: UInt64)] {
+        let masterIdx = route.masterIdx
         guard masterIdx >= 0, masterIdx < masters.count else {
             throw RelaySwitchError.protocolError(
                 "selected master index \(masterIdx) no longer exists")
         }
-        var owner: InstalledCartridgeRecord?
-        var ownerKey: AdmissionKey?
-        for record in masters[masterIdx].installedCartridges {
-            if record.attachmentError != nil { continue }
-            guard record.capUrns().contains(registeredCap) else { continue }
-            let key = Self.admissionKey(masterIdx: masterIdx, record: record)
-            if owner == nil {
-                owner = record
-                ownerKey = key
-                continue
-            }
-            if key != ownerKey {
-                throw RelaySwitchError.protocolError(
-                    "master \(masterIdx) has multiple distinct installed cartridges claiming "
-                        + "cap '\(registeredCap)'; routing is ambiguous")
-            }
-        }
-        guard let cartridge = owner, let key = ownerKey else {
+        guard let cartridge = masters[masterIdx].installedCartridges.first(where: {
+            $0.attachmentError == nil && route.cartridge.names($0)
+        }) else {
             throw RelaySwitchError.protocolError(
-                "master \(masterIdx) advertises cap '\(registeredCap)' without an "
-                    + "installed-cartridge owner")
+                "master \(masterIdx) no longer carries cartridge \(route.cartridge), chosen for cap '\(route.cap)'")
         }
+        let key = Self.admissionKey(masterIdx: masterIdx, record: cartridge)
         guard let stats = cartridge.runtimeStats else {
             throw RelaySwitchError.protocolError(
                 "cartridge '\(cartridge.id)' on master \(masterIdx) is missing mandatory runtime_stats")
@@ -1394,22 +1419,7 @@ public final class RelaySwitch: @unchecked Sendable {
         admission.configurePools(
             key, pools: try Self.poolCapacities(stats, cartridgeId: cartridge.id))
         return try Self.admissionChain(
-            install: key, stats: stats, registeredCap: registeredCap, cartridgeId: cartridge.id)
-    }
-
-    /// The cap-table entry on this master that `capUrn` dispatches to. Caller
-    /// must hold `lock`.
-    internal func registeredCapForLocked(_ masterIdx: Int, _ capUrn: String) throws -> String {
-        guard let requestUrn = try? CSCapUrn.fromString(capUrn) else {
-            throw RelaySwitchError.noHandler(capUrn)
-        }
-        for entry in capTable where entry.masterIdx == masterIdx {
-            guard let registeredUrn = try? CSCapUrn.fromString(entry.capUrn) else { continue }
-            if registeredUrn.isDispatchable(requestUrn) {
-                return entry.capUrn
-            }
-        }
-        throw RelaySwitchError.noHandler(capUrn)
+            install: key, stats: stats, registeredCap: route.cap, cartridgeId: cartridge.id)
     }
 
     /// Authoritative minimum effective capacity across the pool chain
@@ -1420,33 +1430,34 @@ public final class RelaySwitch: @unchecked Sendable {
     public func admissionCapacityForCap(_ capUrn: String) throws -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
-        guard let destIdx = findMasterForCap(capUrn, preferredCap: nil) else {
+        guard let route = findRouteForCap(capUrn, preferredCap: nil) else {
             throw RelaySwitchError.noHandler(capUrn)
         }
-        let registered = try registeredCapForLocked(destIdx, capUrn)
-        let chain = try capAdmissionTargetLocked(destIdx, registered)
+        let chain = try capAdmissionTargetLocked(route)
         let bounded = chain.map(\.capacity).filter { $0 > 0 }
         return bounded.min() ?? 0
     }
 
-    /// Resolve the cartridge that will serve `capUrn` and take its admission
-    /// slot, waiting for capacity. Called WITHOUT `lock` held: acquiring can
-    /// block, and blocking under the switch lock would deadlock every path that
-    /// must run for a slot to be released.
+    /// Choose the cartridge that will serve `capUrn` and take its admission
+    /// slot, waiting for capacity. Returns the permit and the route it was
+    /// taken for: the call goes to that cartridge. Called WITHOUT `lock`
+    /// held: acquiring can block, and blocking under the switch lock would
+    /// deadlock every path that must run for a slot to be released.
     internal func acquireCapAdmission(
         _ capUrn: String,
         preferredCap: String?
-    ) throws -> AdmissionPermit {
+    ) throws -> (permit: AdmissionPermit, route: Route) {
         lock.lock()
+        let route: Route
         let chain: [PoolKey]
         do {
-            guard let destIdx = findMasterForCap(capUrn, preferredCap: preferredCap) else {
+            guard let chosen = findRouteForCap(capUrn, preferredCap: preferredCap) else {
                 // Thrown, not returned: the single `catch` below owns unlocking
                 // on every failure path. Unlocking here too would double-unlock.
                 throw RelaySwitchError.noHandler(capUrn)
             }
-            let registered = try registeredCapForLocked(destIdx, capUrn)
-            chain = try capAdmissionTargetLocked(destIdx, registered).map(\.key)
+            route = chosen
+            chain = try capAdmissionTargetLocked(chosen).map(\.key)
         } catch {
             lock.unlock()
             throw error
@@ -1454,7 +1465,7 @@ public final class RelaySwitch: @unchecked Sendable {
         lock.unlock()
 
         do {
-            return try admission.acquire(chain)
+            return (try admission.acquire(chain), route)
         } catch let error as AdmissionError {
             throw RelaySwitchError.cartridgeUnavailable(error.reason)
         }
@@ -1465,18 +1476,18 @@ public final class RelaySwitch: @unchecked Sendable {
         // block waiting for a slot, and blocking under `lock` would deadlock
         // every path that must run for a slot to be released. Route resolution
         // needs the lock, so the sequence is resolve → unlock → acquire →
-        // relock → register, exactly as the reference orders it. Direct
-        // target_cartridge routing bypasses cap dispatch and so does not take a
-        // cap-selected permit.
+        // relock → register, exactly as the reference orders it.
         var permit: AdmissionPermit?
+        var route: Route?
         if frame.frameType == .req, let cap = frame.cap {
-            let routesByCartridgeId: Bool = frame.meta.flatMap { meta in
-                if case .utf8String = meta["target_cartridge"] { return true }
-                return nil
-            } ?? false
-            if !routesByCartridgeId {
-                permit = try acquireCapAdmission(cap, preferredCap: preferredCap)
+            // The switch alone names the cartridge a call goes to.
+            if frame.meta?[targetCartridgeMeta] != nil {
+                throw RelaySwitchError.protocolError(
+                    "REQ for '\(cap)' names its cartridge ('\(targetCartridgeMeta)'): the switch addresses every call itself")
             }
+            let admitted = try acquireCapAdmission(cap, preferredCap: preferredCap)
+            permit = admitted.permit
+            route = admitted.route
         }
         // Any throw past this point must give the slot back, or a bounded
         // cartridge loses capacity permanently.
@@ -1490,43 +1501,16 @@ public final class RelaySwitch: @unchecked Sendable {
 
         switch frame.frameType {
         case .req:
-            guard let cap = frame.cap else {
+            guard let route = route else {
                 throw RelaySwitchError.noHandler("nil")
             }
-
-            // Check for target_cartridge in meta — if present, route to that
-            // cartridge's master directly instead of using cap-based dispatch
-            let targetCartridgeId: String? = frame.meta.flatMap { meta in
-                if case let .utf8String(s) = meta["target_cartridge"] {
-                    return s
-                }
-                return nil
+            // The REQ goes to the cartridge it was admitted against, through
+            // the master that reaches it, and names it.
+            let destIdx = route.masterIdx
+            guard destIdx >= 0, destIdx < masters.count else {
+                throw RelaySwitchError.protocolError("selected master index \(destIdx) no longer exists")
             }
-
-            let destIdx: Int
-            if let cartridgeId = targetCartridgeId {
-                // Direct routing by cartridge ID
-                var found: Int? = nil
-                for (idx, master) in masters.enumerated() {
-                    if master.installedCartridges.contains(where: { $0.id == cartridgeId }) {
-                        found = idx
-                        break
-                    }
-                }
-                guard let foundIdx = found else {
-                    throw RelaySwitchError.protocolError("Unknown cartridge '\(cartridgeId)': not reported by any master")
-                }
-                guard masters[foundIdx].healthy else {
-                    throw RelaySwitchError.protocolError("Master for cartridge '\(cartridgeId)' is unhealthy")
-                }
-                destIdx = foundIdx
-            } else {
-                // Standard cap-based dispatch
-                guard let foundIdx = findMasterForCap(cap, preferredCap: preferredCap) else {
-                    throw RelaySwitchError.noHandler(cap)
-                }
-                destIdx = foundIdx
-            }
+            route.cartridge.stamp(&mutableFrame)
 
             // Assign XID if absent (engine frames arrive without XID)
             let xid: MessageId
@@ -1708,27 +1692,16 @@ public final class RelaySwitch: @unchecked Sendable {
 
     // MARK: - Internal Routing
 
-    /// Find which master handles a given cap URN.
-    /// Prefers the match whose specificity is CLOSEST to the request's specificity.
-    /// This ensures generic requests (e.g., identity) route to generic handlers,
-    /// and specific requests route to specific handlers.
+    /// The cartridge a call for `capUrn` is routed to, chosen among the
+    /// cap-table entries of every attached cartridge.
     ///
-    /// Uses `isDispatchable(candidate, request)` to find all masters that can
-    /// legally handle the request.
+    /// When `preferredCap` is equivalent to an entry's cap, the first such
+    /// entry is chosen. Otherwise entries rank equivalent (distance 0), then
+    /// more specific, then more generic, and of equals the first attached.
     ///
-    /// Among dispatchable matches, ranking prefers:
-    /// 1. Equivalent matches (distance 0)
-    /// 2. More specific candidates (positive distance) - refinements
-    /// 3. More generic candidates (negative distance) - fallbacks
-    ///
-    /// With preference (`preferredCap`): among dispatchable matches, the master
-    /// whose registered cap is equivalent to the preferred cap wins. If no
-    /// equivalent match, falls back to specificity-based ranking.
-    ///
-    /// - Parameters:
-    ///   - capUrn: The capability URN to find a handler for
-    ///   - preferredCap: Optional capability URN for exact routing.
-    private func findMasterForCap(_ capUrn: String, preferredCap: String? = nil) -> Int? {
+    /// `nil` when nothing serves the call. Caller must hold `lock`. Mirrors
+    /// the reference `find_route_for_cap`.
+    private func findRouteForCap(_ capUrn: String, preferredCap: String? = nil) -> Route? {
         guard let requestUrn = try? CSCapUrn.fromString(capUrn) else {
             return nil
         }
@@ -1738,11 +1711,12 @@ public final class RelaySwitch: @unchecked Sendable {
         // Parse preferred cap URN if provided
         let preferredUrn = preferredCap.flatMap { try? CSCapUrn.fromString($0) }
 
-        // Collect ALL dispatchable masters with their specificity scores
-        var matches: [(masterIdx: Int, signedDistance: Int, isPreferred: Bool)] = []
+        // Every serving entry, with its attach position, distance and whether
+        // it is preferred.
+        var matches: [(position: Int, entry: RouteEntry, signedDistance: Int, isPreferred: Bool)] = []
 
-        for (registeredCap, masterIdx) in capTable {
-            guard let registeredUrn = try? CSCapUrn.fromString(registeredCap) else {
+        for (position, entry) in capTable.enumerated() {
+            guard let registeredUrn = try? CSCapUrn.fromString(entry.cap) else {
                 continue
             }
 
@@ -1752,27 +1726,30 @@ public final class RelaySwitch: @unchecked Sendable {
                 let isPreferred = preferredUrn.map { pref in
                     pref.isEquivalent(registeredUrn)
                 } ?? false
-                matches.append((masterIdx: masterIdx, signedDistance: signedDistance, isPreferred: isPreferred))
+                matches.append((position: position, entry: entry, signedDistance: signedDistance, isPreferred: isPreferred))
             }
         }
 
-        if matches.isEmpty { return nil }
-
-        // If any match is preferred, pick the first preferred match
+        let chosen: RouteEntry
         if let preferred = matches.first(where: { $0.isPreferred }) {
-            return preferred.masterIdx
+            chosen = preferred.entry
+        } else {
+            // Ranking: prefer equivalent (0), then more specific (+), then
+            // more generic (-); of equals the first attached. Swift's sort is
+            // not promised stable, so the attach position breaks ties.
+            matches.sort { a, b in
+                if a.signedDistance >= 0 && b.signedDistance < 0 { return true }
+                if a.signedDistance < 0 && b.signedDistance >= 0 { return false }
+                if abs(a.signedDistance) != abs(b.signedDistance) {
+                    return abs(a.signedDistance) < abs(b.signedDistance)
+                }
+                return a.position < b.position
+            }
+            guard let first = matches.first else { return nil }
+            chosen = first.entry
         }
 
-        // Ranking: prefer equivalent (0), then more specific (+), then more generic (-)
-        matches.sort { a, b in
-            let (_, distA, _) = a
-            let (_, distB, _) = b
-            if distA >= 0 && distB < 0 { return true }
-            if distA < 0 && distB >= 0 { return false }
-            return abs(distA) < abs(distB)
-        }
-
-        return matches.first?.masterIdx
+        return Route(masterIdx: chosen.masterIdx, cap: chosen.cap, cartridge: chosen.cartridge)
     }
 
     // MARK: - Peer requests no master serves
@@ -1894,7 +1871,7 @@ public final class RelaySwitch: @unchecked Sendable {
 
         while true {
             lock.lock()
-            let served = findMasterForCap(capUrn, preferredCap: nil) != nil
+            let served = findRouteForCap(capUrn, preferredCap: nil) != nil
             lock.unlock()
             if served { return .provided }
             if DispatchTime.now() >= expiry { return .expired(provision.onExpiry) }
@@ -1914,8 +1891,9 @@ public final class RelaySwitch: @unchecked Sendable {
         }
         var mutableFrame = frame
 
-        // Find destination master (no preference for peer requests).
-        guard let destIdx = findMasterForCap(cap, preferredCap: nil) else {
+        // The cartridge that serves it (no preference for peer requests),
+        // chosen as an engine call's is.
+        guard let route = findRouteForCap(cap, preferredCap: nil) else {
             if ProtocolModel.holds(canProvide: peerProviding != nil, replayed: replayed) {
                 return try holdPeerRequestLocked(sourceIdx: sourceIdx, frame: frame)
             }
@@ -1939,6 +1917,7 @@ public final class RelaySwitch: @unchecked Sendable {
             return nil
         }
 
+        let destIdx = route.masterIdx
         let rid = frame.id
         let key = RoutingKey(xid: xid, rid: rid)
 
@@ -1975,7 +1954,8 @@ public final class RelaySwitch: @unchecked Sendable {
             }
         }
 
-        // Forward to destination with XID
+        // Forward to the chosen cartridge, named, with XID
+        route.cartridge.stamp(&mutableFrame)
         try writeToMasterIdx(destIdx, &mutableFrame)
 
         // Do NOT return to engine (internal routing)
@@ -2475,9 +2455,10 @@ public final class RelaySwitch: @unchecked Sendable {
         let payload = try Self.parseRelayNotifyPayload(manifest)
         let newCaps = payload.capUrns()
 
-        // Detect the empty→non-empty transition BEFORE overwriting caps.
-        let priorCapsEmpty = masters[sourceIdx].caps.isEmpty
-        let probeRequired = priorCapsEmpty && !newCaps.isEmpty
+        // A master that had no attached cartridge and now has one is probed,
+        // detected BEFORE the inventory is overwritten.
+        let priorUnattached = try identityProbeTarget(masters[sourceIdx].installedCartridges) == nil
+        let probeRequired = try priorUnattached && identityProbeTarget(payload.installedCartridges) != nil
 
         // Always apply installed_cartridges / limits / manifest (inventory
         // is observation-only data the engine surfaces immediately). Caps
@@ -2601,6 +2582,20 @@ public final class RelaySwitch: @unchecked Sendable {
         let xid = MessageId.uint(xidCounter)
         let rid = MessageId.newUUID()
         let key = RoutingKey(xid: xid, rid: rid)
+        let target: CartridgeAddress
+        do {
+            guard let attached = try identityProbeTarget(masters[masterIdx].installedCartridges) else {
+                // Nothing attached is left to probe: the cartridges that
+                // asked for it left before the driver ran.
+                lock.unlock()
+                return
+            }
+            target = attached
+        } catch {
+            lock.unlock()
+            failProbe(masterIdx: masterIdx, key: key, rid: rid, detail: "identity probe: \(error.localizedDescription)")
+            return
+        }
 
         externalResponseChannels[key] = channel
         let probeState = RequestState(
@@ -2615,7 +2610,9 @@ public final class RelaySwitch: @unchecked Sendable {
 
         var sendError: String? = nil
         do {
-            for var frame in identityProbeFrames(rid: rid, xid: xid) {
+            var probe = identityProbeFrames(rid: rid, xid: xid)
+            target.stamp(&probe[0])
+            for var frame in probe {
                 try writeToMasterIdx(masterIdx, &frame)
             }
         } catch {
@@ -2703,10 +2700,16 @@ public final class RelaySwitch: @unchecked Sendable {
 
     private func rebuildCapTable() {
         capTable.removeAll()
-        for (idx, master) in masters.enumerated() {
-            if master.healthy {
-                for cap in master.caps {
-                    capTable.append((capUrn: cap, masterIdx: idx))
+        for (idx, master) in masters.enumerated() where master.healthy {
+            for cartridge in master.installedCartridges where cartridge.attachmentError == nil {
+                // A record the switch cannot address (an unknown channel) is
+                // not routable; the inventory still shows it.
+                guard let address = try? CartridgeAddress.of(cartridge) else {
+                    fputs("[RelaySwitch] cartridge '\(cartridge.id)' on master \(idx) has an unknown channel '\(cartridge.channel)'; it is not routed to\n", stderr)
+                    continue
+                }
+                for cap in cartridge.capUrns() {
+                    capTable.append(RouteEntry(cap: cap, masterIdx: idx, cartridge: address))
                 }
             }
         }
@@ -2964,6 +2967,13 @@ public enum CartridgeAttachmentErrorKind: String, Codable, Hashable, Sendable {
     /// (cap and media definitions may have changed shape across manifest
     /// versions).
     case fabricManifestVersionMismatch = "fabric_manifest_version_mismatch"
+    /// Another artifact of this cartridge's full identity (registry,
+    /// channel, id, version and directory SHA-256) is on the same host. A
+    /// call is addressed to a cartridge by its identity, so two of one
+    /// identity cannot be addressed apart, and the host attaches neither:
+    /// each carries this error, naming the identity and where both are.
+    /// Recovery is "remove one of them".
+    case duplicate
 }
 
 /// Structured per-cartridge attachment failure. Mirrors the Rust
