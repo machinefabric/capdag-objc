@@ -865,6 +865,68 @@ static NSDictionary<NSString *, NSNumber *> *CSWithUnparsable(NSDictionary<NSStr
     XCTAssertEqual(registry.mediaIndexReads, 2u, @"a manifest whose media changed is read again, once");
 }
 
+// TEST7436: a live media definition says which way its feed runs: one with no
+// direction, or another than in or out, is an error naming it; a live source is
+// listed by liveSourceDefs: and not by liveOutputDefs:, a live output the other
+// way round.
+- (void)test7436_aLiveDefinitionSaysWhichWayItsFeedRuns {
+    NSString *record = @"media:enc=utf8;fmt=json;record";
+    NSDictionary *(^live)(NSString *, NSDictionary *) = ^NSDictionary *(NSString *urn, NSDictionary *metadata) {
+        return @{@"urn": urn, @"version": @1, @"media_type": @"application/x-live-feed-reference",
+                 @"title": [urn stringByAppendingString:@" feed"], @"metadata": metadata};
+    };
+    NSError *(^refusal)(CSFabricRegistry *, BOOL) = ^NSError *(CSFabricRegistry *registry, BOOL outputs) {
+        XCTestExpectation *done = [self expectationWithDescription:@"live defs"];
+        __block NSError *refused = nil;
+        void (^answer)(NSArray<NSArray<NSString *> *> *, NSError *) = ^(NSArray<NSArray<NSString *> *> *defs, NSError *error) {
+            XCTAssertNil(defs, @"refused");
+            refused = error;
+            [done fulfill];
+        };
+        if (outputs) {
+            [registry liveOutputDefs:answer];
+        } else {
+            [registry liveSourceDefs:answer];
+        }
+        [self waitForExpectations:@[done] timeout:60];
+        return refused;
+    };
+    NSError *seedError = nil;
+
+    CSFabricRegistry *quiet = [[CSFabricRegistry alloc] initForTest];
+    XCTAssertTrue([quiet addMediaDef:live(@"media:live;quiet", @{@"content": record}) error:&seedError], @"%@", seedError);
+    NSError *refused = refusal(quiet, NO);
+    XCTAssertTrue([refused.localizedDescription containsString:@"live media def 'media:live;quiet' says no direction its feed runs"],
+                  @"%@", refused);
+
+    CSFabricRegistry *sideways = [[CSFabricRegistry alloc] initForTest];
+    XCTAssertTrue([sideways addMediaDef:live(@"media:live;sideways", @{@"direction": @"both", @"content": record}) error:&seedError],
+                  @"%@", seedError);
+    refused = refusal(sideways, YES);
+    XCTAssertTrue([refused.localizedDescription containsString:@"both"], @"%@", refused);
+
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initForTest];
+    XCTAssertTrue([registry addMediaDef:live(@"media:audio;live;microphone",
+                                             @{@"direction": @"in", @"content": @"media:audio;audio-frames;pcm"}) error:&seedError],
+                  @"%@", seedError);
+    XCTAssertTrue([registry addMediaDef:live(@"media:live;socket", @{@"direction": @"out", @"content": record}) error:&seedError],
+                  @"%@", seedError);
+    NSArray<NSArray<NSString *> *> *sources = [self liveSourceDefsOf:registry];
+    XCTAssertEqual(sources.count, 1u, @"a live output is no source");
+    XCTAssertEqualObjects(sources.firstObject[0], @"media:audio;live;microphone");
+    XCTestExpectation *listed = [self expectationWithDescription:@"live output defs"];
+    __block NSArray<NSArray<NSString *> *> *outputs = nil;
+    [registry liveOutputDefs:^(NSArray<NSArray<NSString *> *> *defs, NSError *error) {
+        XCTAssertNotNil(defs, @"%@", error);
+        outputs = defs;
+        [listed fulfill];
+    }];
+    [self waitForExpectations:@[listed] timeout:60];
+    XCTAssertEqual(outputs.count, 1u, @"a live source is no output");
+    XCTAssertEqualObjects(outputs.firstObject[0], @"media:live;socket");
+    XCTAssertEqualObjects(outputs.firstObject[1], record);
+}
+
 #pragma mark - Complete kinds (Rust detection.rs: TEST7331-TEST7339)
 
 static NSString *const CSKindProse = @"media:enc=utf8;ext=txt;text=prose";
