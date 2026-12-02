@@ -1061,6 +1061,10 @@ int32_t capdagFormal_routes_in_order(const lungo_value *target, const lungo_valu
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_select(const lungo_value *candidates, const lungo_value *request, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Exec.selectRoute : List CapDAG.Exec.WfCap → CapDAG.Exec.WfCap → Option CapDAG.Exec.WfCap → Option Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_select_route(const lungo_value *candidates, const lungo_value *request, const lungo_value *a, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Exec.specializes : CapDAG.Exec.WfCap → CapDAG.Exec.WfCap → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_specializes(const lungo_value *abstract_cap, const lungo_value *concrete, lungo_value **result, lungo_error **error);
