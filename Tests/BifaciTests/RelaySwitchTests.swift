@@ -1217,7 +1217,7 @@ final class CborRelaySwitchTests: XCTestCase {
     // pump (readFromMasters) is needed for the deferred-probe tests —
     // the probe completes autonomously; the test only polls the public
     // health / routability surface. Routability is ALWAYS checked via
-    // the dispatch path (routableMaster → findMasterForCap →
+    // the dispatch path (routableMaster → findRouteForCap →
     // isDispatchable), NEVER by string-comparing cap URNs.
 
     // TEST7199: Every RelayNotify carries all four limits as positive
