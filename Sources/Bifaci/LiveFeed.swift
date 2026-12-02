@@ -773,7 +773,7 @@ internal final class LiveFeedContext: @unchecked Sendable {
     /// lookup compares canonical-to-canonical, independent of the caller's
     /// surface spelling (tag order, quoting).
     private let capUrn: String
-    private let manifest: Manifest?
+    private let manifest: Manifest
     private let providers: LiveFeedProviders
     /// This request's open feed handles, shared with the runtime's per-rid
     /// registry (the stop path closes through the same object).
@@ -784,7 +784,7 @@ internal final class LiveFeedContext: @unchecked Sendable {
     /// the caller's surface spelling (tag order, quoting).
     init(
         capUrn: String,
-        manifest: Manifest?,
+        manifest: Manifest,
         providers: LiveFeedProviders,
         handles: LiveFeedHandles
     ) throws {
@@ -815,7 +815,6 @@ internal final class LiveFeedContext: @unchecked Sendable {
     /// The cap's arg declaring this reference — matched by the encapsulated
     /// URN-equivalence predicate, never by string compare.
     private func findArg(_ incoming: CSMediaUrn) -> CapArg? {
-        guard let manifest = manifest else { return nil }
         // Canonical-to-canonical: the manifest's declared spelling and the
         // dispatched cap URN may differ in tag order or quoting and still be
         // the same cap.
@@ -833,7 +832,6 @@ internal final class LiveFeedContext: @unchecked Sendable {
     /// the encapsulated `CapArg.isMainInput` predicate) — the arg a
     /// transport-blind cap consumes a live feed's CONTENT through.
     private func findMainInputArg() -> CapArg? {
-        guard let manifest = manifest else { return nil }
         guard let capDef = manifest.allCaps().first(where: { candidate in
             guard let parsed = try? CSCapUrn.fromString(candidate.urn) else { return false }
             return parsed.toString() == capUrn

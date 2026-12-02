@@ -407,22 +407,55 @@ final class CartridgeRuntimeTests: XCTestCase {
     func test256_withManifestJson() {
         let runtime = CartridgeRuntime(manifestJSON: Self.testManifestJSON)
         XCTAssertFalse(runtime.manifestData.isEmpty, "manifestData must be populated")
-        // Note: "cap:test" may or may not parse as valid Manifest depending on validation
+        XCTAssertEqual(runtime.parsedManifest.allCaps().count, 2, "Two caps declared: identity + test")
     }
 
-    // TEST257: Test CartridgeRuntime::new with invalid JSON still creates runtime (manifest is None)
+    /// The refusal `checkedManifest` gives, the one a runtime's initializer
+    /// stops the process with before anything is sent.
+    private func constructionRefusal(_ manifest: String) -> String {
+        do {
+            _ = try CartridgeRuntime.checkedManifest(manifest.data(using: .utf8)!)
+        } catch CartridgeRuntimeError.manifestError(let refusal) {
+            return refusal
+        } catch {
+            XCTFail("the refusal is a manifest error, not \(error)")
+            return ""
+        }
+        XCTFail("the runtime must refuse the manifest at construction")
+        return ""
+    }
+
+    // TEST257: A runtime built from a manifest that is not JSON is refused at
+    // construction, naming the parse fault; no runtime exists to send HELLO
     func test257_newWithInvalidJson() {
-        let runtime = CartridgeRuntime(manifest: "not json".data(using: .utf8)!)
-        XCTAssertFalse(runtime.manifestData.isEmpty, "manifestData should store raw bytes")
-        XCTAssertNil(runtime.parsedManifest, "invalid JSON should leave parsedManifest as nil")
+        let refusal = constructionRefusal("not json")
+        XCTAssertTrue(refusal.hasPrefix("the cartridge's manifest is invalid: "), refusal)
+        XCTAssertTrue(refusal.contains("dataCorrupted"), "the refusal carries the decoder's reason: \(refusal)")
+    }
+
+    // TEST7426: A runtime built from a manifest lacking a required field is
+    // refused at construction, naming the field; one without the identity
+    // cap is refused the same way
+    func test7426_manifestMissingRequiredFieldRefused() {
+        let withoutRegistryURL = Self.testManifestJSON.replacingOccurrences(of: "\"registry_url\":null,", with: "")
+        XCTAssertNotEqual(withoutRegistryURL, Self.testManifestJSON, "the field was taken out")
+        let refusal = constructionRefusal(withoutRegistryURL)
+        XCTAssertTrue(refusal.hasPrefix("the cartridge's manifest is invalid: "), refusal)
+        XCTAssertTrue(refusal.contains("registry_url"), "the refusal names the missing field: \(refusal)")
+
+        let withoutIdentity = """
+        {"name":"TestCartridge","version":"1.0.0","channel":"release","registry_url":null,"description":"Test cartridge","cap_groups":[{"name":"default","caps":[{"urn":"cap:in=media:;test;out=media:","title":"Test","aliases":["test"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"Test output"}]}]}]}
+        """
+        let identityRefusal = constructionRefusal(withoutIdentity)
+        XCTAssertTrue(identityRefusal.hasPrefix("the cartridge's manifest is invalid: ")
+                      && identityRefusal.contains("CAP_IDENTITY"), identityRefusal)
     }
 
     // TEST258: Test CartridgeRuntime::with_manifest creates runtime with valid manifest data
     func test258_withManifestStruct() {
         let runtime = CartridgeRuntime(manifest: Self.testManifestData)
         XCTAssertFalse(runtime.manifestData.isEmpty)
-        // parsedManifest may or may not be nil depending on whether "cap:test" validates
-        // The key behavior is that manifestData is stored
+        XCTAssertEqual(runtime.parsedManifest.name, "TestCartridge")
     }
 
     // MARK: - Extract Effective Payload Tests (TEST259-265, TEST272-273)

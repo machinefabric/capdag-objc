@@ -180,7 +180,7 @@ final class StandardCapsTests: XCTestCase {
     // TEST478: CartridgeRuntime auto-registers identity and discard handlers on construction
     func test478_cartridgeRuntimeAutoRegistersIdentity() throws {
         let manifest = """
-        {"name":"Test","version":"1.0.0","channel":"release","description":"Test","cap_groups":[{"name":"default","caps":[
+        {"name":"Test","version":"1.0.0","channel":"release","registry_url":null,"description":"Test","cap_groups":[{"name":"default","caps":[
             {"urn":"\(CSCapIdentity)","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]}
         ]}]}
         """.data(using: .utf8)!
@@ -195,7 +195,7 @@ final class StandardCapsTests: XCTestCase {
     // TEST479: Custom identity Op overrides auto-registered default
     func test479_identityHandlerEchoesInput() throws {
         let manifest = """
-        {"name":"Test","version":"1.0.0","channel":"release","description":"Test","cap_groups":[{"name":"default","caps":[
+        {"name":"Test","version":"1.0.0","channel":"release","registry_url":null,"description":"Test","cap_groups":[{"name":"default","caps":[
             {"urn":"\(CSCapIdentity)","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]}
         ]}]}
         """.data(using: .utf8)!
@@ -263,7 +263,7 @@ final class StandardCapsTests: XCTestCase {
     // TEST480: parse_caps_from_manifest rejects manifest without CAP_IDENTITY
     func test480_discardHandlerConsumesInput() throws {
         let manifest = """
-        {"name":"Test","version":"1.0.0","channel":"release","description":"Test","cap_groups":[{"name":"default","caps":[
+        {"name":"Test","version":"1.0.0","channel":"release","registry_url":null,"description":"Test","cap_groups":[{"name":"default","caps":[
             {"urn":"\(CSCapIdentity)","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},
             {"urn":"\(CSCapDiscard)","title":"Discard","aliases":["discard"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}]}
         ]}]}

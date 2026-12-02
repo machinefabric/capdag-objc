@@ -4191,18 +4191,18 @@ let runtimeDefinitions: [CapDefinition] = [
 /// The definition `cap` is served with: the runtime's own for one of its
 /// built-in caps, else the manifest's. nil for a cap with neither, which no
 /// handler serves.
-func definitionFor(_ manifest: Manifest?, _ cap: CSCapUrn) -> CapDefinition? {
+func definitionFor(_ manifest: Manifest, _ cap: CSCapUrn) -> CapDefinition? {
     func serves(_ definition: CapDefinition) -> Bool {
         guard let urn = try? CSCapUrn.fromString(definition.urn) else { return false }
         return urn.isEquivalent(cap)
     }
     if let own = runtimeDefinitions.first(where: serves) { return own }
-    return manifest?.allCaps().first(where: serves)
+    return manifest.allCaps().first(where: serves)
 }
 
 /// What a failure names the cartridge by: its manifest's name.
-func implementationName(_ manifest: Manifest?) -> String {
-    manifest?.name ?? "the cartridge"
+func implementationName(_ manifest: Manifest) -> String {
+    manifest.name
 }
 
 /// An output's contract, as a person reads it.
@@ -5201,13 +5201,10 @@ public final class CartridgeRuntime: @unchecked Sendable {
     /// This is REQUIRED - cartridges must provide their manifest.
     let manifestData: Data
 
-    /// Parsed manifest for CLI mode support.
-    /// Contains cap definitions with command names and argument sources.
-    let parsedManifest: Manifest?
-    /// Why `parsedManifest` is nil, in the decoder's own words. A manifest that
-    /// does not decode is refused in CLI mode WITH this, not as a bare "failed
-    /// to parse": the reason is the one thing that says which field to fix.
-    let manifestParseError: String?
+    /// The parsed manifest: never absent. A runtime is refused at
+    /// construction when its manifest does not parse or is invalid
+    /// (`checkedManifest`).
+    let parsedManifest: Manifest
 
     /// The runtime's concurrency-pool state (see Pools.swift; nil inside
     /// until the run loop materializes it). One lock guards admission
@@ -5277,45 +5274,59 @@ public final class CartridgeRuntime: @unchecked Sendable {
     /// - CAP_DISCARD handler (standard, optional) - consumes input, produces void
     ///
     /// - Parameter manifest: JSON-encoded manifest data
+    ///
+    /// Stops the process, before anything is sent, with "the cartridge's
+    /// manifest is invalid: <reason>" when the manifest does not parse, lacks
+    /// a required field, or is invalid (`checkedManifest`).
     public init(manifest: Data) {
-        self.manifestData = manifest
-        // Parse manifest for CLI mode support
         do {
-            self.parsedManifest = try JSONDecoder().decode(Manifest.self, from: manifest)
-            self.manifestParseError = nil
+            self.parsedManifest = try CartridgeRuntime.checkedManifest(manifest)
+        } catch CartridgeRuntimeError.manifestError(let refusal) {
+            preconditionFailure(refusal)
         } catch {
-            self.parsedManifest = nil
-            self.manifestParseError = String(describing: error)
+            preconditionFailure("the cartridge's manifest is invalid: \(error)")
         }
-
-        // FAIL HARD if manifest doesn't declare CAP_IDENTITY
-        // Cartridges MUST explicitly declare all caps they provide - no fallbacks
-        if let parsed = self.parsedManifest {
-            // Check using URN conformance, not string equality
-            // CAP_IDENTITY is explicit `cap:effect=none`
-            var hasIdentity = false
-            if let identityUrn = try? CSCapUrn.fromString(CSCapIdentity) {
-                hasIdentity = parsed.allCaps().contains { cap in
-                    // The identity cap, by equivalence.
-                    if let capUrn = try? CSCapUrn.fromString(cap.urn) {
-                        return capUrn.isEquivalent(identityUrn)
-                    }
-                    return false
-                }
-            }
-            precondition(hasIdentity, "Manifest validation failed - cartridge MUST declare CAP_IDENTITY (\(CSCapIdentity))")
-            // A cartridge holds its definitions to the definition rules before
-            // it advertises them, as the reader does before it believes them.
-            if let ruleError = definitionRuleError(manifest) {
-                preconditionFailure("Manifest validation failed - \(ruleError)")
-            }
-            if let contractError = builtInContractError(parsed) {
-                preconditionFailure(contractError)
-            }
-        }
+        self.manifestData = manifest
 
         // Auto-register standard capability handlers
         autoRegisterStandardCaps()
+    }
+
+    /// The manifest a runtime is built with: parsed and held to the rules, or
+    /// refused with `CartridgeRuntimeError.manifestError`, naming the fault.
+    /// A manifest that does not parse, lacks a required field, has no
+    /// CAP_IDENTITY or breaks a definition rule is "the cartridge's manifest
+    /// is invalid: <reason>"; one declaring a built-in cap with another
+    /// output contract is refused saying so. The initializers stop the
+    /// process with this refusal.
+    public static func checkedManifest(_ data: Data) throws -> Manifest {
+        func invalid(_ reason: String) -> CartridgeRuntimeError {
+            .manifestError("the cartridge's manifest is invalid: \(reason)")
+        }
+        let parsed: Manifest
+        do {
+            parsed = try JSONDecoder().decode(Manifest.self, from: data)
+        } catch {
+            throw invalid(String(describing: error))
+        }
+        // The identity cap, by equivalence, never by string equality.
+        let identityUrn = try CSCapUrn.fromString(CSCapIdentity)
+        let hasIdentity = parsed.allCaps().contains { cap in
+            guard let capUrn = try? CSCapUrn.fromString(cap.urn) else { return false }
+            return capUrn.isEquivalent(identityUrn)
+        }
+        guard hasIdentity else {
+            throw invalid("Manifest missing required CAP_IDENTITY (\(CSCapIdentity))")
+        }
+        // A cartridge holds its definitions to the definition rules before it
+        // advertises them, as the reader does before it believes them.
+        if let ruleError = definitionRuleError(data) {
+            throw invalid(ruleError)
+        }
+        if let contractError = builtInContractError(parsed) {
+            throw CartridgeRuntimeError.manifestError(contractError)
+        }
+        return parsed
     }
 
     /// Create a cartridge runtime with manifest JSON string.
@@ -5516,10 +5527,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
 
     /// Run in CLI mode - parse arguments and invoke handler.
     private func runCliMode(_ args: [String]) throws {
-        guard let manifest = parsedManifest else {
-            throw CartridgeRuntimeError.manifestError(
-                "Failed to parse manifest for CLI mode: \(manifestParseError ?? "no reason was recorded")")
-        }
+        let manifest = parsedManifest
 
         // Handle --help at top level
         if args.count == 2 && (args[1] == "--help" || args[1] == "-h") {
@@ -6757,7 +6765,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
         handlersLock.lock()
         let patterns = handlers.map { $0.cap.toString() }
         handlersLock.unlock()
-        let declarations = parsedManifest?.poolDeclarations ?? PoolDeclarations()
+        let declarations = parsedManifest.poolDeclarations ?? PoolDeclarations()
         let materialized: RuntimePools
         do {
             materialized = try RuntimePools(handlerPatterns: patterns, declarations: declarations)
