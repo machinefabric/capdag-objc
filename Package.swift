@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// version: 1.773.113
+// version: 1.774.124
 import PackageDescription
 
 let package = Package(

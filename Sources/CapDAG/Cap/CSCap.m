@@ -1112,6 +1112,26 @@ NSString * const CSOutputCarriesInput = @"input";
         return nil;
     }
 
+    // RULE13: each alias is a name as written, never lowered: non-empty, holding
+    // only a-z, 0-9, '.', '_' and '-'.
+    NSCharacterSet *aliasCharacters =
+        [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789._-"];
+    for (id alias in aliases) {
+        BOOL valid = [alias isKindOfClass:[NSString class]] && [(NSString *)alias length] > 0
+            && [(NSString *)alias rangeOfCharacterFromSet:aliasCharacters.invertedSet].location == NSNotFound;
+        if (!valid) {
+            if (error) {
+                NSString *message = [NSString stringWithFormat:
+                    @"RULE13: Capability '%@' has alias '%@', which is not lowercase [a-z0-9._-]+",
+                    urnField, alias];
+                *error = [NSError errorWithDomain:@"CSCapError"
+                                             code:1002
+                                         userInfo:@{NSLocalizedDescriptionKey: message}];
+            }
+            return nil;
+        }
+    }
+
     BOOL isAbstract = [dictionary[@"abstract"] boolValue];
 
     if (!title) {

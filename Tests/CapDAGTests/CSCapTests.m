@@ -1507,4 +1507,23 @@ static NSDictionary *capJSON(NSString *json) {
     XCTAssertNil(spec, @"a stored default is not the cap's");
 }
 
+// TEST7280: RULE13 holds each alias as written: one with an upper-case letter,
+// ASCII or not, is refused naming it, never lowered
+- (void)test7280_aliasWithUpperCaseLetterRefused {
+    NSDictionary *(^body)(NSString *) = ^NSDictionary *(NSString *alias) {
+        return @{@"urn": @"cap:effect=none", @"title": @"Identity", @"aliases": @[alias]};
+    };
+    for (NSString *alias in @[@"JSONDoc", @"Kind"]) {
+        NSError *error = nil;
+        XCTAssertNil([CSCap capWithDictionary:body(alias) error:&error], @"%@ is refused", alias);
+        NSString *expected = [NSString stringWithFormat:
+            @"RULE13: Capability 'cap:effect=none' has alias '%@', which is not lowercase [a-z0-9._-]+", alias];
+        XCTAssertTrue([error.localizedDescription containsString:expected], @"%@", error);
+    }
+    NSError *error = nil;
+    CSCap *cap = [CSCap capWithDictionary:body(@"json-doc") error:&error];
+    XCTAssertNotNil(cap, @"%@", error);
+    XCTAssertEqualObjects(cap.aliases, @[@"json-doc"]);
+}
+
 @end
