@@ -1665,6 +1665,28 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     [self.cacheLock unlock];
 }
 
+- (void)listCapInManifestForTest:(NSString *)urn defver:(uint32_t)defver {
+    NSError *normError = nil;
+    NSString *normalized = [self normalizeCapUrn:urn error:&normError];
+    if (!normalized) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"listCapInManifestForTest: '%@' is no cap URN: %@", urn, normError.localizedDescription];
+    }
+    [self.cacheLock lock];
+    self.manifestCaps[normalized] = @(defver);
+    [self.cacheLock unlock];
+}
+
+- (NSString *)capCacheFileForTest:(NSString *)urn defver:(uint32_t)defver {
+    NSError *normError = nil;
+    NSString *normalized = [self normalizeCapUrn:urn error:&normError];
+    if (!normalized) {
+        [NSException raise:NSInvalidArgumentException
+                    format:@"capCacheFileForTest: '%@' is no cap URN: %@", urn, normError.localizedDescription];
+    }
+    return [[self class] cacheEntryPathInFolder:self.cacheDirectory kind:@"caps" key:normalized defver:defver];
+}
+
 // After a test helper changed the pinned manifest's media, with cacheLock held:
 // the manifest is no longer the file it was read from, and what was read from
 // its media (the media index and the file media loaded by it) is no longer its

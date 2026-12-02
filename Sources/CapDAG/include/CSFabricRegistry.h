@@ -398,6 +398,14 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// addMediaDef:error:). Test helper; mirrors Rust `list_media_in_manifest_for_test`.
 - (void)listMediaInManifestForTest:(NSString *)urn defver:(uint32_t)defver;
 
+/// Name a cap in the manifest at `defver` without caching it: the registry
+/// fetches it from its `definition` location when it is first needed. Test
+/// helper; mirrors Rust `list_cap_in_manifest_for_test`.
+- (void)listCapInManifestForTest:(NSString *)urn defver:(uint32_t)defver;
+
+/// The file the cache keeps the cap `urn` at `defver` in. Test helper.
+- (NSString *)capCacheFileForTest:(NSString *)urn defver:(uint32_t)defver;
+
 /// The file media types a file with this extension can be: every media
 /// definition (a spec dictionary) of the pinned manifest whose URN carries the
 /// `ext=` file-type tag and whose `extensions` list the extension (any case),

@@ -1120,6 +1120,56 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
     XCTAssertEqualObjects(targets, @[[mediaOf(outputUrn) toString]], @"a draft is rendered as text");
 }
 
+// TEST7434: a rebuild fetches every advertised cap's definition the cache does not hold before it builds the graph, and the fetch writes it to the cache: the graph holds the cap, its cache file is there for the next run, and a cap the manifest defines no definition of is dropped
+- (void)test7434_aRebuildFetchesAndCachesTheDefinitionsItLacks {
+    NSString *inputUrn = [mediaOf(@"media:enc=utf8;fetch-7434-in") toString];
+    NSString *outputUrn = [mediaOf(@"media:enc=utf8;fetch-7434-out") toString];
+    CSCap *fetched = makeTestCap(inputUrn, outputUrn, @"fetch-7434", @"Fetched");
+    [fetched addOutput:[CSCapOutput outputWithMediaUrn:outputUrn name:@"output" outputDescription:@"the output"]];
+    fetched.version = 1;
+    CSCap *unknown = makeTestCap(inputUrn, outputUrn, @"unknown-7434", @"Unknown");
+    NSString *fetchedUrn = [fetched.capUrn toString];
+    @synchronized ([CSDraftRegistryProtocol class]) {
+        CSDraftRegistryBodies = @{
+            [NSString stringWithFormat:@"caps/%@/1.json", CSDraftSha256(fetchedUrn)]:
+                [NSJSONSerialization dataWithJSONObject:[fetched toDictionary] options:0 error:nil],
+        };
+    }
+    NSString *unique = [NSUUID UUID].UUIDString.lowercaseString;
+    NSString *anchor = [NSString stringWithFormat:@"https://127.0.0.1:9/capdag-live-cap-fab-tests/%@", unique];
+    NSString *slug = [NSString stringWithFormat:@"live-cap-fab-tests-%@", unique];
+    CSFabricRegistry *registry = [[CSFabricRegistry alloc] initWithCharter:[CSFabricRegistry publisherLayoutCharterForAnchor:anchor slug:slug]
+                                                                    config:[CSFabricRegistryConfig configWithAnchor:anchor]
+                                                           manifestVersion:1
+                                                      bootstrapFromNetwork:NO];
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    config.protocolClasses = @[[CSDraftRegistryProtocol class]];
+    registry.session = [NSURLSession sessionWithConfiguration:config];
+    [self addTeardownBlock:^{
+        [[NSFileManager defaultManager] removeItemAtPath:[[CSFabricRegistry capdagCacheRoot] stringByAppendingPathComponent:slug]
+                                                   error:nil];
+    }];
+    for (NSString *media in @[inputUrn, outputUrn]) {
+        NSError *seedError = nil;
+        XCTAssertTrue(([registry addMediaDef:@{@"urn": media, @"media_type": @"text/plain", @"title": media, @"version": @1}
+                                       error:&seedError]), @"%@", seedError);
+    }
+    [registry listCapInManifestForTest:fetchedUrn defver:1];
+    NSString *cacheFile = [registry capCacheFileForTest:fetchedUrn defver:1];
+
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    XCTestExpectation *synced = [self expectationWithDescription:@"the graph is synced"];
+    [graph syncFromCapUrns:@[CSCapIdentity, fetchedUrn, [unknown.capUrn toString]] registry:registry completion:^(NSError *error) {
+        XCTAssertNil(error, @"the fetched cap is held and the unknown one dropped: %@", error);
+        [synced fulfill];
+    }];
+    [self waitForExpectations:@[synced] timeout:10.0];
+
+    XCTAssertEqual([graph edgeCount], 1u, @"the fetched cap is in the graph, the one the manifest does not define is dropped");
+    XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:cacheFile],
+                  @"the fetched definition is in the cache for the next run: %@", cacheFile);
+}
+
 // TEST7277: A patch cap's edge gives what it was sent with its change, not its declared output: JSON to YAML sent a JSON list of records file gives a YAML list of records, no file, which the save of a YAML list of records takes
 - (void)test7277_aPatchEdgeGivesWhatItWasSentWithItsChange {
     CSMediaUrn *source = mediaOf(@"media:enc=utf8;ext=json;fmt=json;list;record");
