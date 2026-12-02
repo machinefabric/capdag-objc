@@ -16,7 +16,7 @@ import CapDAG
 /// of items), and a stdin source carrying the CONTENT urn — the exact
 /// file-path reference shape, unbounded.
 private let LIVE_FEED_MANIFEST = #"""
-{"name":"FeedCartridge","version":"1.0.0","channel":"release","registry_url":null,"description":"Live feed test cartridge","cap_groups":[{"name":"default","caps":[{"urn":"cap:effect=none","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},{"urn":"cap:drain;in=\"media:feed-frames\";out=\"media:enc=utf8;fmt=json;record\"","title":"Drain","aliases":["drain"],"args":[{"media_urn":"media:live;synthetic","name":"frames","required":true,"is_sequence":true,"sources":[{"stdin":"media:feed-frames"}]}],"outputs":[{"media_urn":"media:enc=utf8;fmt=json;record","name":"summary","output_description":"What was drained"}]}]}]}
+{"name":"FeedCartridge","version":"1.0.0","channel":"release","registry_url":null,"description":"Live feed test cartridge","cap_groups":[{"name":"default","caps":[{"urn":"cap:effect=none","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},{"urn":"cap:drain;in=\"media:feed-frames\";out=\"media:enc=utf8;fmt=json;record\"","title":"Drain","aliases":["drain"],"args":[{"media_urn":"media:live;synthetic","name":"frames","required":true,"is_sequence":true,"streaming":true,"sources":[{"stdin":"media:feed-frames"}]}],"outputs":[{"media_urn":"media:enc=utf8;fmt=json;record","name":"summary","output_description":"What was drained"}]}]}]}
 """#
 
 private let FEED_CAP_URN = #"cap:drain;in="media:feed-frames";out="media:enc=utf8;fmt=json;record""#
@@ -28,14 +28,18 @@ final class LiveFeedTests: XCTestCase {
 
     // Build a resolution context over the feed manifest. `argIsSequence`
     // false flips the arg's declared `is_sequence` to exercise the contract
-    // violation.
+    // violation; `streams` false makes the arg read the feed whole.
     private func makeContext(
         argIsSequence: Bool = true,
+        streams: Bool = true,
         capUrn: String = FEED_CAP_URN
     ) throws -> (ctx: LiveFeedContext, providers: LiveFeedProviders, handles: LiveFeedHandles) {
-        let json = argIsSequence
+        var json = argIsSequence
             ? LIVE_FEED_MANIFEST
             : LIVE_FEED_MANIFEST.replacingOccurrences(of: "\"is_sequence\":true", with: "\"is_sequence\":false")
+        if !streams {
+            json = json.replacingOccurrences(of: ",\"streaming\":true", with: "")
+        }
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(json.utf8))
         let providers = LiveFeedProviders()
         let handles = LiveFeedHandles()
@@ -295,6 +299,38 @@ final class LiveFeedTests: XCTestCase {
         }
     }
 
+    // TEST7433: a cap that takes a sequence without streaming reads a live feed whole: given the synthetic feed with max_items = 3, it receives the three items as one bounded sequence once the feed has ended; given a feed a stop ends, it receives the items taken before the stop, in order.
+    func test7433_aSequenceInputThatDoesNotStreamReadsAFeedWhole() throws {
+        func readAll(_ stream: InputStream) throws -> [UInt64] {
+            var seqs: [UInt64] = []
+            for itemResult in stream {
+                let (_, meta) = try itemResult.get()
+                seqs.append(try XCTUnwrap(meta.flatMap { unsignedMeta($0, "seq") }, "each item carries its seq"))
+            }
+            return seqs
+        }
+
+        let (ctx, _, _) = try makeContext(streams: false)
+        let bounded = try XCTUnwrap(demuxLiveReference(
+            ctx: ctx,
+            selector: #"{"stop":{"max_items":3},"params":{"items":100,"interval_ms":1,"item_bytes":4}}"#
+        ).nextStream()).get()
+        XCTAssertFalse(bounded.isUnbounded, "read whole, the feed is a bounded sequence")
+        XCTAssertEqual(try readAll(bounded), [0, 1, 2], "the three items the stop condition admits")
+
+        let (stoppedCtx, _, handles) = try makeContext(streams: false)
+        let stopped = try XCTUnwrap(demuxLiveReference(
+            ctx: stoppedCtx,
+            selector: #"{"params":{"items":100000,"interval_ms":2,"item_bytes":4}}"#
+        ).nextStream()).get()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) {
+            for handle in handles.all() { handle.close() }
+        }
+        let taken = try readAll(stopped)
+        XCTAssertTrue(!taken.isEmpty && taken.count < 100000, "the items taken before the stop: \(taken.count)")
+        XCTAssertEqual(taken, Array(0..<UInt64(taken.count)), "in order, nothing skipped")
+    }
+
     // TEST8133: a live-feed arg declared is_sequence=false is a contract
     // violation — a feed is an unbounded SEQUENCE — and fails hard at
     // resolution, never delivering a mislabeled stream.
@@ -347,7 +383,7 @@ final class LiveFeedTests: XCTestCase {
         {"name":"BlindCartridge","version":"1.0.0","channel":"release","registry_url":null,\
         "description":"Transport-blind live consumer","cap_groups":[{"name":"default","caps":[\
         {"urn":"\(escapedCap)","title":"Consume","aliases":["consume"],"args":[\
-        {"media_urn":"\(mainIn)","name":"frames","required":true,"is_sequence":true,\
+        {"media_urn":"\(mainIn)","name":"frames","required":true,"is_sequence":true,"streaming":true,\
         "sources":[{"stdin":"\(mainIn)"}]}],\
         "outputs":[{"media_urn":"media:enc=utf8;fmt=json;record","name":"summary","output_description":"What was consumed"}]}]}]}
         """

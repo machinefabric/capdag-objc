@@ -934,12 +934,113 @@ internal final class LiveFeedContext: @unchecked Sendable {
         }
         opened.handle.bind(streamId: streamId)
         handles.add(opened.handle)
+        // A sequence input that streams is fed the feed live. One that does
+        // not reads the feed whole (decision 23): its items are spooled as
+        // they arrive, and given as one bounded sequence once the feed ends —
+        // by its stop condition, its source's end, or a close.
+        if arg.streaming {
+            return InputStream(
+                mediaUrn: contentUrn,
+                streamMeta: opened.streamMeta,
+                rx: opened.items,
+                unbounded: true,
+                grants: nil
+            )
+        }
         return InputStream(
             mediaUrn: contentUrn,
             streamMeta: opened.streamMeta,
-            rx: opened.items,
-            unbounded: true,
+            rx: spoolFeedWhole(opened.items, referenceUrn: referenceUrn),
+            unbounded: false,
             grants: nil
         )
     }
+}
+
+/// The items of live feed `feed`, given whole once it has ended: each item is
+/// written to a spool file as it arrives, never held in memory (L16), and when
+/// the feed ends they are delivered in order, as one bounded sequence, and the
+/// file removed. A feed that fails delivers its failure, and none of its items.
+func spoolFeedWhole(
+    _ feed: AnyIterator<Result<(CBOR, StreamMeta?), StreamError>>,
+    referenceUrn: String
+) -> AnyIterator<Result<(CBOR, StreamMeta?), StreamError>> {
+    let whole = BlockingQueue<Result<(CBOR, StreamMeta?), StreamError>>(capacity: DELIVERY_QUEUE_CAP)
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("capdag-live-spool-\(UUID().uuidString)")
+    Thread.detachNewThread {
+        defer { try? FileManager.default.removeItem(at: path) }
+        let failed = { (what: String) -> StreamError in
+            .protocolError("the live feed '\(referenceUrn)', read whole, could not be spooled to '\(path.path)': \(what)")
+        }
+        let end = { (failure: StreamError?) in
+            if let failure { whole.push(.failure(failure)) }
+            whole.finish()
+        }
+        guard FileManager.default.createFile(atPath: path.path, contents: nil),
+              let writer = FileHandle(forWritingAtPath: path.path) else {
+            return end(failed("the spool file could not be created"))
+        }
+        var count = 0
+        do {
+            while let item = feed.next() {
+                switch item {
+                case .failure(let failure):
+                    try? writer.close()
+                    return end(failure)
+                case .success(let (value, meta)):
+                    let metaValue: CBOR = meta.map { entries in
+                        CBOR.map(Dictionary(uniqueKeysWithValues: entries.map { (CBOR.utf8String($0.key), $0.value) }))
+                    } ?? .null
+                    let bytes = CBOR.array([value, metaValue]).encode()
+                    var length = UInt32(bytes.count).bigEndian
+                    try writer.write(contentsOf: Data(bytes: &length, count: 4))
+                    try writer.write(contentsOf: Data(bytes))
+                    count += 1
+                }
+            }
+            try writer.close()
+        } catch {
+            try? writer.close()
+            return end(failed("\(error)"))
+        }
+        guard let reader = FileHandle(forReadingAtPath: path.path) else {
+            return end(failed("the spool file could not be read"))
+        }
+        defer { try? reader.close() }
+        for _ in 0..<count {
+            do {
+                guard let header = try reader.read(upToCount: 4), header.count == 4 else {
+                    return end(failed("the spool file ends before its items do"))
+                }
+                let length = header.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+                guard let body = try reader.read(upToCount: Int(length)), body.count == Int(length),
+                      let entry = try CBOR.decode([UInt8](body)),
+                      case .array(let parts) = entry, parts.count == 2 else {
+                    return end(failed("a spooled item is no [value, meta] pair"))
+                }
+                let meta: StreamMeta?
+                switch parts[1] {
+                case .null:
+                    meta = nil
+                case .map(let entries):
+                    var decoded: StreamMeta = [:]
+                    for (key, value) in entries {
+                        guard case .utf8String(let name) = key else {
+                            return end(failed("a spooled meta key is \(key), not text"))
+                        }
+                        decoded[name] = value
+                    }
+                    meta = decoded
+                default:
+                    return end(failed("a spooled meta is \(parts[1]), not a map"))
+                }
+                // A consumer that released the stream wants nothing more.
+                if !whole.push(.success((parts[0], meta))) { return }
+            } catch {
+                return end(failed("\(error)"))
+            }
+        }
+        end(nil)
+    }
+    return AnyIterator { whole.dequeue() }
 }
