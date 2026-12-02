@@ -941,6 +941,63 @@ final class CborRelaySwitchTests: XCTestCase {
         switch_.shutdown()
     }
 
+    // TEST7431: the router chooses by the proved rule, on parsed caps: of two masters whose caps tie, the first registered, every time; a request whose cap is no cap URN, and one whose preferred cap is none, is a malformed request, never one nothing serves; and a master that advertises a cap that is no cap URN is routed to no more, marked unhealthy, its error naming the cap.
+    func test7431_theRouterRoutesParsedCapsByTheProvedChoice() throws {
+        let shared = "cap:in=\"media:void\";shared;out=\"media:void\""
+        let pairsA = (FileHandle.socketPair(), FileHandle.socketPair())
+        let pairsB = (FileHandle.socketPair(), FileHandle.socketPair())
+        let ready = DispatchSemaphore(value: 0)
+        let malformedNow = DispatchSemaphore(value: 0)
+        for (index, pairs) in [pairsA, pairsB].enumerated() {
+            DispatchQueue.global().async {
+                var reader = FrameReader(handle: pairs.1.read)
+                let writer = FrameWriter(handle: pairs.0.write)
+                try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity, shared], limits: Limits())
+                ready.signal()
+                try! self.handleIdentityVerification(reader: reader, writer: writer)
+                if index == 0 {
+                    _ = malformedNow.wait(timeout: .now() + 5)
+                    try? self.sendNotify(writer: writer, capabilities: [CSCapIdentity, shared, "not-a-cap"], limits: Limits())
+                }
+                while (try? reader.read()) != nil {}
+            }
+        }
+        XCTAssertEqual(ready.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(ready.wait(timeout: .now() + 2), .success)
+        let switch_ = try RelaySwitch(sockets: [
+            SocketPair(id: "test-master-7431-a", read: pairsA.0.read, write: pairsA.1.write),
+            SocketPair(id: "test-master-7431-b", read: pairsB.0.read, write: pairsB.1.write),
+        ], policy: HostPolicy(network: .full))
+
+        for _ in 0..<16 {
+            XCTAssertEqual(try switch_.routableMaster(forCap: shared), 0, "of caps that tie, the first registered is chosen, every time")
+        }
+
+        XCTAssertThrowsError(try switch_.admissionCapacityForCap("not-a-cap")) { error in
+            guard case RelaySwitchError.invalidRequest(let message) = error else {
+                return XCTFail("a request whose cap is no cap URN is malformed, got \(error)")
+            }
+            XCTAssertTrue(message.hasPrefix("'not-a-cap' is no cap URN: "), message)
+        }
+        XCTAssertThrowsError(try switch_.routableMaster(forCap: shared, preferredCap: "not-a-cap")) { error in
+            guard case RelaySwitchError.invalidRequest(let message) = error else {
+                return XCTFail("a request whose preferred cap is no cap URN is malformed, got \(error)")
+            }
+            XCTAssertTrue(message.hasPrefix("the preferred cap 'not-a-cap' is no cap URN: "), message)
+        }
+
+        malformedNow.signal()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline, switch_.getMasterHealth()[0].healthy {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let health = switch_.getMasterHealth()[0]
+        XCTAssertFalse(health.healthy, "the master is unhealthy")
+        XCTAssertTrue((health.lastError ?? "").contains("'not-a-cap', which is no cap URN"), "\(String(describing: health.lastError))")
+        XCTAssertEqual(try switch_.routableMaster(forCap: shared), 1, "the malformed master is routed to no more")
+        switch_.shutdown()
+    }
+
     // TEST438: find_master_for_cap with preference falls back to closest-specificity when preferred cap is not in the comparable set
     func test438_preferredCapExactMatch() throws {
         let pair1 = FileHandle.socketPair()
@@ -1523,7 +1580,7 @@ final class CborRelaySwitchTests: XCTestCase {
         // The unhealthy master's caps must NOT be routable — checked via
         // the dispatch path, never a string compare.
         XCTAssertNil(
-            switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
+            try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
             "an unverified master's caps must be excluded from routing"
         )
 
@@ -1554,7 +1611,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let deadline = Date().addingTimeInterval(15)
         var routable = false
         while Date() < deadline {
-            if switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\"") == 0 {
+            if try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\"") == 0 {
                 routable = true
                 break
             }
@@ -1603,7 +1660,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         // ROUTING: the unhealthy master's caps are excluded.
         XCTAssertNil(
-            switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
+            try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
             "an unhealthy master's caps must NOT be routable"
         )
 
@@ -1664,7 +1721,7 @@ final class CborRelaySwitchTests: XCTestCase {
         // Prove that snapshot is the live ROUTABLE set the only correct way
         // — via dispatch conformance, not string comparison of URNs.
         XCTAssertEqual(
-            switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
+            try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
             0,
             "the routable set the watch delivers must make the master's advertised cap dispatchable"
         )
@@ -1772,7 +1829,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         // Caps are NOT routable (cap_table skips unhealthy masters).
         XCTAssertNil(
-            switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
+            try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
             "an unhealthy master's caps must NOT be routable"
         )
 

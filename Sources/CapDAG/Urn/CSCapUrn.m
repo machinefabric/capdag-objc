@@ -602,47 +602,42 @@ static NSComparisonResult CSCapCompareRankingKeys(const lungo_value *a, const lu
 }
 
 + (NSUInteger)selectFromCandidates:(NSArray<CSCapUrn *> *)candidates forRequest:(CSCapUrn *)request {
+    return [self selectRouteFromCandidates:candidates forRequest:request preferred:nil];
+}
+
++ (NSUInteger)selectRouteFromCandidates:(NSArray<CSCapUrn *> *)candidates
+                             forRequest:(CSCapUrn *)request
+                              preferred:(CSCapUrn *)preferred {
     lungo_value **items = calloc(MAX(candidates.count, (NSUInteger)1), sizeof(lungo_value *));
     for (NSUInteger i = 0; i < candidates.count; i++) {
         items[i] = lungo_value_clone(candidates[i]->_formal);
     }
     lungo_value *list = lungo_value_list(items, (size_t)candidates.count);
     free(items);
+    lungo_value *wanted = preferred ? lungo_value_some(lungo_value_clone(preferred->_formal)) : lungo_value_none();
     lungo_value *result = NULL;
     lungo_error *error = NULL;
-    if (capdagFormal_select(list, request->_formal, &result, &error) != LUNGO_OK) {
+    if (capdagFormal_select_route(list, request->_formal, wanted, &result, &error) != LUNGO_OK) {
         lungo_value_free(list);
-        CSCapModelFailed(@"select a cap", error);
+        lungo_value_free(wanted);
+        CSCapModelFailed(@"choose a route", error);
     }
     lungo_value_free(list);
+    lungo_value_free(wanted);
     const lungo_value *chosen = lungo_value_get_option(result);
     if (!chosen) {
         lungo_value_free(result);
         return NSNotFound;
     }
-    // The model returns the cap it chose; it is the first candidate that serves the request
-    // with the chosen cap's key, since the model keeps the first of equal keys.
-    lungo_value *key = NULL;
-    if (capdagFormal_ranking_key(chosen, request->_formal, &key, &error) != LUNGO_OK) {
-        lungo_value_free(result);
-        CSCapModelFailed(@"rank a cap", error);
-    }
+    uint64_t position = 0;
+    BOOL read = lungo_value_get_nat(chosen, &position);
     lungo_value_free(result);
-    NSUInteger position = NSNotFound;
-    for (NSUInteger i = 0; i < candidates.count && position == NSNotFound; i++) {
-        CSCapUrn *candidate = candidates[i];
-        if (![candidate isDispatchable:request]) continue;
-        lungo_value *candidateKey = [candidate rankingKeyFor:request];
-        if (CSCapCompareRankingKeys(candidateKey, key) == NSOrderedSame) position = i;
-        lungo_value_free(candidateKey);
-    }
-    lungo_value_free(key);
-    if (position == NSNotFound) {
+    if (!read || position >= (uint64_t)candidates.count) {
         @throw [NSException exceptionWithName:NSInternalInconsistencyException
-                                       reason:[NSString stringWithFormat:@"capdag: the model chose a cap to serve %@ that is none of the candidates", [request toString]]
+                                       reason:[NSString stringWithFormat:@"capdag: the model chose a position that is none of the %lu candidates to serve %@", (unsigned long)candidates.count, [request toString]]
                                      userInfo:nil];
     }
-    return position;
+    return (NSUInteger)position;
 }
 
 /// Whether this candidate COULD serve `request`: not guaranteed, not excluded.

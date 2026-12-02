@@ -66,9 +66,13 @@ public enum RelaySwitchError: Error, LocalizedError, Sendable {
     /// changed under a valid request, which is an `environment` failure, not an
     /// engine defect (docs/failure-taxonomy.md).
     case cartridgeUnavailable(String)
+    /// A request, or the cap it prefers, names no cap URN: the request is
+    /// malformed, never one that nothing serves.
+    case invalidRequest(String)
 
     public var errorDescription: String? {
         switch self {
+        case .invalidRequest(let msg): return msg
         case .noHandler(let cap): return "No handler for cap: \(cap)"
         case .unknownRequest(let reqId): return "Unknown request ID: \(reqId)"
         case .protocolError(let msg): return "Protocol violation: \(msg)"
@@ -420,7 +424,7 @@ private final class ResponseChannel: @unchecked Sendable {
 /// One cap of one attached cartridge in the switch's cap table: the cap, the
 /// master that reaches the cartridge, and the cartridge's identity.
 struct RouteEntry: Equatable {
-    let cap: String
+    let cap: CSCapUrn
     let masterIdx: Int
     let cartridge: CartridgeAddress
 }
@@ -1233,10 +1237,12 @@ public final class RelaySwitch: @unchecked Sendable {
     /// the HEALTHY-only cap table) — never a string comparison of URNs.
     /// Mirrors Rust's `find_master_for_cap(cap, preferred)` used by the
     /// parity tests to assert routability.
-    func routableMaster(forCap capUrn: String, preferredCap: String? = nil) -> Int? {
+    func routableMaster(forCap capUrn: String, preferredCap: String? = nil) throws -> Int? {
+        let request = try Self.requestCap(capUrn)
+        let preferred = try Self.preferredCap(preferredCap)
         lock.lock()
         defer { lock.unlock() }
-        return findRouteForCap(capUrn, preferredCap: preferredCap)?.masterIdx
+        return findRouteForCap(request, preferred: preferred)?.masterIdx
     }
 
     /// Subscribe to changes in the *routable* capability set. The
@@ -1428,9 +1434,10 @@ public final class RelaySwitch: @unchecked Sendable {
     /// part of a multi-cap live pipeline, because the permit represents
     /// actively owned pool slots. Mirrors `admission_capacity_for_cap`.
     public func admissionCapacityForCap(_ capUrn: String) throws -> UInt64 {
+        let request = try Self.requestCap(capUrn)
         lock.lock()
         defer { lock.unlock() }
-        guard let route = findRouteForCap(capUrn, preferredCap: nil) else {
+        guard let route = findRouteForCap(request, preferred: nil) else {
             throw RelaySwitchError.noHandler(capUrn)
         }
         let chain = try capAdmissionTargetLocked(route)
@@ -1447,11 +1454,13 @@ public final class RelaySwitch: @unchecked Sendable {
         _ capUrn: String,
         preferredCap: String?
     ) throws -> (permit: AdmissionPermit, route: Route) {
+        let request = try Self.requestCap(capUrn)
+        let preferred = try Self.preferredCap(preferredCap)
         lock.lock()
         let route: Route
         let chain: [PoolKey]
         do {
-            guard let chosen = findRouteForCap(capUrn, preferredCap: preferredCap) else {
+            guard let chosen = findRouteForCap(request, preferred: preferred) else {
                 // Thrown, not returned: the single `catch` below owns unlocking
                 // on every failure path. Unlocking here too would double-unlock.
                 throw RelaySwitchError.noHandler(capUrn)
@@ -1692,64 +1701,41 @@ public final class RelaySwitch: @unchecked Sendable {
 
     // MARK: - Internal Routing
 
-    /// The cartridge a call for `capUrn` is routed to, chosen among the
-    /// cap-table entries of every attached cartridge.
-    ///
-    /// When `preferredCap` is equivalent to an entry's cap, the first such
-    /// entry is chosen. Otherwise entries rank equivalent (distance 0), then
-    /// more specific, then more generic, and of equals the first attached.
+    /// The cartridge a call for `request` is routed to, chosen among the
+    /// cap-table entries of every attached cartridge, in attach order, by the
+    /// proved rule (`CSCapUrn.selectRouteFromCandidates`): the first entry
+    /// whose cap serves the call and is equivalent to `preferred`, when it is
+    /// given and one is there; otherwise the one the proved ranking chooses,
+    /// of equals the first attached.
     ///
     /// `nil` when nothing serves the call. Caller must hold `lock`. Mirrors
     /// the reference `find_route_for_cap`.
-    private func findRouteForCap(_ capUrn: String, preferredCap: String? = nil) -> Route? {
-        guard let requestUrn = try? CSCapUrn.fromString(capUrn) else {
-            return nil
+    private func findRouteForCap(_ request: CSCapUrn, preferred: CSCapUrn?) -> Route? {
+        let chosen = CSCapUrn.selectRouteFromCandidates(capTable.map { $0.cap }, forRequest: request, preferred: preferred)
+        guard chosen != NSNotFound else { return nil }
+        let entry = capTable[chosen]
+        return Route(masterIdx: entry.masterIdx, cap: entry.cap.toString(), cartridge: entry.cartridge)
+    }
+
+    /// The cap a request names, parsed where the request arrives: text that
+    /// is no cap URN is a malformed request, never one that nothing serves.
+    static func requestCap(_ text: String) throws -> CSCapUrn {
+        do {
+            return try CSCapUrn.fromString(text)
+        } catch {
+            throw RelaySwitchError.invalidRequest("'\(text)' is no cap URN: \(error.localizedDescription)")
         }
+    }
 
-        let requestSpecificity = Int(requestUrn.specificity())
-
-        // Parse preferred cap URN if provided
-        let preferredUrn = preferredCap.flatMap { try? CSCapUrn.fromString($0) }
-
-        // Every serving entry, with its attach position, distance and whether
-        // it is preferred.
-        var matches: [(position: Int, entry: RouteEntry, signedDistance: Int, isPreferred: Bool)] = []
-
-        for (position, entry) in capTable.enumerated() {
-            guard let registeredUrn = try? CSCapUrn.fromString(entry.cap) else {
-                continue
-            }
-
-            if registeredUrn.isDispatchable(requestUrn) {
-                let specificity = Int(registeredUrn.specificity())
-                let signedDistance = specificity - requestSpecificity
-                let isPreferred = preferredUrn.map { pref in
-                    pref.isEquivalent(registeredUrn)
-                } ?? false
-                matches.append((position: position, entry: entry, signedDistance: signedDistance, isPreferred: isPreferred))
-            }
+    /// The cap a request prefers, parsed as `requestCap` parses its cap;
+    /// `nil` when it prefers none.
+    static func preferredCap(_ text: String?) throws -> CSCapUrn? {
+        guard let text else { return nil }
+        do {
+            return try CSCapUrn.fromString(text)
+        } catch {
+            throw RelaySwitchError.invalidRequest("the preferred cap '\(text)' is no cap URN: \(error.localizedDescription)")
         }
-
-        let chosen: RouteEntry
-        if let preferred = matches.first(where: { $0.isPreferred }) {
-            chosen = preferred.entry
-        } else {
-            // Ranking: prefer equivalent (0), then more specific (+), then
-            // more generic (-); of equals the first attached. Swift's sort is
-            // not promised stable, so the attach position breaks ties.
-            matches.sort { a, b in
-                if a.signedDistance >= 0 && b.signedDistance < 0 { return true }
-                if a.signedDistance < 0 && b.signedDistance >= 0 { return false }
-                if abs(a.signedDistance) != abs(b.signedDistance) {
-                    return abs(a.signedDistance) < abs(b.signedDistance)
-                }
-                return a.position < b.position
-            }
-            guard let first = matches.first else { return nil }
-            chosen = first.entry
-        }
-
-        return Route(masterIdx: chosen.masterIdx, cap: chosen.cap, cartridge: chosen.cartridge)
     }
 
     // MARK: - Peer requests no master serves
@@ -1770,7 +1756,7 @@ public final class RelaySwitch: @unchecked Sendable {
     /// Hold peer REQ `frame` and start bringing the provider of its cap. The
     /// end of bringing it arrives on the inbound stream, in order with every
     /// frame the caller sends. Caller holds `lock`.
-    private func holdPeerRequestLocked(sourceIdx: Int, frame: Frame) throws -> Frame? {
+    private func holdPeerRequestLocked(sourceIdx: Int, frame: Frame, request: CSCapUrn) throws -> Frame? {
         guard let providing = peerProviding else {
             fatalError("BUG: only a switch with a peer provider holds requests")
         }
@@ -1786,7 +1772,7 @@ public final class RelaySwitch: @unchecked Sendable {
         let deadline = providing.holds.bound.deadline
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            let settlement = self.bringProvider(provider, capUrn: capUrn, deadline: deadline)
+            let settlement = self.bringProvider(provider, capUrn: capUrn, request: request, deadline: deadline)
             self.enqueue(.settled(rid: rid, settlement: settlement))
         }
         return nil
@@ -1834,7 +1820,7 @@ public final class RelaySwitch: @unchecked Sendable {
     /// find it, wait for it to be ready, then for a master to serve the cap.
     /// Bringing it goes on past the deadline — only the wait ends. Blocking;
     /// called without `lock`.
-    private func bringProvider(_ provider: PeerProvider, capUrn: String, deadline: TimeInterval) -> PeerSettlement {
+    private func bringProvider(_ provider: PeerProvider, capUrn: String, request: CSCapUrn, deadline: TimeInterval) -> PeerSettlement {
         let expiry = DispatchTime.now() + deadline
 
         let found = DispatchSemaphore(value: 0)
@@ -1871,7 +1857,7 @@ public final class RelaySwitch: @unchecked Sendable {
 
         while true {
             lock.lock()
-            let served = findRouteForCap(capUrn, preferredCap: nil) != nil
+            let served = findRouteForCap(request, preferred: nil) != nil
             lock.unlock()
             if served { return .provided }
             if DispatchTime.now() >= expiry { return .expired(provision.onExpiry) }
@@ -1891,11 +1877,24 @@ public final class RelaySwitch: @unchecked Sendable {
         }
         var mutableFrame = frame
 
+        // A cap that is no cap URN is a malformed request, answered as one:
+        // never "no handler", and never held for a provider.
+        let request: CSCapUrn
+        do {
+            request = try Self.requestCap(cap)
+        } catch {
+            fputs("[RelaySwitch] INVALID_REQUEST for peer REQ rid=\(frame.id) from_master=\(sourceIdx): \(error.localizedDescription)\n", stderr)
+            var errFrame = Frame.err(id: frame.id, code: "INVALID_REQUEST", attributionClass: .internal, message: error.localizedDescription)
+            errFrame.routingId = xid
+            try? writeToMasterIdx(sourceIdx, &errFrame)
+            return nil
+        }
+
         // The cartridge that serves it (no preference for peer requests),
         // chosen as an engine call's is.
-        guard let route = findRouteForCap(cap, preferredCap: nil) else {
+        guard let route = findRouteForCap(request, preferred: nil) else {
             if ProtocolModel.holds(canProvide: peerProviding != nil, replayed: replayed) {
-                return try holdPeerRequestLocked(sourceIdx: sourceIdx, frame: frame)
+                return try holdPeerRequestLocked(sourceIdx: sourceIdx, frame: frame, request: request)
             }
             // No handler registered for this cap. Rather than throwing
             // — which aborts the pump and leaves the caller hanging
@@ -2452,7 +2451,20 @@ public final class RelaySwitch: @unchecked Sendable {
     ///
     /// Caller MUST hold `lock`.
     private func applyRelayNotifyUpdate(sourceIdx: Int, manifest: Data, newLimits: Limits) throws {
-        let payload = try Self.parseRelayNotifyPayload(manifest)
+        let payload: RelayNotifyCapabilitiesPayload
+        do {
+            payload = try Self.parseRelayNotifyPayload(manifest)
+        } catch RelaySwitchError.protocolError(let malformed) {
+            // A master whose manifest is malformed (a cap that is no cap URN,
+            // caps without the identity) is routed to no more: it is
+            // unhealthy, and its error says why.
+            let reason = "master '\(masters[sourceIdx].id)' \(malformed)"
+            masters[sourceIdx].healthy = false
+            masters[sourceIdx].lastError = reason
+            rebuildCapTable()
+            rebuildCapabilities()
+            throw RelaySwitchError.protocolError(reason)
+        }
         let newCaps = payload.capUrns()
 
         // A master that had no attached cartridge and now has one is probed,
@@ -2710,8 +2722,16 @@ public final class RelaySwitch: @unchecked Sendable {
                 } catch {
                     preconditionFailure("BUG: master \(idx) carries a record RelayNotify parsing let through: \(error)")
                 }
+                // Each cap was checked when the master's RelayNotify was
+                // read: one that is no cap URN refuses it whole.
                 for cap in cartridge.capUrns() {
-                    capTable.append(RouteEntry(cap: cap, masterIdx: idx, cartridge: address))
+                    let parsed: CSCapUrn
+                    do {
+                        parsed = try CSCapUrn.fromString(cap)
+                    } catch {
+                        preconditionFailure("BUG: master \(idx) carries a cap RelayNotify parsing let through: \(cap)")
+                    }
+                    capTable.append(RouteEntry(cap: parsed, masterIdx: idx, cartridge: address))
                 }
             }
         }

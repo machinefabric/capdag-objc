@@ -371,6 +371,23 @@ static const NSUInteger CSCapUrnWeightIn  = 100;
     NS_SWIFT_NAME(selectFromCandidates(_:forRequest:));
 
 /**
+ * The position in `candidates`, in the order they were registered, of the cap
+ * a router sends `request` to (CapDAG.Exec.selectRoute): the first that serves
+ * the request and is equivalent to `preferred`, when it is not nil and one is
+ * there; otherwise the one the proved ranking chooses
+ * (selectFromCandidates:forRequest:).
+ *
+ * @param candidates The candidates, in registration order
+ * @param request The request cap
+ * @param preferred The cap the request prefers, or nil
+ * @return The chosen candidate's position, or NSNotFound when none serves it
+ */
++ (NSUInteger)selectRouteFromCandidates:(NSArray<CSCapUrn *> * _Nonnull)candidates
+                             forRequest:(CSCapUrn * _Nonnull)request
+                              preferred:(CSCapUrn * _Nullable)preferred
+    NS_SWIFT_NAME(selectRouteFromCandidates(_:forRequest:preferred:));
+
+/**
  * How this candidate ranks against `other` for `request` in the proved ranking
  * (their CapDAG.Exec.rankingKey, the smaller first): NSOrderedAscending when
  * this one ranks first, NSOrderedSame when the ranking cannot tell them apart.
