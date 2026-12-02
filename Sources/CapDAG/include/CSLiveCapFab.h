@@ -150,7 +150,10 @@ typedef NS_ENUM(NSInteger, CSLiveMachinePlanEdgeType) {
 - (void)setBookends:(NSArray<CSMediaUrn *> *)bookendUrns;
 
 /// Rebuild from cap URN strings using the registry.
-/// Looks up Cap definitions from the registry; skips identity caps. Each node
+/// Looks up Cap definitions from the registry, by equivalence; skips identity
+/// caps. A definition the cache does not hold is fetched before the graph is
+/// built, every one at once, and the fetch writes it to the cache; a cap the
+/// fabric manifest defines no definition of is dropped, said once. Each node
 /// is then marked with the bookends it ends on, read from the registry as the
 /// whole fabric's graph reads them (bookendsIn:completion:), whatever the
 /// cache holds. When they cannot be had, it completes with the registry's

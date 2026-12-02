@@ -318,6 +318,12 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
             return;
         }
 
+        // Each advertised cap, in the order advertised, with its definition
+        // when the cache holds it. The definition is the registry's cap
+        // EQUIVALENT to what the cartridge reports, never one that merely
+        // dispatches it (a wildcard cap would be taken for a specific one).
+        NSMutableArray<NSString *> *advertised = [NSMutableArray array];
+        NSMutableDictionary<NSNumber *, CSCap *> *definitions = [NSMutableDictionary dictionary];
         for (NSString *capUrnStr in capUrns) {
             NSError *parseError = nil;
             CSCapUrn *capUrn = [CSCapUrn fromString:capUrnStr error:&parseError];
@@ -327,34 +333,67 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
             if (self.identityUrn && [capUrn isEquivalent:self.identityUrn]) {
                 continue;
             }
-
-            // Find matching Cap in registry using isDispatchable
-            CSCap *matchingCap = nil;
+            NSNumber *position = @(advertised.count);
+            [advertised addObject:capUrnStr];
             for (CSCap *registryCap in allCaps) {
-                // Skip identity caps in registry
-                if (self.identityUrn && [registryCap.capUrn isEquivalent:self.identityUrn]) {
-                    continue;
-                }
-                if ([capUrn isDispatchable:registryCap.capUrn]) {
-                    matchingCap = registryCap;
+                if ([capUrn isEquivalent:registryCap.capUrn]) {
+                    definitions[position] = registryCap;
                     break;
                 }
             }
-
-            if (matchingCap) {
-                [self addCap:matchingCap];
-            }
         }
 
-        // Cardinality transitions (ForEach/Collect) are synthesized dynamically in getOutgoingEdges:isSequence:
-        [self bookendsIn:registry completion:^(NSArray<CSMediaUrn *> *bookends, NSError *bookendsError) {
-            if (!bookends) {
-                completion(bookendsError);
+        // Every definition the cache does not hold is fetched now, all at
+        // once, before the graph is built: the fetch writes it to the cache,
+        // so this graph holds it and a later one finds it cached.
+        dispatch_group_t fetching = dispatch_group_create();
+        NSLock *gathered = [[NSLock alloc] init];
+        NSMutableDictionary<NSNumber *, NSError *> *failures = [NSMutableDictionary dictionary];
+        for (NSUInteger index = 0; index < advertised.count; index++) {
+            NSNumber *position = @(index);
+            if (definitions[position]) continue;
+            dispatch_group_enter(fetching);
+            [registry getCapWithUrn:advertised[index] completion:^(CSCap *_Nullable cap, NSError *_Nullable fetchError) {
+                [gathered lock];
+                if (cap) {
+                    definitions[position] = cap;
+                } else {
+                    failures[position] = fetchError;
+                }
+                [gathered unlock];
+                dispatch_group_leave(fetching);
+            }];
+        }
+        dispatch_group_notify(fetching, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            for (NSUInteger index = 0; index < advertised.count; index++) {
+                NSNumber *position = @(index);
+                CSCap *cap = definitions[position];
+                if (cap) {
+                    [self addCap:cap];
+                    continue;
+                }
+                NSError *failure = failures[position];
+                if ([failure.domain isEqualToString:CSFabricRegistryErrorDomain]
+                    && failure.code == CSFabricRegistryErrorNotFound) {
+                    // The fabric defines no definition of it: dropped, said once.
+                    NSLog(@"[LiveCapFab] dropped: the cartridge advertises '%@', a cap the fabric defines no definition of (%@)",
+                          advertised[index], failure.localizedDescription);
+                    continue;
+                }
+                completion(failure);
                 return;
             }
-            [self setBookends:bookends];
-            completion(nil);
-        }];
+
+            // Cardinality transitions (ForEach/Collect) are synthesized dynamically in getOutgoingEdges:isSequence:
+            [self bookendsIn:registry completion:^(NSArray<CSMediaUrn *> *bookends, NSError *bookendsError) {
+                if (!bookends) {
+                    completion(bookendsError);
+                    return;
+                }
+                [self setBookends:bookends];
+                completion(nil);
+            }];
+        });
     }];
 }
 
