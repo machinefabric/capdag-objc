@@ -32,13 +32,15 @@ final class CborRelaySwitchTests: XCTestCase {
     }
 
     /// `allCapacity`, when given, is the `all` pool's declared and configured
-    /// capacity; otherwise it is at rest (unlimited).
-    private func sendNotify(writer: FrameWriter, capabilities: [String], limits: Limits, allCapacity: Int? = nil) throws {
+    /// capacity; otherwise it is at rest (unlimited). `unpooled` are caps the
+    /// cartridge's group advertises with no pool of their own, such as a cap
+    /// that is no cap URN.
+    private func sendNotify(writer: FrameWriter, capabilities: [String], limits: Limits, allCapacity: Int? = nil, unpooled: [String] = []) throws {
         var pools = Self.testPoolStatesJSON(capUrns: capabilities)
         if let capacity = allCapacity {
             pools["all"] = ["declared": capacity, "configured": capacity, "active": 0, "queued": 0]
         }
-        let groupCaps: [[String: Any]] = capabilities.map { urn in
+        let groupCaps: [[String: Any]] = (capabilities + unpooled).map { urn in
             return [
                 "urn": urn,
                 "title": "test",
@@ -957,7 +959,7 @@ final class CborRelaySwitchTests: XCTestCase {
                 try! self.handleIdentityVerification(reader: reader, writer: writer)
                 if index == 0 {
                     _ = malformedNow.wait(timeout: .now() + 5)
-                    try? self.sendNotify(writer: writer, capabilities: [CSCapIdentity, shared, "not-a-cap"], limits: Limits())
+                    try? self.sendNotify(writer: writer, capabilities: [CSCapIdentity, shared], limits: Limits(), unpooled: ["not-a-cap"])
                 }
                 while (try? reader.read()) != nil {}
             }

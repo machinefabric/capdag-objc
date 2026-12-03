@@ -236,6 +236,8 @@ final class LiveFeedTests: XCTestCase {
         struct Captured: LiveFeedProvider {
             let count: UInt64
             let kept: KeptSink
+            var name: String { "ring-test" }
+            var contentUrn: String { MEDIA_FEED_FRAMES }
             func open(selector: LiveFeedSelector, sink: LiveFeedSink) throws -> StreamMeta? {
                 for index in 0..<count {
                     XCTAssertTrue(sink.push(LiveFeedItem(payload: [UInt8(index)], ptsUs: index, captureTsUs: index)))
@@ -301,7 +303,7 @@ final class LiveFeedTests: XCTestCase {
 
     // TEST7433: a cap that takes a sequence without streaming reads a live feed whole: given the synthetic feed with max_items = 3, it receives the three items as one bounded sequence once the feed has ended; given a feed a stop ends, it receives the items taken before the stop, in order.
     func test7433_aSequenceInputThatDoesNotStreamReadsAFeedWhole() throws {
-        func readAll(_ stream: InputStream) throws -> [UInt64] {
+        func readAll(_ stream: Bifaci.InputStream) throws -> [UInt64] {
             var seqs: [UInt64] = []
             for itemResult in stream {
                 let (_, meta) = try itemResult.get()

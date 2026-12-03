@@ -2345,9 +2345,12 @@ final class LiveOutputTests: XCTestCase {
     private let record = "media:enc=utf8;fmt=json;record"
     private let socket = "media:live;socket"
 
+    /// What a refusal says: a handler error's own message, else the error.
     private func refusal(_ body: () throws -> Void) -> String {
         do {
             try body()
+        } catch CartridgeRuntimeError.handlerError(let message) {
+            return message
         } catch {
             return "\(error)"
         }

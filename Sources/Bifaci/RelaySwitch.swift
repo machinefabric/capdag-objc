@@ -1711,7 +1711,8 @@ public final class RelaySwitch: @unchecked Sendable {
     /// `nil` when nothing serves the call. Caller must hold `lock`. Mirrors
     /// the reference `find_route_for_cap`.
     private func findRouteForCap(_ request: CSCapUrn, preferred: CSCapUrn?) -> Route? {
-        let chosen = CSCapUrn.selectRouteFromCandidates(capTable.map { $0.cap }, forRequest: request, preferred: preferred)
+        // The position comes back as an NSUInteger; NSNotFound says none.
+        let chosen = Int(CSCapUrn.selectRouteFromCandidates(capTable.map { $0.cap }, forRequest: request, preferred: preferred))
         guard chosen != NSNotFound else { return nil }
         let entry = capTable[chosen]
         return Route(masterIdx: entry.masterIdx, cap: entry.cap.toString(), cartridge: entry.cartridge)

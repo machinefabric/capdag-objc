@@ -1214,8 +1214,9 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 // MARK: - Defver resolution (manifest pin)
 
 // Resolve a normalized cap URN to its defver under the pinned manifest. The URN
-// MUST be in the manifest's caps map; absence is a hard NotFound (no fallback,
-// which would mix snapshot versions). Mirrors Rust cap_defver.
+// MUST be in the manifest's caps map; absence is a hard NotFound
+// (CSFabricRegistryErrorNotFound: the pinned manifest does not name it; no
+// fallback, which would mix snapshot versions). Mirrors Rust cap_defver.
 - (BOOL)capDefver:(uint32_t *)outDefver
     forNormalized:(NSString *)normalizedUrn
             error:(NSError *_Nullable *_Nullable)error {
@@ -1224,7 +1225,7 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     uint32_t mv = self.manifestVersion;
     [self.cacheLock unlock];
     if (!defver) {
-        if (error) *error = [NSError errorWithDomain:@"CSFabricRegistryError" code:1040
+        if (error) *error = [NSError errorWithDomain:CSFabricRegistryErrorDomain code:CSFabricRegistryErrorNotFound
             userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:
                 @"cap '%@' is not part of manifest v%u", normalizedUrn, mv]}];
         return NO;
@@ -1244,7 +1245,7 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     uint32_t mv = self.manifestVersion;
     [self.cacheLock unlock];
     if (!defver) {
-        if (error) *error = [NSError errorWithDomain:@"CSFabricRegistryError" code:1041
+        if (error) *error = [NSError errorWithDomain:CSFabricRegistryErrorDomain code:CSFabricRegistryErrorNotFound
             userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:
                 @"media def '%@' is not part of manifest v%u", normalizedUrn, mv]}];
         return NO;
