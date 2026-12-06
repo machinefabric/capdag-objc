@@ -224,7 +224,7 @@ def build_manifest() -> CapManifest:
 
     return CapManifest(
         name="__CARTRIDGE_NAME__",
-        version="1.249.2700",
+        version="1.250.2712",
         channel="nightly",          # 'nightly' or 'release'; nightly for dev.
         registry_url=None,           # None => dev cartridge (installed locally).
         description="Classify a piece of text as positive, neutral, or negative.",
@@ -531,7 +531,7 @@ async fn main() -> Result<()> {
                 contents: #"""
 [package]
 name = "__CARTRIDGE_NAME__"
-version = "1.249.2700"
+version = "1.250.2712"
 edition = "2021"
 
 [dependencies]
@@ -561,7 +561,7 @@ tokio = { version = "1.0", features = ["full"] }
 # cartridge is compiled against, and they must match the capdag version above.
 [env]
 MFR_FABRIC_MANIFEST_VERSION = "21"
-MFR_CARTRIDGE_REGISTRY_VERSION = "4"
+MFR_CARTRIDGE_REGISTRY_VERSION = "5"
 
 """#,
                 executable: false
@@ -835,7 +835,7 @@ func buildManifest() *bifaci.CapManifest {
 
 	return capdag.NewCapManifest(
 		"__CARTRIDGE_NAME__",
-		"1.249.2700",
+		"1.250.2712",
 		"nightly", // 'nightly' or 'release'; nightly for dev.
 		nil,       // nil => dev cartridge (installed locally).
 		"Classify a piece of text as positive, neutral, or negative.",
@@ -1115,7 +1115,7 @@ func buildManifest() -> Manifest {
 
     return Manifest(
         name: "__CARTRIDGE_NAME__",
-        version: "1.249.2700",
+        version: "1.250.2712",
         channel: "nightly",   // 'nightly' or 'release'; nightly for dev.
         registryURL: nil,     // nil => dev cartridge (installed locally).
         description: "Classify a piece of text as positive, neutral, or negative.",
