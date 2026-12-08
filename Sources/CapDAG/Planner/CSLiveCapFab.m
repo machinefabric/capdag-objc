@@ -442,19 +442,16 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 
 - (void)bookendsIn:(CSFabricRegistry *)registry
         completion:(void (^)(NSArray<CSMediaUrn *> *_Nullable bookends, NSError *_Nullable error))completion {
-    // `media:` takes anything and names no definition: nothing is a file of it.
-    NSError *mediaError = nil;
-    NSArray<CSMediaUrn *> *manifestMedia = [registry manifestMediaUrns:&mediaError];
-    if (!manifestMedia) {
-        completion(nil, mediaError);
+    // Which published definitions the shapes of the nodes are is the proved
+    // endsOn's answer for each node, which the registry works out once per
+    // node for its manifest and keeps.
+    NSError *endsError = nil;
+    NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *shapesOfNodes =
+        [registry nodesEndingOnPublished:self.nodes.allObjects error:&endsError];
+    if (!shapesOfNodes) {
+        completion(nil, endsError);
         return;
     }
-    NSMutableArray<CSMediaUrn *> *published = [NSMutableArray arrayWithCapacity:manifestMedia.count];
-    for (CSMediaUrn *urn in manifestMedia) {
-        if (![urn isTop]) [published addObject:urn];
-    }
-    NSDictionary<CSMediaUrn *, NSArray<CSMediaUrn *> *> *shapesOfNodes =
-        [CSLiveCapFab nodes:self.nodes endingOn:CSSortedDistinctMedia(published)];
     // Every definition a node's shape is, each had once, in structural order.
     NSMutableArray<CSMediaUrn *> *everyShape = [NSMutableArray array];
     for (NSArray<CSMediaUrn *> *nodeShapes in shapesOfNodes.allValues) {

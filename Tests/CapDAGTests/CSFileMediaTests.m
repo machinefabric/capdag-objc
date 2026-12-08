@@ -27,11 +27,22 @@
 #import "CSInputResolver.h"
 #import "CSMediaUrn.h"
 
+@class CSPublishedEnds;
+
 /// Registry internals these tests hold to their contract (not in the public
 /// header): its session, the designated initializer, the cache folder of a
-/// manifest version, the media index of a manifest, and how many times the
-/// pinned manifest's media index was read.
+/// manifest version, the media index of a manifest, how many times the pinned
+/// manifest's media index was read, the ends-on answers of a manifest's nodes,
+/// and how many times a manifest's published media were parsed.
 @interface CSFabricRegistry (CSFileMediaTestsInternal)
++ (nullable NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *)nodes:(NSArray<CSMediaUrn *> *)nodes
+                                         endingOnPublishedInCacheFolder:(NSString *)folder
+                                                           manifestFile:(nullable NSString *)manifestFile
+                                                        manifestVersion:(uint32_t)manifestVersion
+                                                                  media:(NSDictionary<NSString *, NSNumber *> *(^)(void))media
+                                                                   held:(CSPublishedEnds *_Nullable *_Nonnull)held
+                                                                  error:(NSError *_Nullable *_Nullable)error;
++ (NSUInteger)publishedMediaParses;
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, readonly) NSUInteger mediaIndexReads;
 - (instancetype)initWithCharter:(CSCharter *)charter
@@ -803,6 +814,244 @@ static NSDictionary<NSString *, NSNumber *> *CSWithUnparsable(NSDictionary<NSStr
     NSData *written = [NSData dataWithContentsOfFile:[cacheDir stringByAppendingPathComponent:@"media_index.json"]];
     XCTAssertEqualObjects(written, CSMediaIndexFixture(@"objc.json"),
                           @"the Objective-C library writes the index its fixture holds; it wrote:\n%@",
+                          [[NSString alloc] initWithData:written encoding:NSUTF8StringEncoding]);
+}
+
+#pragma mark - The ends-on answers kept beside the manifest (Rust registry.rs: TEST7443-TEST7445)
+
+/// The nodes the ends-on fixtures answer: one whose two parts end on two
+/// definitions, one that ends on itself, one with a part no definition is
+/// (jpeg), and `media:`, which is no published definition.
+static NSArray<NSString *> *CSEndsOnNodes(void) {
+    return @[@"media:enc=utf8;ext=csv;fmt=csv;?list;record", @"media:ext=pdf;pdf", @"media:ext=jpeg|png;image", @"media:"];
+}
+
+/// The fixture `name` of the ends-on answers every capdag library keeps: the
+/// manifest file they were worked out for (`manifest.json`: a CSV record with
+/// and without list, a PDF, a PNG and `media:`), and what each library kept
+/// for CSEndsOnNodes.
+static NSData *CSEndsOnFixture(NSString *name) {
+    NSString *path = [NSString stringWithUTF8String:__FILE__];
+    path = [[[path stringByDeletingLastPathComponent] stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent:[@"Fixtures/ends_on" stringByAppendingPathComponent:name]];
+    NSData *bytes = [NSData dataWithContentsOfFile:path];
+    if (!bytes) {
+        [NSException raise:NSInternalInconsistencyException format:@"the fixture %@ cannot be read", path];
+    }
+    return bytes;
+}
+
+/// Each of `urns`, parsed.
+static NSArray<CSMediaUrn *> *CSMediaUrnsOf(NSArray<NSString *> *urns) {
+    NSMutableArray<CSMediaUrn *> *parsed = [NSMutableArray arrayWithCapacity:urns.count];
+    for (NSString *urn in urns) {
+        NSError *error = nil;
+        CSMediaUrn *one = [CSMediaUrn fromString:urn error:&error];
+        if (!one) {
+            [NSException raise:NSInternalInconsistencyException format:@"'%@' is no media URN: %@", urn, error];
+        }
+        [parsed addObject:one];
+    }
+    return parsed;
+}
+
+/// `ending` with each answer as its URNs' text, in the order the model gave
+/// them.
+static NSDictionary<NSString *, NSArray<NSString *> *> *CSEndsOnTexts(NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *ending) {
+    NSMutableDictionary<NSString *, NSArray<NSString *> *> *texts = [NSMutableDictionary dictionary];
+    for (NSString *node in ending) {
+        NSMutableArray<NSString *> *ends = [NSMutableArray array];
+        for (CSMediaUrn *end in ending[node]) {
+            [ends addObject:[end toString]];
+        }
+        texts[node] = ends;
+    }
+    return texts;
+}
+
+/// What the proved endsOn answers for CSEndsOnNodes against the fixture
+/// manifest's published media, each node that ends on them.
+static NSDictionary<NSString *, NSArray<NSString *> *> *CSEndsOnAnswers(void) {
+    return @{@"media:enc=utf8;ext=csv;fmt=csv;?list;record": @[@"media:enc=utf8;ext=csv;fmt=csv;record",
+                                                                @"media:enc=utf8;ext=csv;fmt=csv;list;record"],
+             @"media:ext=pdf;pdf": @[@"media:ext=pdf;pdf"]};
+}
+
+/// The ends-on fixture manifest at 13, kept in `cacheDir` as a fetched
+/// manifest is. Answers its media map, and the manifest file's path in
+/// *manifestFile.
+- (NSDictionary<NSString *, NSNumber *> *)keepEndsOnManifestIn:(NSString *)cacheDir manifestFile:(NSString *_Nullable *_Nonnull)manifestFile {
+    [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSData *bytes = CSEndsOnFixture(@"manifest.json");
+    NSString *file = [cacheDir stringByAppendingPathComponent:@"manifest.json"];
+    XCTAssertTrue([bytes writeToFile:file atomically:NO]);
+    *manifestFile = file;
+    return [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil][@"media"];
+}
+
+/// The nodes of CSEndsOnNodes, and `more`, each that ends on the published
+/// media of the manifest `media` kept at `manifestFile` in `cacheDir`, with
+/// the answers as text; `*held` as nodes:endingOnPublishedInCacheFolder: takes
+/// and leaves it. Fails the test on an error.
+- (NSDictionary<NSString *, NSArray<NSString *> *> *)endingIn:(NSString *)cacheDir
+                                                 manifestFile:(nullable NSString *)manifestFile
+                                                        media:(NSDictionary<NSString *, NSNumber *> *)media
+                                                         more:(NSArray<NSString *> *)more
+                                                         held:(CSPublishedEnds *_Nullable *_Nonnull)held {
+    NSError *error = nil;
+    NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *ending =
+        [CSFabricRegistry nodes:CSMediaUrnsOf([CSEndsOnNodes() arrayByAddingObjectsFromArray:more])
+            endingOnPublishedInCacheFolder:cacheDir
+                              manifestFile:manifestFile
+                           manifestVersion:13
+                                     media:^NSDictionary<NSString *, NSNumber *> *{ return media; }
+                                      held:held
+                                     error:&error];
+    XCTAssertNotNil(ending, @"%@", error);
+    return CSEndsOnTexts(ending ?: @{});
+}
+
+// TEST7443: the proved endsOn's answers for a graph's nodes are worked out once
+// per node and kept beside the manifest they were worked out from: the same
+// nodes are answered alike with the kept file and without it, and with it the
+// manifest's media are not read at all; a node the file does not hold yet is
+// worked out and added, the others kept; a manifest file that changed has its
+// answers worked out afresh and replaced; a manifest made in memory keeps
+// nothing
+- (void)test7443_endsOnAnswersAreKeptBesideTheManifest {
+    NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
+    NSString *manifestFile = nil;
+    NSDictionary<NSString *, NSNumber *> *media = [self keepEndsOnManifestIn:cacheDir manifestFile:&manifestFile];
+    NSString *keptFile = [cacheDir stringByAppendingPathComponent:@"ends_on.json"];
+
+    // Without the file: worked out by the model, and the same as the model
+    // answers each node itself.
+    NSMutableArray<CSMediaUrn *> *published = [NSMutableArray array];
+    for (CSMediaUrn *urn in CSMediaUrnsOf(media.allKeys)) {
+        if (![urn isTop]) [published addObject:urn];
+    }
+    [published sortUsingComparator:^NSComparisonResult(CSMediaUrn *a, CSMediaUrn *b) { return [a compareStructurally:b]; }];
+    NSMutableDictionary<NSString *, NSArray<CSMediaUrn *> *> *byTheModel = [NSMutableDictionary dictionary];
+    for (CSMediaUrn *node in CSMediaUrnsOf(CSEndsOnNodes())) {
+        NSArray<CSMediaUrn *> *ends = [node endsOn:published];
+        if (ends) byTheModel[[node toString]] = ends;
+    }
+    XCTAssertEqualObjects(CSEndsOnTexts(byTheModel), CSEndsOnAnswers());
+    NSUInteger parses = [CSFabricRegistry publishedMediaParses];
+    CSPublishedEnds *held = nil;
+    XCTAssertEqualObjects([self endingIn:cacheDir manifestFile:manifestFile media:media more:@[] held:&held], CSEndsOnAnswers());
+    XCTAssertEqual([CSFabricRegistry publishedMediaParses], parses + 1, @"the manifest's media are parsed once");
+    XCTAssertTrue([[NSFileManager defaultManager] fileExistsAtPath:keptFile], @"the answers are kept beside the manifest");
+
+    // With the file, in a registry that holds nothing yet, and an entry that is
+    // no media URN in the manifest held in memory: the same answers, and no URN
+    // of the manifest was parsed.
+    held = nil;
+    XCTAssertEqualObjects([self endingIn:cacheDir manifestFile:manifestFile media:CSWithUnparsable(media) more:@[] held:&held],
+                          CSEndsOnAnswers());
+    XCTAssertEqual([CSFabricRegistry publishedMediaParses], parses + 1, @"the kept answers are read, the manifest's media are not");
+
+    // A node the file does not hold yet: worked out and added, the others kept.
+    NSDictionary<NSString *, NSArray<NSString *> *> *withPng =
+        [self endingIn:cacheDir manifestFile:manifestFile media:media more:@[@"media:ext=png;image;png"] held:&held];
+    XCTAssertEqualObjects(withPng[@"media:ext=png;image;png"], @[@"media:ext=png;image;png"]);
+    XCTAssertEqual([CSFabricRegistry publishedMediaParses], parses + 2, @"a node not answered yet is worked out");
+    NSDictionary *kept = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:keptFile] options:0 error:nil][@"ends_on"];
+    XCTAssertEqual(kept.count, CSEndsOnNodes().count + 1, @"every node asked about is kept: %@", kept);
+    XCTAssertEqualObjects(kept[@"media:ext=jpeg|png;image"], [NSNull null], @"a node that ends on nothing is kept as such");
+    held = nil;
+    [self endingIn:cacheDir manifestFile:manifestFile media:CSWithUnparsable(media) more:@[@"media:ext=png;image;png"] held:&held];
+    XCTAssertEqual([CSFabricRegistry publishedMediaParses], parses + 2, @"every one of them is read back");
+
+    // The manifest file changed, and now publishes both shapes of the image
+    // node: the kept answers are not its own, and are worked out again and
+    // replaced.
+    NSMutableDictionary<NSString *, NSNumber *> *more = [media mutableCopy];
+    more[@"media:ext=jpeg;image"] = @1;
+    more[@"media:ext=png;image"] = @1;
+    NSDictionary *manifest = @{@"version": @13, @"previous": @12, @"caps": @{}, @"media": more, @"aliases": @{}, @"dims": @{}};
+    [[NSJSONSerialization dataWithJSONObject:manifest options:0 error:nil] writeToFile:manifestFile atomically:NO];
+    held = nil;
+    NSDictionary<NSString *, NSArray<NSString *> *> *again = [self endingIn:cacheDir manifestFile:manifestFile media:more more:@[] held:&held];
+    XCTAssertEqualObjects(again[@"media:ext=jpeg|png;image"], (@[@"media:ext=jpeg;image", @"media:ext=png;image"]));
+    XCTAssertEqual([CSFabricRegistry publishedMediaParses], parses + 3, @"a manifest file that changed is read afresh");
+    kept = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:keptFile] options:0 error:nil][@"ends_on"];
+    XCTAssertEqual(kept.count, CSEndsOnNodes().count, @"the kept answers are replaced: %@", kept);
+
+    NSString *memoryDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
+    [[NSFileManager defaultManager] createDirectoryAtPath:memoryDir withIntermediateDirectories:YES attributes:nil error:nil];
+    held = nil;
+    XCTAssertEqualObjects([self endingIn:memoryDir manifestFile:nil media:media more:@[] held:&held], CSEndsOnAnswers());
+    XCTAssertFalse([[NSFileManager defaultManager] fileExistsAtPath:[memoryDir stringByAppendingPathComponent:@"ends_on.json"]],
+                   @"nothing is kept for a manifest with no file");
+}
+
+// TEST7444: kept ends-on answers that cannot be read are an error naming their
+// file and saying how to have them worked out again, never taken for answers
+// or worked out again in silence: a file that does not parse, one that lacks a
+// field, and one naming what is no media URN
+- (void)test7444_corruptKeptEndsOnAnswersAreAnErrorNamingTheFile {
+    NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
+    NSString *manifestFile = nil;
+    NSDictionary<NSString *, NSNumber *> *media = [self keepEndsOnManifestIn:cacheDir manifestFile:&manifestFile];
+    NSString *keptFile = [cacheDir stringByAppendingPathComponent:@"ends_on.json"];
+    NSString *sha = [NSJSONSerialization JSONObjectWithData:CSEndsOnFixture(@"rs.json") options:0 error:nil][@"manifest_sha256"];
+    NSString *(^json)(NSDictionary *) = ^NSString *(NSDictionary *object) {
+        return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object options:0 error:nil]
+                                     encoding:NSUTF8StringEncoding];
+    };
+    NSArray<NSString *> *corrupts = @[@"{\"manifest_sha256\": \"ab",
+                                      json(@{@"manifest_sha256": sha}),
+                                      json(@{@"manifest_sha256": sha, @"ends_on": @{@"media:ext=pdf;pdf": @[@"not a media urn"]}})];
+    for (NSString *corrupt in corrupts) {
+        [corrupt writeToFile:keptFile atomically:NO encoding:NSUTF8StringEncoding error:nil];
+        NSError *error = nil;
+        CSPublishedEnds *held = nil;
+        NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *ending =
+            [CSFabricRegistry nodes:CSMediaUrnsOf(CSEndsOnNodes())
+                endingOnPublishedInCacheFolder:cacheDir
+                                  manifestFile:manifestFile
+                               manifestVersion:13
+                                         media:^NSDictionary<NSString *, NSNumber *> *{ return media; }
+                                          held:&held
+                                         error:&error];
+        XCTAssertNil(ending, @"corrupt answers are an error");
+        XCTAssertEqualObjects(error.domain, CSFabricRegistryErrorDomain);
+        XCTAssertEqual(error.code, CSFabricRegistryErrorCache, @"%@", error);
+        XCTAssertTrue([error.localizedDescription containsString:keptFile], @"names the file: %@", error);
+        XCTAssertTrue([error.localizedDescription containsString:@"corrupt"], @"%@", error);
+        XCTAssertTrue([error.localizedDescription containsString:@"remove the file, or run `capdag cache clear`"], @"%@", error);
+        XCTAssertEqualObjects([NSString stringWithContentsOfFile:keptFile encoding:NSUTF8StringEncoding error:nil], corrupt,
+                              @"the file is left for whoever reads the error");
+    }
+}
+
+// TEST7445: every capdag library reads the ends-on answers any of them kept:
+// each one's answers for the fixture nodes are read back, not worked out
+// again, and are the same; and the answers this library keeps are the ones
+// its fixture holds, byte for byte
+- (void)test7445_everyLibraryReadsTheEndsOnAnswersAnyOfThemKept {
+    NSUInteger parses = [CSFabricRegistry publishedMediaParses];
+    for (NSString *library in CSMediaIndexLibraries()) {
+        NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
+        NSString *manifestFile = nil;
+        NSDictionary<NSString *, NSNumber *> *media = [self keepEndsOnManifestIn:cacheDir manifestFile:&manifestFile];
+        XCTAssertTrue([CSEndsOnFixture([library stringByAppendingPathExtension:@"json"])
+                          writeToFile:[cacheDir stringByAppendingPathComponent:@"ends_on.json"] atomically:NO]);
+        CSPublishedEnds *held = nil;
+        XCTAssertEqualObjects([self endingIn:cacheDir manifestFile:manifestFile media:CSWithUnparsable(media) more:@[] held:&held],
+                              CSEndsOnAnswers(), @"the answers %@ kept", library);
+    }
+    XCTAssertEqual([CSFabricRegistry publishedMediaParses], parses, @"every library's answers are read back");
+
+    NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:13];
+    NSString *manifestFile = nil;
+    NSDictionary<NSString *, NSNumber *> *media = [self keepEndsOnManifestIn:cacheDir manifestFile:&manifestFile];
+    CSPublishedEnds *held = nil;
+    [self endingIn:cacheDir manifestFile:manifestFile media:media more:@[] held:&held];
+    NSData *written = [NSData dataWithContentsOfFile:[cacheDir stringByAppendingPathComponent:@"ends_on.json"]];
+    XCTAssertEqualObjects(written, CSEndsOnFixture(@"objc.json"),
+                          @"the Objective-C library keeps the answers its fixture holds; it wrote:\n%@",
                           [[NSString alloc] initWithData:written encoding:NSUTF8StringEncoding]);
 }
 

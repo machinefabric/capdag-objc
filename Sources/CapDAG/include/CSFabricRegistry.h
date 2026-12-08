@@ -9,7 +9,8 @@
 //  pinned at, `<NSCachesDirectory>/capdag/<charter slug>/v<N>/`, holding
 //  `manifest.json`, `media_index.json` (which of the manifest's media
 //  definitions are file types and which are live feeds, with the hash of the
-//  manifest file they were worked out from) and `caps/`, `media/`, `aliases/` and `dims/`, each
+//  manifest file they were worked out from), `ends_on.json` (which of them each
+//  graph node asked about ends on, with the same hash) and `caps/`, `media/`, `aliases/` and `dims/`, each
 //  definition at `<kind>/<sha256 of its key>/<defver>.json`.
 //
 
@@ -326,6 +327,23 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 /// `CSFabricRegistryErrorManifestInvalid` error naming the manifest version and
 /// the entry. Mirrors Rust `manifest_media_urns`.
 - (nullable NSArray<CSMediaUrn *> *)manifestMediaUrns:(NSError *_Nullable *_Nullable)error;
+
+/// Each of `nodes` that ends on the media the pinned manifest publishes, keyed
+/// by the node's URN (-[CSMediaUrn toString]), with what the proved model's
+/// endsOn answers for it: for each of its parts, the first published
+/// definition the same as it, read complete, in structural order. `media:`
+/// takes anything and names no definition, so it is not among them.
+///
+/// The answers are worked out once per node for the manifest this registry is
+/// pinned at, and kept beside its manifest file (`ends_on.json`, with the
+/// sha256 of the manifest file): a node asked about before, by this program
+/// or an earlier one, is answered without reading the manifest's media at all.
+/// A manifest entry that is no media URN is a
+/// `CSFabricRegistryErrorManifestInvalid` error, and kept answers that cannot
+/// be read a `CSFabricRegistryErrorCache` error, naming them. Mirrors Rust
+/// `nodes_ending_on_published`.
+- (nullable NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *)nodesEndingOnPublished:(NSArray<CSMediaUrn *> *)nodes
+                                                                                  error:(NSError *_Nullable *_Nullable)error;
 
 /// The fabric's file types that are bookends: every media definition the
 /// pinned manifest publishes with an `ext` tag that lists file extensions

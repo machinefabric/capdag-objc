@@ -227,6 +227,10 @@ BOOL CSStoredMediaDefIsBookend(NSDictionary *definition, BOOL *outIsBookend, NSE
 //       v<N>/media_index.json                  which of manifest N's media are file types and
 //                                              which are live feeds, worked out once from
 //                                              manifest.json (and its hash)
+//       v<N>/ends_on.json                      which of manifest N's media each graph node
+//                                              asked about ends on (the proved endsOn's
+//                                              answer), worked out once per node, with the
+//                                              manifest file's hash
 //       v<N>/caps/<sha256 of URN>/<defver>.json
 //       v<N>/media/<sha256 of URN>/<defver>.json
 //       v<N>/aliases/<sha256 of name>/<defver>.json
@@ -267,6 +271,12 @@ static NSString * const CSFabricCacheManifestFile = @"manifest.json";
 /// in its folder: which of its media definitions carry the `ext=` tag, with
 /// the hash of the manifest file they were worked out from.
 static NSString * const CSFabricCacheMediaIndexFile = @"media_index.json";
+
+/// The file a manifest version's ends-on answers are kept in, in its folder:
+/// for each graph node asked about, what the proved endsOn answers against the
+/// media its manifest publishes, with the hash of the manifest file they were
+/// worked out from.
+static NSString * const CSFabricCacheEndsOnFile = @"ends_on.json";
 
 /// How many file media definitions are fetched at once when the file media
 /// index loads on a cold cache.
@@ -400,10 +410,15 @@ static BOOL CSWriteCacheFileAtomically(NSString *path, NSData *bytes, NSError *_
 /// when there is none, YES with the object when it parses as one, and NO with
 /// an error naming the file when it is there and cannot be read or is not a
 /// JSON object. `what` names the kind of entry in the error.
+/// How many cache files CSReadCacheFile has opened: what a test of what is
+/// read counts (`+cacheEntriesOpened`).
+static atomic_ulong CSCacheEntriesOpened = 0;
+
 static BOOL CSReadCacheFile(NSString *path, NSString *what,
                             NSDictionary *_Nullable *_Nonnull outObject,
                             NSError *_Nullable *_Nullable error) {
     *outObject = nil;
+    atomic_fetch_add(&CSCacheEntriesOpened, 1);
     NSError *readError = nil;
     NSData *bytes = [NSData dataWithContentsOfFile:path options:0 error:&readError];
     if (!bytes) {
@@ -651,6 +666,138 @@ static BOOL CSReadKeptMediaIndex(NSString *path,
     return YES;
 }
 
+/// How many times CSPublishedMedia has parsed a manifest's media: what a test
+/// of the kept ends-on answers counts (`+publishedMediaParses`).
+static atomic_ulong CSPublishedMediaParses = 0;
+
+/// The media a manifest (`media`: URN → defver, of manifest `manifestVersion`)
+/// publishes that a node may end on: every one it names but `media:`, which
+/// takes anything and names no definition, in structural order
+/// (-[CSMediaUrn compareStructurally:]), the order the proved endsOn takes the
+/// first match in. A manifest entry that is no media URN is a ManifestInvalid
+/// error naming it. Mirrors Rust `published_media`.
+static NSArray<CSMediaUrn *> *_Nullable CSPublishedMedia(NSDictionary<NSString *, NSNumber *> *media,
+                                                         uint32_t manifestVersion,
+                                                         NSError *_Nullable *_Nullable error) {
+    atomic_fetch_add(&CSPublishedMediaParses, 1);
+    NSMutableArray<CSMediaUrn *> *published = [NSMutableArray arrayWithCapacity:media.count];
+    for (NSString *urn in media) {
+        NSError *parseError = nil;
+        CSMediaUrn *parsed = [CSMediaUrn fromString:urn error:&parseError];
+        if (!parsed) {
+            if (error) *error = CSRegistryError(CSFabricRegistryErrorManifestInvalid, [NSString stringWithFormat:
+                @"manifest v%u names '%@' as a media definition, and it is no media URN: %@",
+                manifestVersion, urn, parseError.localizedDescription ?: @"it does not parse"], parseError);
+            return nil;
+        }
+        if (![parsed isTop]) {
+            [published addObject:parsed];
+        }
+    }
+    [published sortUsingComparator:^NSComparisonResult(CSMediaUrn *a, CSMediaUrn *b) {
+        return [a compareStructurally:b];
+    }];
+    return published;
+}
+
+/// What the proved endsOn answered for the graph nodes asked about, against the
+/// media a manifest publishes (CSPublishedMedia), keyed by each node's URN. One
+/// registry holds them for the manifest it is pinned at. Mirrors Rust
+/// `PublishedEnds`.
+@interface CSPublishedEnds : NSObject
+/// The file the answers are kept in, and the hash of the manifest file they are
+/// worked out from; nil for a manifest made in memory, whose answers are kept
+/// nowhere.
+@property (nonatomic, copy, nullable) NSString *keptFile;
+@property (nonatomic, copy, nullable) NSString *manifestSha256;
+/// Node URN → the published definitions it ends on, one for each of its parts,
+/// or NSNull when one of its parts is no published definition.
+@property (nonatomic, strong) NSMutableDictionary<NSString *, id> *answers;
+/// The manifest's published media, once a node not answered yet needed them.
+@property (nonatomic, copy, nullable) NSArray<CSMediaUrn *> *published;
+@end
+
+@implementation CSPublishedEnds
+@end
+
+/// A media URN of the ends-on answers kept at `keptFile`, parsed; nil with an
+/// error naming the file when `text` is no media URN.
+static CSMediaUrn *_Nullable CSKeptEndsOnUrn(id text, NSString *keptFile, NSError *_Nullable *_Nullable error) {
+    NSError *parseError = nil;
+    CSMediaUrn *parsed = [text isKindOfClass:[NSString class]] ? [CSMediaUrn fromString:text error:&parseError] : nil;
+    if (!parsed && error) {
+        *error = CSCacheCorrupt(keptFile, @"ends-on answers", [NSString stringWithFormat:
+            @"'%@' is no media URN: %@", text, parseError.localizedDescription ?: @"it is not a string"]);
+    }
+    return parsed;
+}
+
+/// The ends-on answers kept for the manifest file `manifestFile`, in the cache
+/// folder `folder` of its version (`{"manifest_sha256": <hex>, "ends_on":
+/// {<node URN>: [<URN>, ...] | null, ...}}`, as every capdag library keeps
+/// them): those kept for its bytes, or none when nothing is kept for them (none
+/// kept yet, or kept for a manifest fetched before). Kept answers that cannot be
+/// read, lack one of their fields, or name what is no media URN, are an error
+/// naming their file. A manifest with no file keeps nothing. Mirrors Rust
+/// `kept_published_ends`.
+static CSPublishedEnds *_Nullable CSKeptPublishedEnds(NSString *folder, NSString *_Nullable manifestFile,
+                                                      NSError *_Nullable *_Nullable error) {
+    CSPublishedEnds *held = [[CSPublishedEnds alloc] init];
+    held.answers = [NSMutableDictionary dictionary];
+    if (!manifestFile) return held;
+    NSError *readError = nil;
+    NSData *bytes = [NSData dataWithContentsOfFile:manifestFile options:0 error:&readError];
+    if (!bytes) {
+        if (error) *error = CSCacheError([NSString stringWithFormat:@"the cached manifest %@ cannot be read: %@",
+                                          manifestFile, readError.localizedDescription], readError);
+        return nil;
+    }
+    NSString *manifestSha256 = CSSha256HexOfData(bytes);
+    NSString *keptFile = [folder stringByAppendingPathComponent:CSFabricCacheEndsOnFile];
+    NSDictionary *kept = nil;
+    if (!CSReadCacheFile(keptFile, @"ends-on answers", &kept, error)) return nil;
+    if (kept) {
+        id sha = kept[@"manifest_sha256"];
+        if (![sha isKindOfClass:[NSString class]]) {
+            if (error) *error = CSCacheCorrupt(keptFile, @"ends-on answers", [NSString stringWithFormat:
+                @"its 'manifest_sha256' is %@", sha ? @"not a string" : @"missing"]);
+            return nil;
+        }
+        id endsOn = kept[@"ends_on"];
+        if (![endsOn isKindOfClass:[NSDictionary class]]) {
+            if (error) *error = CSCacheCorrupt(keptFile, @"ends-on answers", [NSString stringWithFormat:
+                @"its 'ends_on' is %@", endsOn ? @"not an object" : @"missing"]);
+            return nil;
+        }
+        if ([sha isEqualToString:manifestSha256]) {
+            for (NSString *nodeText in (NSDictionary *)endsOn) {
+                CSMediaUrn *node = CSKeptEndsOnUrn(nodeText, keptFile, error);
+                if (!node) return nil;
+                id ends = ((NSDictionary *)endsOn)[nodeText];
+                if (ends == [NSNull null]) {
+                    held.answers[[node toString]] = [NSNull null];
+                    continue;
+                }
+                if (![ends isKindOfClass:[NSArray class]]) {
+                    if (error) *error = CSCacheCorrupt(keptFile, @"ends-on answers", [NSString stringWithFormat:
+                        @"the answer for '%@' is no list of URNs", nodeText]);
+                    return nil;
+                }
+                NSMutableArray<CSMediaUrn *> *answer = [NSMutableArray arrayWithCapacity:[(NSArray *)ends count]];
+                for (id endText in (NSArray *)ends) {
+                    CSMediaUrn *end = CSKeptEndsOnUrn(endText, keptFile, error);
+                    if (!end) return nil;
+                    [answer addObject:end];
+                }
+                held.answers[[node toString]] = answer;
+            }
+        }
+    }
+    held.keptFile = keptFile;
+    held.manifestSha256 = manifestSha256;
+    return held;
+}
+
 /// One load of the file media index: the file media definitions still to
 /// fetch, and what the fetches came to. Guarded by itself.
 @interface CSFileMediaLoad : NSObject
@@ -721,6 +868,15 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 // How many times the media index was read from the manifest: what a test
 // counts to tell that the manifest's media are read once. Guarded by cacheLock.
 @property (nonatomic) NSUInteger mediaIndexReads;
+// What the proved endsOn answered for each graph node asked about, against the
+// manifest's published media, once it has been read: kept beside the manifest
+// file (nodes:endingOnPublishedInCacheFolder:...), and forgotten only when a
+// test helper changes that manifest's media. nil until then. Guarded by
+// cacheLock.
+@property (nonatomic, strong, nullable) CSPublishedEnds *publishedEnds;
+// Held while the ends-on answers are read or worked out, so a node is worked
+// out once. Taken before cacheLock.
+@property (nonatomic, strong) NSLock *publishedEndsLock;
 @property (nonatomic, strong) NSLock *cacheLock;
 // What the last failed fetch of each media def came to, by normalized URN,
 // until a fetch of it succeeds: the synchronous lookup says this rather than
@@ -883,6 +1039,7 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         _cachedAliases = [[NSMutableDictionary alloc] init];
         _cachedDims = [[NSMutableDictionary alloc] init];
         _cacheLock = [[NSLock alloc] init];
+        _publishedEndsLock = [[NSLock alloc] init];
         // A bootstrapped manifest is the file it was read from, or the file
         // it was written to when it was fetched.
         _manifestFile = bootstrapFromNetwork
@@ -1690,13 +1847,46 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 
 // After a test helper changed the pinned manifest's media, with cacheLock held:
 // the manifest is no longer the file it was read from, and what was read from
-// its media (the media index and the file media loaded by it) is no longer its
-// own.
+// its media (the media index, the file media loaded by it, and the ends-on
+// answers) is no longer its own.
 - (void)manifestMediaChanged {
     self.manifestFile = nil;
     self.mediaChanges += 1;
     self.mediaIndex = nil;
     self.fileMediaIndex = nil;
+    self.publishedEnds = nil;
+}
+
+- (nullable NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *)nodesEndingOnPublished:(NSArray<CSMediaUrn *> *)nodes
+                                                                                  error:(NSError *_Nullable *_Nullable)error {
+    [self.publishedEndsLock lock];
+    [self.cacheLock lock];
+    CSPublishedEnds *held = self.publishedEnds;
+    NSUInteger changes = self.mediaChanges;
+    NSString *manifestFile = self.manifestFile;
+    [self.cacheLock unlock];
+    NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *ending =
+        [[self class] nodes:nodes
+            endingOnPublishedInCacheFolder:self.cacheDirectory
+                              manifestFile:manifestFile
+                           manifestVersion:self.manifestVersion
+                                     media:^NSDictionary<NSString *, NSNumber *> *{
+                                         [self.cacheLock lock];
+                                         NSDictionary<NSString *, NSNumber *> *media = [self.manifestMedia copy];
+                                         [self.cacheLock unlock];
+                                         return media;
+                                     }
+                                      held:&held
+                                     error:error];
+    if (ending) {
+        [self.cacheLock lock];
+        if (self.mediaChanges == changes) {
+            self.publishedEnds = held;
+        }
+        [self.cacheLock unlock];
+    }
+    [self.publishedEndsLock unlock];
+    return ending;
 }
 
 // The pinned manifest's media index: read from it the first time it is asked
@@ -2086,6 +2276,84 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     return index;
 }
 
+// Each of `nodes` that ends on the media a manifest publishes, keyed by the
+// node's URN, with what the proved endsOn answers for it, as
+// nodesEndingOnPublished:error: gives them. `media` gives the manifest's media
+// map (of manifest `manifestVersion`), asked for only when a node has no answer
+// yet; `*held` is what the registry holds of the answers, nil until they are
+// read from the cache folder `folder` (CSKeptPublishedEnds), and the answers
+// held after on return; `manifestFile` is the cached manifest file the map was
+// read from, nil for a manifest made in memory.
+//
+// A node with no answer yet (none was asked about before, or a cartridge
+// installed since brings it) is answered by the model against the manifest's
+// published media, parsed once, and every answer is then kept beside the
+// manifest file, replacing the file whole: a reader sees the answers before or
+// after, never part of them. Two programs keeping answers at once may each keep
+// only their own: a node whose answer is lost is worked out again when it is
+// next asked about. Working answers out parses every media URN the manifest
+// names (32,874 in manifest 21) and matches each node's parts against them,
+// which a program that builds a graph would otherwise pay on every run. Mirrors
+// Rust `published_ends_of`.
++ (nullable NSDictionary<NSString *, NSArray<CSMediaUrn *> *> *)nodes:(NSArray<CSMediaUrn *> *)nodes
+                                         endingOnPublishedInCacheFolder:(NSString *)folder
+                                                           manifestFile:(nullable NSString *)manifestFile
+                                                        manifestVersion:(uint32_t)manifestVersion
+                                                                  media:(NSDictionary<NSString *, NSNumber *> *(^)(void))media
+                                                                   held:(CSPublishedEnds *_Nullable *_Nonnull)held
+                                                                  error:(NSError *_Nullable *_Nullable)error {
+    if (!*held) {
+        *held = CSKeptPublishedEnds(folder, manifestFile, error);
+        if (!*held) return nil;
+    }
+    CSPublishedEnds *answers = *held;
+    BOOL answeredNow = NO;
+    for (CSMediaUrn *node in nodes) {
+        NSString *key = [node toString];
+        if (answers.answers[key]) continue;
+        if (!answers.published) {
+            answers.published = CSPublishedMedia(media(), manifestVersion, error);
+            if (!answers.published) return nil;
+        }
+        answers.answers[key] = [node endsOn:answers.published] ?: [NSNull null];
+        answeredNow = YES;
+    }
+    if (answeredNow && answers.keptFile) {
+        NSMutableDictionary<NSString *, id> *endsOn = [NSMutableDictionary dictionaryWithCapacity:answers.answers.count];
+        for (NSString *key in answers.answers) {
+            id answer = answers.answers[key];
+            if (answer == [NSNull null]) {
+                endsOn[key] = answer;
+                continue;
+            }
+            NSMutableArray<NSString *> *ends = [NSMutableArray arrayWithCapacity:[(NSArray *)answer count]];
+            for (CSMediaUrn *end in (NSArray<CSMediaUrn *> *)answer) {
+                [ends addObject:[end toString]];
+            }
+            endsOn[key] = ends;
+        }
+        if (![self storeCacheEntry:@{@"manifest_sha256": answers.manifestSha256, @"ends_on": endsOn}
+                            atPath:answers.keptFile
+                              what:@"ends-on answers"
+                             error:error]) {
+            return nil;
+        }
+    }
+    NSMutableDictionary<NSString *, NSArray<CSMediaUrn *> *> *ending = [NSMutableDictionary dictionary];
+    for (CSMediaUrn *node in nodes) {
+        NSString *key = [node toString];
+        id answer = answers.answers[key];
+        if (answer != [NSNull null]) {
+            ending[key] = answer;
+        }
+    }
+    return ending;
+}
+
++ (NSUInteger)publishedMediaParses {
+    return (NSUInteger)atomic_load(&CSPublishedMediaParses);
+}
+
 // MARK: - Cache lifecycle
 
 // Invalidate every cache of this registry's manifest version: the in-memory
@@ -2404,6 +2672,30 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 
 // MARK: - Disk cache I/O
 
+/// The file of the entry filed under `hash` at `defver`, in a kind's folder.
+static NSString *CSHashedEntryPath(NSString *kindFolder, NSString *hash, uint32_t defver) {
+    return [[kindFolder stringByAppendingPathComponent:hash]
+            stringByAppendingPathComponent:[NSString stringWithFormat:@"%u.json", defver]];
+}
+
+/// The hashes of the entries of one kind a manifest version's folder holds,
+/// from one listing of the kind's folder: the hash folders in it. A manifest
+/// pins far more definitions than a cache holds, so a reader asks this before
+/// opening an entry instead of trying a file for every pin. A folder that is
+/// not there holds nothing; one that cannot be listed is nil, with an error
+/// naming it.
+static NSSet<NSString *> *_Nullable CSHeldEntryHashes(NSString *kindFolder, NSError *_Nullable *_Nullable error) {
+    NSError *listError = nil;
+    NSArray<NSString *> *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:kindFolder error:&listError];
+    if (!names) {
+        if (CSIsNoSuchFile(listError)) return [NSSet set];
+        if (error) *error = CSCacheError([NSString stringWithFormat:@"the cache folder %@ cannot be listed: %@",
+                                          kindFolder, listError.localizedDescription], listError);
+        return nil;
+    }
+    return [NSSet setWithArray:names];
+}
+
 + (void)raiseCacheError:(NSError *)error {
     @throw [NSException exceptionWithName:CSFabricRegistryCacheErrorException
                                    reason:error.localizedDescription
@@ -2418,8 +2710,11 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
                                 kind:(NSString *)kind
                                  key:(NSString *)key
                               defver:(uint32_t)defver {
-    return [[[folder stringByAppendingPathComponent:kind] stringByAppendingPathComponent:CSSha256Hex(key)]
-            stringByAppendingPathComponent:[NSString stringWithFormat:@"%u.json", defver]];
+    return CSHashedEntryPath([folder stringByAppendingPathComponent:kind], CSSha256Hex(key), defver);
+}
+
++ (NSUInteger)cacheEntriesOpened {
+    return (NSUInteger)atomic_load(&CSCacheEntriesOpened);
 }
 
 + (BOOL)storeCacheEntry:(NSDictionary *)entry
@@ -2478,7 +2773,9 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
 // Read, from the cache folder `folder` of manifest `manifest`, every definition
 // the manifest pins that is cached: each from the one file its key and pinned
 // defver name, so nothing at another defver, and nothing another manifest
-// version cached, is ever read. Mirrors Rust load_pinned_entries.
+// version cached, is ever read. Each kind's folder is listed once, and only the
+// pins it holds an entry for are opened: a manifest pins far more definitions
+// than a cache holds. Mirrors Rust load_pinned_entries.
 //
 // An entry that is not there is not cached. One that is there and cannot be
 // read, does not parse, or is not the definition and defver its path names is
@@ -2503,9 +2800,14 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
         };
 
     NSDictionary<NSString *, NSNumber *> *pinnedCaps = manifest[@"caps"];
+    NSString *capsFolder = [folder stringByAppendingPathComponent:@"caps"];
+    NSSet<NSString *> *heldCaps = CSHeldEntryHashes(capsFolder, error);
+    if (!heldCaps) return nil;
     for (NSString *urn in pinnedCaps) {
         uint32_t defver = [pinnedCaps[urn] unsignedIntValue];
-        NSString *path = [self cacheEntryPathInFolder:folder kind:@"caps" key:urn defver:defver];
+        NSString *hash = CSSha256Hex(urn);
+        if (![heldCaps containsObject:hash]) continue;
+        NSString *path = CSHashedEntryPath(capsFolder, hash, defver);
         NSDictionary *entry = nil;
         if (!CSReadCacheFile(path, @"cap", &entry, error)) return nil;
         if (!entry) continue;
@@ -2541,9 +2843,14 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     }
 
     NSDictionary<NSString *, NSNumber *> *pinnedMedia = manifest[@"media"];
+    NSString *mediaFolder = [folder stringByAppendingPathComponent:@"media"];
+    NSSet<NSString *> *heldMedia = CSHeldEntryHashes(mediaFolder, error);
+    if (!heldMedia) return nil;
     for (NSString *urn in pinnedMedia) {
         uint32_t defver = [pinnedMedia[urn] unsignedIntValue];
-        NSString *path = [self cacheEntryPathInFolder:folder kind:@"media" key:urn defver:defver];
+        NSString *hash = CSSha256Hex(urn);
+        if (![heldMedia containsObject:hash]) continue;
+        NSString *path = CSHashedEntryPath(mediaFolder, hash, defver);
         NSDictionary *entry = nil;
         if (!CSReadCacheFile(path, @"media def", &entry, error)) return nil;
         if (!entry) continue;
@@ -2578,9 +2885,14 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     }
 
     NSDictionary<NSString *, NSNumber *> *pinnedAliases = manifest[@"aliases"];
+    NSString *aliasesFolder = [folder stringByAppendingPathComponent:@"aliases"];
+    NSSet<NSString *> *heldAliases = CSHeldEntryHashes(aliasesFolder, error);
+    if (!heldAliases) return nil;
     for (NSString *name in pinnedAliases) {
         uint32_t defver = [pinnedAliases[name] unsignedIntValue];
-        NSString *path = [self cacheEntryPathInFolder:folder kind:@"aliases" key:name defver:defver];
+        NSString *hash = CSSha256Hex(name);
+        if (![heldAliases containsObject:hash]) continue;
+        NSString *path = CSHashedEntryPath(aliasesFolder, hash, defver);
         NSDictionary *entry = nil;
         if (!CSReadCacheFile(path, @"alias", &entry, error)) return nil;
         if (!entry) continue;
@@ -2619,9 +2931,14 @@ typedef void (^CSFileMediaIndexCompletion)(NSDictionary<NSString *, NSArray<NSDi
     }
 
     NSDictionary<NSString *, NSNumber *> *pinnedDims = manifest[@"dims"];
+    NSString *dimsFolder = [folder stringByAppendingPathComponent:@"dims"];
+    NSSet<NSString *> *heldDims = CSHeldEntryHashes(dimsFolder, error);
+    if (!heldDims) return nil;
     for (NSString *name in pinnedDims) {
         uint32_t defver = [pinnedDims[name] unsignedIntValue];
-        NSString *path = [self cacheEntryPathInFolder:folder kind:@"dims" key:name defver:defver];
+        NSString *hash = CSSha256Hex(name);
+        if (![heldDims containsObject:hash]) continue;
+        NSString *path = CSHashedEntryPath(dimsFolder, hash, defver);
         NSDictionary *entry = nil;
         if (!CSReadCacheFile(path, @"dim", &entry, error)) return nil;
         if (!entry) continue;
