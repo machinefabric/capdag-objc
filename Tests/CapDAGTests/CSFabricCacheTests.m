@@ -14,6 +14,7 @@
 #import "CSCharter.h"
 #import "CSCap.h"
 #import "CSCapUrn.h"
+#import "CSMediaUrn.h"
 
 /// Registry internals these tests hold to their contract (not in the public
 /// header): the designated initializer, and the cache folder, entry path,
@@ -36,6 +37,7 @@
                                                    manifest:(NSDictionary *)manifest
                                                       error:(NSError *_Nullable *_Nullable)error;
 + (BOOL)clearCacheFolder:(NSString *)folder error:(NSError *_Nullable *_Nullable)error;
++ (NSUInteger)cacheEntriesOpened;
 @end
 
 @interface CSFabricCacheTests : XCTestCase
@@ -326,6 +328,47 @@ static NSString *jsonString(id object) {
 // TEST1993: clearing a manifest version's cache empties its folder and removes
 // the folders the shared layout before it kept in the registry's folder; other
 // manifest versions' folders and the stored charter stay.
+// TEST7442: opening a cache reads only the entries it holds. A manifest pins
+// far more definitions than a cache holds (fabric manifest 21 pins some 33,000
+// media, a machine caches a few hundred), and each pin must not cost an attempt
+// to open a file that is not there. What is held is checked as before: an entry
+// that is not what its path names is refused, naming its file.
+- (void)test7442_OpeningACacheReadsOnlyTheEntriesItHolds {
+    NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:21];
+    NSMutableDictionary<NSString *, NSNumber *> *pinnedMedia = [NSMutableDictionary dictionary];
+    for (NSUInteger n = 0; n < 10000; n++) {
+        NSString *urn = [NSString stringWithFormat:@"media:pinned;n=%lu", (unsigned long)n];
+        pinnedMedia[[[CSMediaUrn fromString:urn error:nil] toString]] = @1;
+    }
+    NSDictionary *manifest = @{@"version": @21, @"previous": @20, @"caps": @{}, @"media": pinnedMedia,
+                               @"aliases": @{}, @"dims": @{}};
+    NSArray<NSString *> *held = @[[[CSMediaUrn fromString:@"media:pinned;n=7" error:nil] toString],
+                                  [[CSMediaUrn fromString:@"media:pinned;n=9001" error:nil] toString]];
+    for (NSString *urn in held) {
+        NSDictionary *spec = @{@"urn": urn, @"version": @1, @"media_type": @"application/octet-stream", @"title": urn};
+        NSError *error = nil;
+        NSString *path = [CSFabricRegistry cacheEntryPathInFolder:cacheDir kind:@"media" key:urn defver:1];
+        XCTAssertTrue([CSFabricRegistry storeCacheEntry:@{@"spec": spec} atPath:path what:@"media def" error:&error], @"%@", error);
+    }
+
+    NSUInteger before = [CSFabricRegistry cacheEntriesOpened];
+    NSError *error = nil;
+    NSDictionary *loaded = [CSFabricRegistry loadPinnedEntriesFromCacheFolder:cacheDir manifest:manifest error:&error];
+    XCTAssertNotNil(loaded, @"the cache opens: %@", error);
+    XCTAssertEqual([CSFabricRegistry cacheEntriesOpened] - before, held.count, @"only the held entries are opened");
+    XCTAssertEqualObjects([NSSet setWithArray:[loaded[@"media"] allKeys]], [NSSet setWithArray:held],
+                          @"every held entry is loaded");
+
+    NSString *file = [CSFabricRegistry cacheEntryPathInFolder:cacheDir kind:@"media" key:held[0] defver:1];
+    NSDictionary *other = @{@"urn": held[0], @"version": @2, @"media_type": @"application/octet-stream", @"title": held[0]};
+    XCTAssertTrue([CSFabricRegistry storeCacheEntry:@{@"spec": other} atPath:file what:@"media def" error:&error], @"%@", error);
+    error = nil;
+    XCTAssertNil([CSFabricRegistry loadPinnedEntriesFromCacheFolder:cacheDir manifest:manifest error:&error],
+                 @"a held entry at another defver is an error");
+    XCTAssertTrue([error.localizedDescription containsString:file], @"names the file: %@", error);
+    XCTAssertTrue([error.localizedDescription containsString:@"defver 2"], @"%@", error);
+}
+
 - (void)test1993_ClearingEmptiesOneVersionAndRemovesTheOldSharedFolders {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *registryFolder = [[self scratch] stringByAppendingPathComponent:@"example-fabric"];
