@@ -1,5 +1,5 @@
 {
-  "originHash" : "b168c51e7c1a037d590ffc195e25c3098542474e9f61d88adda4638a99311b97",
+  "originHash" : "c8cf9134023466fadd69bae797ed4fb449ef0f2cf3086848894abdac8eff56fe",
   "pins" : [
     {
       "identity" : "glob",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/machinefabric/lungo-swift.git",
       "state" : {
-        "revision" : "398fb7e86af07b34313e1de4fb56cbb7c50b9b53",
-        "version" : "1.131.83"
+        "revision" : "c8abce8558e143daa054b15d0dd3ab6bb9dd2449",
+        "version" : "1.132.0"
       }
     },
     {
@@ -42,8 +42,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/machinefabric/tagged-urn-objc.git",
       "state" : {
-        "revision" : "91bcb7f34d259b9f01676c15efb82510663cd72d",
-        "version" : "1.165.57"
+        "revision" : "479e6ad7ab56ee790ab8cc6d3db204db2f40504f",
+        "version" : "1.169.27"
       }
     }
   ],
