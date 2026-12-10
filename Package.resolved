@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/jowharshamshiri/ops-objc.git",
       "state" : {
-        "revision" : "25b24518dedb903a8393b0d0af9fec284fdc8b63",
-        "version" : "1.21.5"
+        "revision" : "a8213d7e49dca9b11366ceca037a5856ee2aab71",
+        "version" : "1.22.17"
       }
     },
     {
