@@ -224,7 +224,7 @@ def build_manifest() -> CapManifest:
 
     return CapManifest(
         name="__CARTRIDGE_NAME__",
-        version="1.250.2712",
+        version="1.254.2760",
         channel="nightly",          # 'nightly' or 'release'; nightly for dev.
         registry_url=None,           # None => dev cartridge (installed locally).
         description="Classify a piece of text as positive, neutral, or negative.",
@@ -531,7 +531,7 @@ async fn main() -> Result<()> {
                 contents: #"""
 [package]
 name = "__CARTRIDGE_NAME__"
-version = "1.250.2712"
+version = "1.254.2760"
 edition = "2021"
 
 [dependencies]
@@ -540,7 +540,7 @@ anyhow = "1.0"
 # which is unpublishable, and cargo requires a version requirement on every
 # dependency. The tag is stamped from capdag's own version.txt, so it tracks
 # what capdag's next release tags instead of drifting until someone notices.
-capdag = { git = "https://github.com/machinefabric/capdag-rs", tag = "v1.1159.490" }
+capdag = { git = "https://github.com/machinefabric/capdag-rs", tag = "v1.1199.77" }
 ciborium = "0.2"
 serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }
@@ -835,7 +835,7 @@ func buildManifest() *bifaci.CapManifest {
 
 	return capdag.NewCapManifest(
 		"__CARTRIDGE_NAME__",
-		"1.250.2712",
+		"1.254.2760",
 		"nightly", // 'nightly' or 'release'; nightly for dev.
 		nil,       // nil => dev cartridge (installed locally).
 		"Classify a piece of text as positive, neutral, or negative.",
@@ -873,7 +873,7 @@ go 1.21
 // always ahead of the newest tag -- asked for one no tag satisfies and
 // resolved whatever older one it could, so every fix to the mirror stayed
 // invisible to the stub suite until a release happened to catch up.
-require github.com/machinefabric/capdag-go v1.688.190
+require github.com/machinefabric/capdag-go v1.712.35
 
 """#,
                 executable: false
@@ -1115,7 +1115,7 @@ func buildManifest() -> Manifest {
 
     return Manifest(
         name: "__CARTRIDGE_NAME__",
-        version: "1.250.2712",
+        version: "1.254.2760",
         channel: "nightly",   // 'nightly' or 'release'; nightly for dev.
         registryURL: nil,     // nil => dev cartridge (installed locally).
         description: "Classify a piece of text as positive, neutral, or negative.",
@@ -1151,8 +1151,8 @@ let package = Package(
         .macOS(.v13)
     ],
     dependencies: [
-        .package(url: "https://github.com/machinefabric/capdag-objc.git", from: "1.763.194"),
-        .package(url: "https://github.com/jowharshamshiri/ops-objc.git", from: "1.19.17"),
+        .package(url: "https://github.com/machinefabric/capdag-objc.git", from: "1.790.28"),
+        .package(url: "https://github.com/jowharshamshiri/ops-objc.git", from: "1.21.5"),
     ],
     targets: [
         .executableTarget(
