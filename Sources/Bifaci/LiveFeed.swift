@@ -349,6 +349,10 @@ private final class FeedShared: @unchecked Sendable {
                 droppedSinceDelivery += 1
                 runtimeOverruns.increment()
             case .fail:
+                // The item the full ring refuses is lost to the overrun
+                // that ends the feed: it is counted like any other.
+                overrunCount += 1
+                runtimeOverruns.increment()
                 failure = "FEED_OVERRUN: capture ring full at item seq=\(seq) — the consumer's "
                     + "window lagged reality and the feed declared on_overrun=fail"
                 closed = true
