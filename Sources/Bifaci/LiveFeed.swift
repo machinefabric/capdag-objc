@@ -276,6 +276,9 @@ private final class FeedShared: @unchecked Sendable {
     private var droppedSinceDelivery: UInt64 = 0
     /// This feed's total overruns.
     private var overrunCount: UInt64 = 0
+    /// Items the feeder handed to the consumer, and their payload bytes.
+    private var deliveredItems: UInt64 = 0
+    private var deliveredBytes: UInt64 = 0
 
     let ringCap: Int
     let policy: OverrunPolicy
@@ -297,6 +300,21 @@ private final class FeedShared: @unchecked Sendable {
         condition.lock()
         defer { condition.unlock() }
         return overrunCount
+    }
+
+    /// The items handed to the consumer so far, and their payload bytes.
+    var delivered: (items: UInt64, bytes: UInt64) {
+        condition.lock()
+        defer { condition.unlock() }
+        return (deliveredItems, deliveredBytes)
+    }
+
+    /// The feeder handed one item of `bytes` payload bytes to the consumer.
+    func recordDelivered(bytes: UInt64) {
+        condition.lock()
+        deliveredItems += 1
+        deliveredBytes += bytes
+        condition.unlock()
     }
 
     func close() {
@@ -433,6 +451,9 @@ public final class LiveFeedHandle: @unchecked Sendable {
     /// the runtime has bound it — what a CloseStream naming one stream is
     /// matched against. nil for host-opened taps, which are not wire streams.
     public private(set) var streamId: String?
+    /// The reference the feed was opened for, and the device its stream meta
+    /// names, once the runtime has bound them: what the feed's tally reports.
+    private var source: (referenceUrn: String, device: String?)?
 
     fileprivate init(shared: FeedShared) {
         self.shared = shared
@@ -441,6 +462,30 @@ public final class LiveFeedHandle: @unchecked Sendable {
     /// Bind the handle to the input stream it was resolved for.
     func bind(streamId: String) {
         self.streamId = streamId
+    }
+
+    /// Bind the handle to the reference it was opened for and the device its
+    /// stream meta names (`device`, when the provider gives one).
+    func bind(referenceUrn: String, streamMeta: StreamMeta?) {
+        var device: String? = nil
+        if case .utf8String(let named)? = streamMeta?["device"] {
+            device = named
+        }
+        source = (referenceUrn, device)
+    }
+
+    /// What the feed has delivered so far, once bound to its source; nil for
+    /// a handle never bound.
+    public var tally: LiveFeedTally? {
+        guard let source else { return nil }
+        let delivered = shared.delivered
+        return LiveFeedTally(
+            referenceUrn: source.referenceUrn,
+            device: source.device,
+            items: delivered.items,
+            bytes: delivered.bytes,
+            overruns: shared.overruns
+        )
     }
 
     /// Close the tap: the provider's next `push` returns false, the feeder
@@ -696,6 +741,99 @@ public struct OpenedFeed {
     public let handle: LiveFeedHandle
 }
 
+/// What a live feed delivered: the run's record of the source it was (13.2
+/// §Reference Media). The runtime that opened the feed reports it to the host
+/// before the request's terminal, as an `info` LOG whose meta carries it under
+/// `LiveFeedTally.metaKey`; the host records it on the run's source.
+public struct LiveFeedTally: Equatable {
+    /// The LOG meta key the tally rides under.
+    public static let metaKey = "live_feed"
+
+    /// The reference the feed was opened for.
+    public let referenceUrn: String
+    /// The device the feed's stream meta names, when its provider names one.
+    public let device: String?
+    /// Items handed to the consumer.
+    public let items: UInt64
+    /// Their payload bytes.
+    public let bytes: UInt64
+    /// Items lost at the capture edge (12.5 §Overrun).
+    public let overruns: UInt64
+
+    public init(referenceUrn: String, device: String?, items: UInt64, bytes: UInt64, overruns: UInt64) {
+        self.referenceUrn = referenceUrn
+        self.device = device
+        self.items = items
+        self.bytes = bytes
+        self.overruns = overruns
+    }
+
+    /// The tally as the value of `metaKey`.
+    public var metaValue: CBOR {
+        var entries: [CBOR: CBOR] = [
+            .utf8String("reference"): .utf8String(referenceUrn),
+            .utf8String("items"): .unsignedInt(items),
+            .utf8String("bytes"): .unsignedInt(bytes),
+            .utf8String("overruns"): .unsignedInt(overruns),
+        ]
+        if let device {
+            entries[.utf8String("device")] = .utf8String(device)
+        }
+        return .map(entries)
+    }
+
+    /// The tally a LOG's meta carries, nil when it carries none. A
+    /// `live_feed` entry that is not a whole tally is an error naming what is
+    /// wrong with it.
+    public static func from(meta: [String: CBOR]) throws -> LiveFeedTally? {
+        guard let value = meta[metaKey] else { return nil }
+        guard case .map(let entries) = value else {
+            throw CartridgeRuntimeError.protocolError("LOG meta `\(metaKey)` is not a map: \(value)")
+        }
+        func count(_ name: String) throws -> UInt64 {
+            guard case .unsignedInt(let n)? = entries[.utf8String(name)] else {
+                throw CartridgeRuntimeError.protocolError(
+                    "LOG meta `\(metaKey).\(name)` is not a count: \(String(describing: entries[.utf8String(name)]))"
+                )
+            }
+            return n
+        }
+        guard case .utf8String(let reference)? = entries[.utf8String("reference")] else {
+            throw CartridgeRuntimeError.protocolError(
+                "LOG meta `\(metaKey).reference` is not text: \(String(describing: entries[.utf8String("reference")]))"
+            )
+        }
+        var device: String? = nil
+        if let named = entries[.utf8String("device")] {
+            guard case .utf8String(let text) = named else {
+                throw CartridgeRuntimeError.protocolError("LOG meta `\(metaKey).device` is not text: \(named)")
+            }
+            device = text
+        }
+        return LiveFeedTally(
+            referenceUrn: reference,
+            device: device,
+            items: try count("items"),
+            bytes: try count("bytes"),
+            overruns: try count("overruns")
+        )
+    }
+
+    /// The LOG that reports it on request `id`: level `info`, a message a
+    /// person reads, and the tally in its meta.
+    public func logFrame(id: MessageId) -> Frame {
+        let from = device.map { " from '\($0)'" } ?? ""
+        var frame = Frame.log(
+            id: id,
+            level: "info",
+            attributionClass: .internal,
+            message: "live feed \(referenceUrn) ended\(from): \(items) item(s), \(bytes) byte(s), \(overruns) lost to overrun"
+        )
+        frame.meta?[LiveFeedTally.metaKey] = metaValue
+        return frame
+    }
+}
+
 /// Resolve a live-feed reference: find the provider, open the device, and
 /// bridge capture → bounded delivery through the ring + feeder thread.
 public func openFeed(
@@ -774,12 +912,14 @@ public func openFeed(
                     ])
                 }
                 lastDeliveredPts = item.ptsUs
+                let bytes = UInt64(item.payload.count)
                 if !delivery.push(.success((.byteString(item.payload), meta))) {
                     // Consumer gone (the handler released the stream):
                     // close the tap so the provider stops capturing.
                     shared.close()
                     return
                 }
+                shared.recordDelivered(bytes: bytes)
             }
         }
     }
@@ -1019,6 +1159,7 @@ internal final class LiveFeedContext: @unchecked Sendable {
             throw StreamError.protocolError("\(error.localizedDescription)")
         }
         opened.handle.bind(streamId: streamId)
+        opened.handle.bind(referenceUrn: referenceUrn, streamMeta: opened.streamMeta)
         handles.add(opened.handle)
         // A sequence input that streams is fed the feed live. One that does
         // not reads the feed whole (decision 23): its items are spooled as

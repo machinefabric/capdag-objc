@@ -141,6 +141,47 @@ final class LiveFeedTests: XCTestCase {
         reordered.handles.closeAll()
     }
 
+    // TEST7447: a request that opened a live feed says what the feed
+    // delivered: its handle's tally — the reference, the items and bytes its
+    // consumer was given, the items lost to overrun — is the `live_feed` meta
+    // of an `info` LOG the runtime sends before the request's terminal, and
+    // reads back whole; a `live_feed` entry that is not a whole tally is
+    // refused, naming what is wrong, and a LOG with none carries no tally.
+    func test7447_aRequestReportsItsLiveFeedsTallyBeforeItsTerminal() throws {
+        let (ctx, _, handles) = try makeContext()
+        let package = demuxLiveReference(
+            ctx: ctx,
+            selector: #"{"params":{"items":5,"interval_ms":1,"item_bytes":4}}"#
+        )
+        let stream = try XCTUnwrap(package.nextStream(), "the resolved feed stream must be delivered").get()
+        for item in stream {
+            _ = try item.get()
+        }
+        let tally = try XCTUnwrap(handles.all().first?.tally, "the opened feed is bound to its source")
+        let expected = LiveFeedTally(
+            referenceUrn: MEDIA_LIVE_SYNTHETIC, device: nil, items: 5, bytes: 20, overruns: 0
+        )
+        XCTAssertEqual(tally, expected, "the five 4-byte items the consumer was given")
+
+        let log = tally.logFrame(id: MessageId.newUUID())
+        XCTAssertEqual(log.frameType, .log)
+        XCTAssertEqual(log.meta?["level"], CBOR.utf8String("info"))
+        XCTAssertEqual(try LiveFeedTally.from(meta: try XCTUnwrap(log.meta)), expected, "the LOG carries it whole")
+
+        let partial: [String: CBOR] = [
+            LiveFeedTally.metaKey: .map([
+                .utf8String("reference"): .utf8String(MEDIA_LIVE_SYNTHETIC),
+                .utf8String("items"): .utf8String("five"),
+                .utf8String("bytes"): .unsignedInt(20),
+                .utf8String("overruns"): .unsignedInt(0),
+            ])
+        ]
+        XCTAssertThrowsError(try LiveFeedTally.from(meta: partial)) { error in
+            XCTAssertTrue("\(error)".contains("live_feed.items"), "\(error)")
+        }
+        XCTAssertNil(try LiveFeedTally.from(meta: [:]), "no entry, no tally")
+    }
+
     // TEST8129: overrun under drop-oldest — a flooding feed with a lagging
     // consumer loses items ONLY at the capture edge, counts every loss, and
     // stamps the next delivered item with a gap marker so the discontinuity

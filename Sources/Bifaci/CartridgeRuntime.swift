@@ -6286,6 +6286,18 @@ public final class CartridgeRuntime: @unchecked Sendable {
                     initialCredit: initialCredit
                 )
 
+                // What each live feed the request opened delivered, said
+                // before the terminal, which ends what the host reads of the
+                // request: the run records it as the source the feed was
+                // (13.2 §Reference Media).
+                func reportFeeds() {
+                    for tally in feedHandles.all().compactMap({ $0.tally }) {
+                        var log = tally.logFrame(id: requestId)
+                        log.routingId = routingId
+                        try? outputSender.send(log)
+                    }
+                }
+
                 do {
                     let op = factory()
                     try dispatchOp(op: op, input: inputPackage, outputs: outputs, peer: peer, network: NetworkAccess(self.livePolicy))
@@ -6296,6 +6308,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                         eventQueue.push(.handlerDone(requestId))
                         return
                     }
+                    reportFeeds()
 
                     CartridgeLog.debug("handler completed OK: cap='\(capUrn)' rid=\(requestId)")
                     // The END frame carries the terminal metadata (L3/L5): the
@@ -6317,6 +6330,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                         eventQueue.push(.handlerDone(requestId))
                         return
                     }
+                    reportFeeds()
                     CartridgeLog.warn("handler FAILED: cap='\(capUrn)' rid=\(requestId) error=\(error)")
                     // The ERR frame carries the failure's DECLARED identity
                     // (docs/failure-taxonomy.md): the code and class from
