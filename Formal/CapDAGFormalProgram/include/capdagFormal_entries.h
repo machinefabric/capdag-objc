@@ -20,7 +20,10 @@ int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dFrameType_disFlow(const uint8
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dFrameType_disTerminal(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dFrameType_dofCode(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_daccept(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_ddue(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_doverdue(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_dstart(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dgapDeadline(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_dHeld_dinitial(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_darrive(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_dfateOf(const uint8_t *input, size_t len, lungo_buffer *out);
