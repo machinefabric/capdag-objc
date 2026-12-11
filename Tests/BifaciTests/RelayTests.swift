@@ -405,4 +405,111 @@ class CborRelayTests: XCTestCase {
         runtimeToSlave.write.closeFile()
         masterToSlave.write.closeFile()
     }
+
+    // TEST23740: A relay master reading a flow whose slave left a gap, and a
+    // relay slave reading a flow whose master left one, each end with a
+    // protocol error naming the flow and the missing seq when the gap's
+    // deadline comes, though no further frame arrives and the other side stays
+    // open: no relay waits on a gap forever.
+    func test23740_masterAndSlaveEndOnAGapPastItsDeadline() throws {
+        let deadline = reorderGapDeadlineNanos()
+        // The model's clock counts whole milliseconds since the buffer began,
+        // so a deadline comes up to a millisecond before the frame's arrival
+        // plus the deadline.
+        func endsAtTheDeadline(_ waited: UInt64) -> Bool {
+            waited + 1_000_000 >= deadline && waited < deadline + 1_000_000_000
+        }
+        func assertGapError(_ error: Error?, rid: UInt64, _ who: String) {
+            guard case FrameError.protocolError(let message)? = error else {
+                return XCTFail("\(who): a protocol error, got \(String(describing: error))")
+            }
+            XCTAssertTrue(message.contains("Reorder gap past its deadline"), "\(who): \(message)")
+            XCTAssertTrue(message.contains("flow rid=\(rid)"), "\(who) names the flow: \(message)")
+            XCTAssertTrue(message.contains("missing seq 0"), "\(who) names the missing seq: \(message)")
+        }
+        func gapped(_ rid: UInt64) -> Frame {
+            // Seq 1 of the flow, with seq 0 never sent.
+            var log = Frame(frameType: .log, id: .uint(rid))
+            log.seq = 1
+            return log
+        }
+
+        // The slave: its master sends seq 1 of flow 42 and nothing more. The
+        // slave's socket→local direction ends at the deadline, closing its
+        // local side; the host here then closes its own, as CartridgeHost
+        // does, and run() throws the slave's first error.
+        let masterToSlave = createPipe()
+        let slaveToMaster = createPipe()
+        let runtimeToSlave = createPipe()
+        let slaveToRuntime = createPipe()
+        let slave = RelaySlave(localRead: runtimeToSlave.read, localWrite: slaveToRuntime.write)
+        /// What a relay's thread saw, read by the test once it signals.
+        final class Outcome: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _error: Error?
+            private var _waited: UInt64 = 0
+            var error: Error? {
+                get { lock.lock(); defer { lock.unlock() }; return _error }
+                set { lock.lock(); _error = newValue; lock.unlock() }
+            }
+            var waited: UInt64 {
+                get { lock.lock(); defer { lock.unlock() }; return _waited }
+                set { lock.lock(); _waited = newValue; lock.unlock() }
+            }
+        }
+        let slaveOutcome = Outcome()
+        let slaveEnded = DispatchSemaphore(value: 0)
+        let hostSawEnd = DispatchSemaphore(value: 0)
+        let slaveStarted = DispatchTime.now().uptimeNanoseconds
+        try FrameWriter(handle: masterToSlave.write).write(gapped(42))
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try slave.run(socketRead: masterToSlave.read, socketWrite: slaveToMaster.write)
+            } catch {
+                slaveOutcome.error = error
+            }
+            slaveEnded.signal()
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let hostReader = FrameReader(handle: slaveToRuntime.read)
+            while (try? hostReader.read()) != nil {}
+            slaveOutcome.waited = DispatchTime.now().uptimeNanoseconds - slaveStarted
+            hostSawEnd.signal()
+            runtimeToSlave.write.closeFile()
+        }
+
+        // The master: its slave sends seq 1 of flow 41 and nothing more.
+        let fromSlave = createPipe()
+        let slaveWriter = FrameWriter(handle: fromSlave.write)
+        try slaveWriter.write(Frame.relayNotify(manifest: "{\"caps\":[]}".data(using: .utf8)!, limits: Limits()))
+        let socketReader = FrameReader(handle: fromSlave.read)
+        let master = try RelayMaster.connect(socketReader: socketReader)
+        let masterOutcome = Outcome()
+        let masterEnded = DispatchSemaphore(value: 0)
+        let masterStarted = DispatchTime.now().uptimeNanoseconds
+        try slaveWriter.write(gapped(41))
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let frame = try master.readFrame(socketReader: socketReader)
+                masterOutcome.error = FrameError.invalidFrame("the master read \(String(describing: frame)) where its gap should have ended it")
+            } catch {
+                masterOutcome.error = error
+            }
+            masterOutcome.waited = DispatchTime.now().uptimeNanoseconds - masterStarted
+            masterEnded.signal()
+        }
+
+        let longEnough = DispatchTime.now() + .nanoseconds(Int(deadline)) + .seconds(5)
+        XCTAssertEqual(masterEnded.wait(timeout: longEnough), .success, "the master ends at the deadline")
+        assertGapError(masterOutcome.error, rid: 41, "the master")
+        XCTAssertTrue(endsAtTheDeadline(masterOutcome.waited), "the master ends when the deadline comes, not before and not long after: \(masterOutcome.waited) ns")
+
+        XCTAssertEqual(hostSawEnd.wait(timeout: .now() + 5), .success, "the slave ends its local side at the deadline")
+        // What still waits — a relay that did not end — ends on its socket's end.
+        fromSlave.write.closeFile()
+        masterToSlave.write.closeFile()
+        XCTAssertEqual(slaveEnded.wait(timeout: .now() + 5), .success, "run() returns once both directions have ended")
+        assertGapError(slaveOutcome.error, rid: 42, "the slave")
+        XCTAssertTrue(endsAtTheDeadline(slaveOutcome.waited), "the slave ends when the deadline comes, not before and not long after: \(slaveOutcome.waited) ns")
+    }
 }

@@ -1,6 +1,10 @@
 import XCTest
 @testable import Bifaci
 
+/// The clock every test that does not care about time reads: one fixed
+/// moment, so nothing such a test does crosses a deadline.
+let fixedNowNanos = DispatchTime.now().uptimeNanoseconds
+
 /// Tests for seq-based frame ordering (TEST442-461)
 /// Based on Rust tests in src/bifaci/frame.rs
 final class FlowOrderingTests: XCTestCase {
@@ -220,11 +224,75 @@ final class FlowOrderingTests: XCTestCase {
         XCTAssertTrue(set.contains(key2), "Set must contain key2")
     }
 
-    // MARK: - ReorderBuffer Tests (TEST451-460)
+    // MARK: - ReorderBuffer Tests (TEST451-460, TEST7471)
+
+    // TEST7471: A gap held past its deadline ends its flow with a protocol
+    // error naming the flow and the missing seq — when the owner looks with
+    // nothing arriving, and when the missing frame arrives too late. Frames
+    // held behind the gap do not put the deadline off, a delivery that leaves
+    // frames held starts the next gap's clock, and before the deadline the gap
+    // still fills.
+    func test7471_reorderGapPastDeadlineIsProtocolError() throws {
+        let deadline = reorderGapDeadlineNanos()
+        XCTAssertEqual(deadline, 30_000_000_000, "the model's deadline")
+        let origin = fixedNowNanos
+        let rid = MessageId.uint(7)
+        let xid = MessageId.uint(9)
+        func frame(_ seq: UInt64) -> Frame {
+            var f = Frame.chunk(reqId: rid, streamId: "s1", seq: seq, payload: Data(), chunkIndex: seq, checksum: 0)
+            f.routingId = xid
+            return f
+        }
+        func protocolMessage(_ error: Error) -> String {
+            guard case FrameError.protocolError(let message) = error else {
+                XCTFail("a protocol error, got \(error)")
+                return ""
+            }
+            return message
+        }
+
+        // Before the deadline the gap fills, and nothing is due after.
+        var buffer = ReorderBuffer(maxBufferPerFlow: 64, originNanos: origin)
+        XCTAssertTrue(try buffer.accept(frame(1), nowNanos: origin).isEmpty)
+        XCTAssertEqual(buffer.nextDue(), origin + deadline)
+        let justBefore = origin + deadline - 1_000_000
+        XCTAssertNoThrow(try buffer.expire(nowNanos: justBefore), "a gap is not overdue before its deadline")
+        XCTAssertEqual(try buffer.accept(frame(0), nowNanos: justBefore).map { $0.seq }, [0, 1])
+        XCTAssertNil(buffer.nextDue(), "nothing held, nothing due")
+
+        // Nothing arrives: looking at the deadline ends the flow. A frame held
+        // later behind the same gap does not put the deadline off.
+        buffer = ReorderBuffer(maxBufferPerFlow: 64, originNanos: origin)
+        XCTAssertTrue(try buffer.accept(frame(1), nowNanos: origin).isEmpty)
+        XCTAssertTrue(try buffer.accept(frame(2), nowNanos: origin + deadline / 2).isEmpty)
+        XCTAssertEqual(buffer.nextDue(), origin + deadline, "the gap's clock runs from its first held frame")
+        XCTAssertThrowsError(try buffer.expire(nowNanos: origin + deadline), "a gap held to its deadline ends the flow") { error in
+            let message = protocolMessage(error)
+            XCTAssertTrue(message.contains("Reorder gap past its deadline"), message)
+            XCTAssertTrue(message.contains("flow rid=7 xid=9"), "names the flow: \(message)")
+            XCTAssertTrue(message.contains("missing seq 0"), "names the missing seq: \(message)")
+        }
+
+        // The missing frame arriving at the deadline is too late: the flow is over.
+        XCTAssertThrowsError(try buffer.accept(frame(0), nowNanos: origin + deadline), "the flow ended at its deadline") { error in
+            XCTAssertTrue(protocolMessage(error).contains("missing seq 0"), "\(error)")
+        }
+
+        // A delivery that leaves frames held starts the clock for the next gap.
+        buffer = ReorderBuffer(maxBufferPerFlow: 64, originNanos: origin)
+        XCTAssertTrue(try buffer.accept(frame(2), nowNanos: origin).isEmpty)
+        let deliveredAt = origin + 20_000_000_000
+        XCTAssertEqual(try buffer.accept(frame(0), nowNanos: deliveredAt).map { $0.seq }, [0])
+        XCTAssertEqual(buffer.nextDue(), deliveredAt + deadline)
+        XCTAssertNoThrow(try buffer.expire(nowNanos: origin + deadline), "the next gap's clock started at the delivery")
+        XCTAssertThrowsError(try buffer.expire(nowNanos: deliveredAt + deadline), "the next gap runs out in its turn") { error in
+            XCTAssertTrue(protocolMessage(error).contains("missing seq 1"), "\(error)")
+        }
+    }
 
     // TEST451: ReorderBuffer in-order delivery: seq 0,1,2 delivered immediately
     func test451_reorderBufferInOrder() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
@@ -232,9 +300,9 @@ final class FlowOrderingTests: XCTestCase {
         let f1 = Frame.chunk(reqId: rid, streamId: "s1", seq: 1, payload: Data(), chunkIndex: 1, checksum: 0)
         let f2 = Frame.chunk(reqId: rid, streamId: "s1", seq: 2, payload: Data(), chunkIndex: 2, checksum: 0)
 
-        let out0 = try buffer.accept( f0)
-        let out1 = try buffer.accept( f1)
-        let out2 = try buffer.accept( f2)
+        let out0 = try buffer.accept(f0, nowNanos: fixedNowNanos)
+        let out1 = try buffer.accept(f1, nowNanos: fixedNowNanos)
+        let out2 = try buffer.accept(f2, nowNanos: fixedNowNanos)
 
         XCTAssertEqual(out0.count, 1, "In-order frame 0 delivers immediately")
         XCTAssertEqual(out0[0].seq, 0)
@@ -246,17 +314,17 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST452: ReorderBuffer out-of-order: seq 1 then 0 delivers both in order
     func test452_reorderBufferOutOfOrder() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
         let f1 = Frame.chunk(reqId: rid, streamId: "s1", seq: 1, payload: Data(), chunkIndex: 1, checksum: 0)
         let f0 = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data(), chunkIndex: 0, checksum: 0)
 
-        let out1 = try buffer.accept( f1)
+        let out1 = try buffer.accept(f1, nowNanos: fixedNowNanos)
         XCTAssertEqual(out1.count, 0, "Out-of-order frame 1 must be buffered")
 
-        let out0 = try buffer.accept( f0)
+        let out0 = try buffer.accept(f0, nowNanos: fixedNowNanos)
         XCTAssertEqual(out0.count, 2, "Frame 0 must trigger delivery of 0+1")
         XCTAssertEqual(out0[0].seq, 0)
         XCTAssertEqual(out0[1].seq, 1)
@@ -264,7 +332,7 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST453: ReorderBuffer gap fill: seq 0,2,1 delivers 0, buffers 2, then delivers 1+2
     func test453_reorderBufferGapFill() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
@@ -272,14 +340,14 @@ final class FlowOrderingTests: XCTestCase {
         let f2 = Frame.chunk(reqId: rid, streamId: "s1", seq: 2, payload: Data(), chunkIndex: 2, checksum: 0)
         let f1 = Frame.chunk(reqId: rid, streamId: "s1", seq: 1, payload: Data(), chunkIndex: 1, checksum: 0)
 
-        let out0 = try buffer.accept( f0)
+        let out0 = try buffer.accept(f0, nowNanos: fixedNowNanos)
         XCTAssertEqual(out0.count, 1, "Frame 0 delivers immediately")
         XCTAssertEqual(out0[0].seq, 0)
 
-        let out2 = try buffer.accept( f2)
+        let out2 = try buffer.accept(f2, nowNanos: fixedNowNanos)
         XCTAssertEqual(out2.count, 0, "Frame 2 (gap) must be buffered")
 
-        let out1 = try buffer.accept( f1)
+        let out1 = try buffer.accept(f1, nowNanos: fixedNowNanos)
         XCTAssertEqual(out1.count, 2, "Frame 1 fills gap, delivers 1+2")
         XCTAssertEqual(out1[0].seq, 1)
         XCTAssertEqual(out1[1].seq, 2)
@@ -287,7 +355,7 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST454: ReorderBuffer stale seq is hard error
     func test454_reorderBufferStaleSeq() {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
@@ -295,26 +363,26 @@ final class FlowOrderingTests: XCTestCase {
         let f1 = Frame.chunk(reqId: rid, streamId: "s1", seq: 1, payload: Data(), chunkIndex: 1, checksum: 0)
         let f0_dup = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data(), chunkIndex: 0, checksum: 0)
 
-        _ = try? buffer.accept( f0)
-        _ = try? buffer.accept( f1)
+        _ = try? buffer.accept(f0, nowNanos: fixedNowNanos)
+        _ = try? buffer.accept(f1, nowNanos: fixedNowNanos)
 
-        XCTAssertThrowsError(try buffer.accept( f0_dup), "Stale/duplicate seq must throw") { error in
+        XCTAssertThrowsError(try buffer.accept(f0_dup, nowNanos: fixedNowNanos), "Stale/duplicate seq must throw") { error in
             XCTAssertTrue(error is FrameError, "Must throw FrameError")
         }
     }
 
     // TEST455: ReorderBuffer overflow triggers protocol error
     func test455_reorderBufferOverflow() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 3)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 3, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
 
         // Fill buffer to capacity with out-of-order frames (expectedSeq is 0, send 1,2,3)
-        _ = try buffer.accept(Frame.chunk(reqId: rid, streamId: "s1", seq: 1, payload: Data(), chunkIndex: 1, checksum: 0))
-        _ = try buffer.accept(Frame.chunk(reqId: rid, streamId: "s1", seq: 2, payload: Data(), chunkIndex: 2, checksum: 0))
-        _ = try buffer.accept(Frame.chunk(reqId: rid, streamId: "s1", seq: 3, payload: Data(), chunkIndex: 3, checksum: 0))
+        _ = try buffer.accept(Frame.chunk(reqId: rid, streamId: "s1", seq: 1, payload: Data(), chunkIndex: 1, checksum: 0), nowNanos: fixedNowNanos)
+        _ = try buffer.accept(Frame.chunk(reqId: rid, streamId: "s1", seq: 2, payload: Data(), chunkIndex: 2, checksum: 0), nowNanos: fixedNowNanos)
+        _ = try buffer.accept(Frame.chunk(reqId: rid, streamId: "s1", seq: 3, payload: Data(), chunkIndex: 3, checksum: 0), nowNanos: fixedNowNanos)
 
         // Overflow when trying to buffer 4th frame
-        XCTAssertThrowsError(try buffer.accept(Frame.chunk(reqId: rid, streamId: "s1", seq: 4, payload: Data(), chunkIndex: 4, checksum: 0)),
+        XCTAssertThrowsError(try buffer.accept(Frame.chunk(reqId: rid, streamId: "s1", seq: 4, payload: Data(), chunkIndex: 4, checksum: 0), nowNanos: fixedNowNanos),
                              "Buffer overflow must throw") { error in
             guard case FrameError.protocolError(let msg) = error else {
                 XCTFail("Expected FrameError.protocolError, got \(error)")
@@ -326,7 +394,7 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST456: Multiple concurrent flows reorder independently
     func test456_reorderBufferMultipleFlows() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let ridA = MessageId.newUUID()
         let ridB = MessageId.newUUID()
         let flowA = FlowKey(rid: ridA, xid: nil)
@@ -340,55 +408,55 @@ final class FlowOrderingTests: XCTestCase {
         let b0 = Frame.chunk(reqId: ridB, streamId: "b", seq: 0, payload: Data(), chunkIndex: 0, checksum: 0)
         let b1 = Frame.chunk(reqId: ridB, streamId: "b", seq: 1, payload: Data(), chunkIndex: 1, checksum: 0)
 
-        let outA1 = try buffer.accept(a1)
+        let outA1 = try buffer.accept(a1, nowNanos: fixedNowNanos)
         XCTAssertEqual(outA1.count, 0, "Flow A seq 1 buffered")
 
-        let outB0 = try buffer.accept(b0)
+        let outB0 = try buffer.accept(b0, nowNanos: fixedNowNanos)
         XCTAssertEqual(outB0.count, 1, "Flow B seq 0 delivers immediately")
 
-        let outA0 = try buffer.accept(a0)
+        let outA0 = try buffer.accept(a0, nowNanos: fixedNowNanos)
         XCTAssertEqual(outA0.count, 2, "Flow A seq 0 delivers 0+1")
 
-        let outB1 = try buffer.accept(b1)
+        let outB1 = try buffer.accept(b1, nowNanos: fixedNowNanos)
         XCTAssertEqual(outB1.count, 1, "Flow B seq 1 delivers immediately")
     }
 
     // TEST457: cleanup_flow removes state; new frames start at seq 0
     func test457_reorderBufferCleanupFlow() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
         let f0 = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data(), chunkIndex: 0, checksum: 0)
         let f1 = Frame.chunk(reqId: rid, streamId: "s1", seq: 1, payload: Data(), chunkIndex: 1, checksum: 0)
 
-        _ = try buffer.accept( f0)
-        _ = try buffer.accept( f1)
+        _ = try buffer.accept(f0, nowNanos: fixedNowNanos)
+        _ = try buffer.accept(f1, nowNanos: fixedNowNanos)
 
         buffer.cleanupFlow(flow)
 
         // After cleanup, new seq 0 should be accepted
         let f0_new = Frame.chunk(reqId: rid, streamId: "s2", seq: 0, payload: Data(), chunkIndex: 0, checksum: 0)
-        let out = try buffer.accept( f0_new)
+        let out = try buffer.accept(f0_new, nowNanos: fixedNowNanos)
         XCTAssertEqual(out.count, 1, "After cleanup, seq 0 must be accepted again")
     }
 
     // TEST458: Non-flow frames bypass reorder entirely
     func test458_reorderBufferNonFlowBypass() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
         let hb = Frame.heartbeat(id: rid)
 
-        let out = try buffer.accept( hb)
+        let out = try buffer.accept(hb, nowNanos: fixedNowNanos)
         XCTAssertEqual(out.count, 1, "Non-flow frame must bypass buffer")
         XCTAssertEqual(out[0].frameType, .heartbeat)
     }
 
     // TEST459: Terminal END frame flows through correctly
     func test459_reorderBufferTerminalEnd() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
@@ -396,8 +464,8 @@ final class FlowOrderingTests: XCTestCase {
         var endFrame = Frame.end(id: rid, finalPayload: nil)
         endFrame.seq = 1  // Terminal frames have sequential seq numbers
 
-        _ = try buffer.accept( f0)
-        let outEnd = try buffer.accept( endFrame)
+        _ = try buffer.accept(f0, nowNanos: fixedNowNanos)
+        let outEnd = try buffer.accept(endFrame, nowNanos: fixedNowNanos)
 
         XCTAssertEqual(outEnd.count, 1, "END frame must flow through")
         XCTAssertEqual(outEnd[0].frameType, FrameType.end)
@@ -406,7 +474,7 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST460: Terminal ERR frame flows through correctly
     func test460_reorderBufferTerminalErr() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
@@ -414,8 +482,8 @@ final class FlowOrderingTests: XCTestCase {
         var errFrame = Frame.err(id: rid, code: "TEST_ERROR", attributionClass: .internal, message: "test")
         errFrame.seq = 1  // Terminal frames have sequential seq numbers
 
-        _ = try buffer.accept( f0)
-        let outErr = try buffer.accept( errFrame)
+        _ = try buffer.accept(f0, nowNanos: fixedNowNanos)
+        let outErr = try buffer.accept(errFrame, nowNanos: fixedNowNanos)
 
         XCTAssertEqual(outErr.count, 1, "ERR frame must flow through")
         XCTAssertEqual(outErr[0].frameType, FrameType.err)
@@ -494,7 +562,7 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST507: ReorderBuffer isolates flows by XID (routing_id) - same RID different XIDs
     func test507_reorderBufferXidIsolation() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let xid1 = MessageId.uint(1)
         let xid2 = MessageId.uint(2)
@@ -508,8 +576,8 @@ final class FlowOrderingTests: XCTestCase {
         f2_seq0.routingId = xid2
 
         // Both should be accepted as independent flows
-        let out1 = try buffer.accept(f1_seq0)
-        let out2 = try buffer.accept(f2_seq0)
+        let out1 = try buffer.accept(f1_seq0, nowNanos: fixedNowNanos)
+        let out2 = try buffer.accept(f2_seq0, nowNanos: fixedNowNanos)
 
         XCTAssertEqual(out1.count, 1, "Flow 1 seq 0 should be delivered")
         XCTAssertEqual(out2.count, 1, "Flow 2 seq 0 should be delivered (independent flow)")
@@ -517,17 +585,17 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST508: ReorderBuffer rejects duplicate seq already in buffer
     func test508_reorderBufferDuplicateBufferedSeq() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
 
         // First, buffer seq=2 (out of order, expecting 0)
         let seq2 = Frame.chunk(reqId: rid, streamId: "s1", seq: 2, payload: Data([2]), chunkIndex: 2, checksum: 0)
-        let out2 = try buffer.accept(seq2)
+        let out2 = try buffer.accept(seq2, nowNanos: fixedNowNanos)
         XCTAssertEqual(out2.count, 0, "seq=2 should be buffered (expecting 0)")
 
         // Try to insert duplicate seq=2
         let seq2_dup = Frame.chunk(reqId: rid, streamId: "s1", seq: 2, payload: Data([2]), chunkIndex: 2, checksum: 0)
-        XCTAssertThrowsError(try buffer.accept(seq2_dup)) { error in
+        XCTAssertThrowsError(try buffer.accept(seq2_dup, nowNanos: fixedNowNanos)) { error in
             guard case FrameError.protocolError(let msg) = error else {
                 XCTFail("Expected protocolError")
                 return
@@ -538,20 +606,20 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST509: ReorderBuffer handles large seq gaps without DOS
     func test509_reorderBufferLargeGapRejected() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
 
         // Try to insert frames with large gap
         for i: UInt64 in 0..<5 {
             let frame = Frame.chunk(reqId: rid, streamId: "s1", seq: i, payload: Data([UInt8(i)]), chunkIndex: i, checksum: 0)
-            _ = try buffer.accept(frame)
+            _ = try buffer.accept(frame, nowNanos: fixedNowNanos)
         }
 
         // Now send many out-of-order frames to trigger overflow
         for i: UInt64 in 6..<20 {
             let frame = Frame.chunk(reqId: rid, streamId: "s1", seq: i, payload: Data([UInt8(i)]), chunkIndex: i, checksum: 0)
             do {
-                _ = try buffer.accept(frame)
+                _ = try buffer.accept(frame, nowNanos: fixedNowNanos)
             } catch FrameError.protocolError(let msg) {
                 // Expected: buffer overflow
                 XCTAssertTrue(msg.contains("overflow"), "Error should mention overflow: \(msg)")
@@ -563,7 +631,7 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST510: ReorderBuffer with multiple interleaved gaps fills correctly
     func test510_reorderBufferMultipleGaps() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
 
         // Send frames out of order: 0, 2, 4, 1, 3
@@ -575,11 +643,11 @@ final class FlowOrderingTests: XCTestCase {
 
         var delivered: [Frame] = []
 
-        delivered.append(contentsOf: try buffer.accept(f0)) // delivers 0
-        delivered.append(contentsOf: try buffer.accept(f2)) // buffers 2
-        delivered.append(contentsOf: try buffer.accept(f4)) // buffers 4
-        delivered.append(contentsOf: try buffer.accept(f1)) // delivers 1, 2
-        delivered.append(contentsOf: try buffer.accept(f3)) // delivers 3, 4
+        delivered.append(contentsOf: try buffer.accept(f0, nowNanos: fixedNowNanos)) // delivers 0
+        delivered.append(contentsOf: try buffer.accept(f2, nowNanos: fixedNowNanos)) // buffers 2
+        delivered.append(contentsOf: try buffer.accept(f4, nowNanos: fixedNowNanos)) // buffers 4
+        delivered.append(contentsOf: try buffer.accept(f1, nowNanos: fixedNowNanos)) // delivers 1, 2
+        delivered.append(contentsOf: try buffer.accept(f3, nowNanos: fixedNowNanos)) // delivers 3, 4
 
         XCTAssertEqual(delivered.count, 5, "All 5 frames should be delivered")
         for (i, frame) in delivered.enumerated() {
@@ -589,19 +657,19 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST511: ReorderBuffer cleanup with buffered frames discards them
     func test511_reorderBufferRejectsStaleSeq() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
 
         // Accept seq 0 and 1
         let f0 = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data([0]), chunkIndex: 0, checksum: 0)
         let f1 = Frame.chunk(reqId: rid, streamId: "s1", seq: 1, payload: Data([1]), chunkIndex: 1, checksum: 0)
 
-        _ = try buffer.accept(f0)
-        _ = try buffer.accept(f1)
+        _ = try buffer.accept(f0, nowNanos: fixedNowNanos)
+        _ = try buffer.accept(f1, nowNanos: fixedNowNanos)
 
         // Now expected is 2. Try to send seq 0 again (stale)
         let stale = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data([0]), chunkIndex: 0, checksum: 0)
-        XCTAssertThrowsError(try buffer.accept(stale)) { error in
+        XCTAssertThrowsError(try buffer.accept(stale, nowNanos: fixedNowNanos)) { error in
             guard case FrameError.protocolError(let msg) = error else {
                 XCTFail("Expected protocolError")
                 return
@@ -612,7 +680,7 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST512: ReorderBuffer delivers burst of consecutive buffered frames
     func test512_reorderBufferNonFlowFramesBypass() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
 
         // Non-flow frames should bypass reordering completely
         let hello = Frame.hello(limits: Limits())
@@ -620,10 +688,10 @@ final class FlowOrderingTests: XCTestCase {
         let notify = Frame.relayNotify(manifest: Data(), limits: Limits())
         let state = Frame.relayState(resources: Data())
 
-        let out1 = try buffer.accept(hello)
-        let out2 = try buffer.accept(heartbeat)
-        let out3 = try buffer.accept(notify)
-        let out4 = try buffer.accept(state)
+        let out1 = try buffer.accept(hello, nowNanos: fixedNowNanos)
+        let out2 = try buffer.accept(heartbeat, nowNanos: fixedNowNanos)
+        let out3 = try buffer.accept(notify, nowNanos: fixedNowNanos)
+        let out4 = try buffer.accept(state, nowNanos: fixedNowNanos)
 
         XCTAssertEqual(out1.count, 1)
         XCTAssertEqual(out2.count, 1)
@@ -633,25 +701,25 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST513: ReorderBuffer different frame types in same flow maintain order
     func test513_reorderBufferCleanup() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
         let f0 = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data([0]), chunkIndex: 0, checksum: 0)
-        _ = try buffer.accept(f0)
+        _ = try buffer.accept(f0, nowNanos: fixedNowNanos)
 
         // Cleanup the flow
         buffer.cleanupFlow(flow)
 
         // After cleanup, seq 0 should work again (new flow)
         let f0_new = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data([0]), chunkIndex: 0, checksum: 0)
-        let out = try buffer.accept(f0_new)
+        let out = try buffer.accept(f0_new, nowNanos: fixedNowNanos)
         XCTAssertEqual(out.count, 1, "After cleanup, flow should restart from seq 0")
     }
 
     // TEST514: ReorderBuffer with XID cleanup doesn't affect different XID
     func test514_reorderBufferRespectsMaxBuffer() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 3) // Small buffer
+        var buffer = ReorderBuffer(maxBufferPerFlow: 3, originNanos: fixedNowNanos) // Small buffer
         let rid = MessageId.newUUID()
 
         // Buffer frames 1, 2, 3 (out of order, expecting 0)
@@ -659,13 +727,13 @@ final class FlowOrderingTests: XCTestCase {
         let f2 = Frame.chunk(reqId: rid, streamId: "s1", seq: 2, payload: Data([2]), chunkIndex: 2, checksum: 0)
         let f3 = Frame.chunk(reqId: rid, streamId: "s1", seq: 3, payload: Data([3]), chunkIndex: 3, checksum: 0)
 
-        _ = try buffer.accept(f1) // buffers 1
-        _ = try buffer.accept(f2) // buffers 2
-        _ = try buffer.accept(f3) // buffers 3
+        _ = try buffer.accept(f1, nowNanos: fixedNowNanos) // buffers 1
+        _ = try buffer.accept(f2, nowNanos: fixedNowNanos) // buffers 2
+        _ = try buffer.accept(f3, nowNanos: fixedNowNanos) // buffers 3
 
         // Now buffer is at capacity. Try to add one more
         let f4 = Frame.chunk(reqId: rid, streamId: "s1", seq: 4, payload: Data([4]), chunkIndex: 4, checksum: 0)
-        XCTAssertThrowsError(try buffer.accept(f4)) { error in
+        XCTAssertThrowsError(try buffer.accept(f4, nowNanos: fixedNowNanos)) { error in
             guard case FrameError.protocolError(let msg) = error else {
                 XCTFail("Expected protocolError")
                 return
@@ -762,29 +830,29 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST518: ReorderBuffer handles zero-length ready vec correctly
     func test518_reorderBufferFlowCleanupAfterEnd() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
         let flow = FlowKey(rid: rid, xid: nil)
 
         let f0 = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data(), chunkIndex: 0, checksum: 0)
-        _ = try buffer.accept(f0)
+        _ = try buffer.accept(f0, nowNanos: fixedNowNanos)
 
         var end = Frame.end(id: rid)
         end.seq = 1
-        _ = try buffer.accept(end)
+        _ = try buffer.accept(end, nowNanos: fixedNowNanos)
 
         // Cleanup the flow
         buffer.cleanupFlow(flow)
 
         // New flow should work
         let f0_new = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data(), chunkIndex: 0, checksum: 0)
-        let out = try buffer.accept(f0_new)
+        let out = try buffer.accept(f0_new, nowNanos: fixedNowNanos)
         XCTAssertEqual(out.count, 1)
     }
 
     // TEST519: ReorderBuffer state persists across accept calls
     func test519_reorderBufferMultipleRids() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid1 = MessageId.newUUID()
         let rid2 = MessageId.newUUID()
 
@@ -793,10 +861,10 @@ final class FlowOrderingTests: XCTestCase {
         let f1_1 = Frame.chunk(reqId: rid1, streamId: "s1", seq: 1, payload: Data([11]), chunkIndex: 1, checksum: 0)
         let f2_1 = Frame.chunk(reqId: rid2, streamId: "s1", seq: 1, payload: Data([22]), chunkIndex: 1, checksum: 0)
 
-        let out1 = try buffer.accept(f1_0)
-        let out2 = try buffer.accept(f2_0)
-        let out3 = try buffer.accept(f1_1)
-        let out4 = try buffer.accept(f2_1)
+        let out1 = try buffer.accept(f1_0, nowNanos: fixedNowNanos)
+        let out2 = try buffer.accept(f2_0, nowNanos: fixedNowNanos)
+        let out3 = try buffer.accept(f1_1, nowNanos: fixedNowNanos)
+        let out4 = try buffer.accept(f2_1, nowNanos: fixedNowNanos)
 
         XCTAssertEqual(out1.count, 1)
         XCTAssertEqual(out2.count, 1)
@@ -806,7 +874,7 @@ final class FlowOrderingTests: XCTestCase {
 
     // TEST520: ReorderBuffer max_buffer_per_flow is per-flow not global
     func test520_reorderBufferDrainsBufferedFrames() throws {
-        var buffer = ReorderBuffer(maxBufferPerFlow: 10)
+        var buffer = ReorderBuffer(maxBufferPerFlow: 10, originNanos: fixedNowNanos)
         let rid = MessageId.newUUID()
 
         // Buffer frames 1, 2, 3
@@ -814,13 +882,13 @@ final class FlowOrderingTests: XCTestCase {
         let f2 = Frame.chunk(reqId: rid, streamId: "s1", seq: 2, payload: Data([2]), chunkIndex: 2, checksum: 0)
         let f3 = Frame.chunk(reqId: rid, streamId: "s1", seq: 3, payload: Data([3]), chunkIndex: 3, checksum: 0)
 
-        _ = try buffer.accept(f1) // buffers
-        _ = try buffer.accept(f2) // buffers
-        _ = try buffer.accept(f3) // buffers
+        _ = try buffer.accept(f1, nowNanos: fixedNowNanos) // buffers
+        _ = try buffer.accept(f2, nowNanos: fixedNowNanos) // buffers
+        _ = try buffer.accept(f3, nowNanos: fixedNowNanos) // buffers
 
         // Now send frame 0, which should drain all buffered frames
         let f0 = Frame.chunk(reqId: rid, streamId: "s1", seq: 0, payload: Data([0]), chunkIndex: 0, checksum: 0)
-        let drained = try buffer.accept(f0)
+        let drained = try buffer.accept(f0, nowNanos: fixedNowNanos)
 
         XCTAssertEqual(drained.count, 4, "Should drain frames 0, 1, 2, 3")
         for (i, frame) in drained.enumerated() {
