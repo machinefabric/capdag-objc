@@ -597,6 +597,40 @@ public class FrameReader: @unchecked Sendable {
         lock.unlock()
         return try readFrame(from: handle, limits: currentLimits)
     }
+
+    /// Wait until the handle has something to read — the next frame's first
+    /// byte, or its end — or until `deadlineNanos` comes (monotonic
+    /// nanoseconds, `DispatchTime.now().uptimeNanoseconds`). Returns true
+    /// when there is something to read and false when the deadline came
+    /// first. Reads nothing: the reader holds no bytes of its own between
+    /// frames, so the descriptor alone says whether a frame has begun.
+    public func waitReadable(untilNanos deadlineNanos: UInt64) throws -> Bool {
+        let fd = handle.fileDescriptor
+        while true {
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now >= deadlineNanos {
+                return false
+            }
+            // poll's timeout is whole milliseconds: round up, so it never
+            // returns before the deadline only to wait again for nothing.
+            let remainingMillis = (deadlineNanos - now + 999_999) / 1_000_000
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&pfd, 1, Int32(min(remainingMillis, UInt64(Int32.max))))
+            if ready < 0 {
+                let code = errno
+                if code == EINTR { continue }
+                throw FrameError.ioError("poll failed on fd \(fd): \(String(cString: strerror(code)))")
+            }
+            if ready == 0 {
+                continue
+            }
+            if pfd.revents & Int16(POLLNVAL) != 0 {
+                throw FrameError.ioError("poll on fd \(fd): the descriptor is not open")
+            }
+            // Data, the end (POLLHUP) or an error (POLLERR): the read says which.
+            return true
+        }
+    }
 }
 
 /// CBOR frame writer.
