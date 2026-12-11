@@ -310,39 +310,69 @@ final class ProtocolConformanceTests: XCTestCase {
     // TEST12380: frames arriving out of order are handed on in the order
     // they were written — each arrival delivers exactly what the model says,
     // holds what it says, and is refused when it says: a number already
-    // handed on, one already held, or one more than the buffer may hold.
+    // handed on, one already held, one more than the buffer may hold, or any
+    // arrival once a gap has been held past its deadline. Looking at the
+    // buffer with nothing arriving finds the flow overdue exactly when the
+    // model says, and the buffer names the time its next deadline comes
+    // exactly as the model does.
     func test12380_reorderBufferFollowsTheModel() {
         let refusals = [
             "stale": "Stale/duplicate seq: expected",
             "duplicate": "already buffered",
             "overflow": "Reorder buffer overflow",
         ]
+        let origin = fixedNowNanos
+        func at(_ millis: Any?) -> UInt64 { origin + number(millis) * 1_000_000 }
         let scripts = rows("reorder")
         var wrong: [String] = []
         for (index, script) in scripts.enumerated() {
-            let buffer = ReorderBuffer(maxBufferPerFlow: Int(number(script["limit"])))
-            let arrivals = numbers(script["arrivals"])
+            let buffer = ReorderBuffer(maxBufferPerFlow: Int(number(script["limit"])), originNanos: origin)
+            let ops = script["ops"] as! [[String: Any]]
             let steps = script["steps"] as! [[String: Any]]
-            for (at, (seq, step)) in zip(arrivals, steps).enumerated() {
-                var frame = Frame(frameType: .log, id: .uint(1))
-                frame.seq = seq
+            for (position, (op, step)) in zip(ops, steps).enumerated() {
                 var delivered: [UInt64]? = nil
                 var refusal: String? = nil
                 do {
-                    delivered = try buffer.accept(frame).map { $0.seq }
+                    switch text(op["op"]) {
+                    case "arrive"?:
+                        var frame = Frame(frameType: .log, id: .uint(1))
+                        frame.seq = number(op["seq"])
+                        delivered = try buffer.accept(frame, nowNanos: at(op["at"])).map { $0.seq }
+                    case "look"?:
+                        try buffer.expire(nowNanos: at(op["at"]))
+                        delivered = []
+                    default:
+                        fatalError("unknown reorder operation '\(String(describing: op["op"]))'")
+                    }
                 } catch {
                     refusal = "\(error)"
                 }
+                func dueAgrees() -> Bool {
+                    guard let due = step["due"] else {
+                        fatalError("step \(position) of script \(index) names no due")
+                    }
+                    return due is NSNull ? buffer.nextDue() == nil : buffer.nextDue() == at(due)
+                }
                 let agrees: Bool
-                if step["deliver"] != nil {
-                    agrees = delivered == numbers(step["deliver"])
-                } else if step["hold"] != nil {
-                    agrees = delivered == []
+                if let error = text(step["error"]) {
+                    if error == "expired" {
+                        agrees = refusal?.contains(
+                            "Reorder gap past its deadline: flow rid=1 is missing seq \(number(step["missing"]))"
+                        ) ?? false
+                    } else {
+                        guard let expected = refusals[error] else {
+                            fatalError("unknown reorder refusal '\(error)'")
+                        }
+                        agrees = refusal?.contains(expected) ?? false
+                    }
+                } else if step["deliver"] != nil {
+                    agrees = delivered == numbers(step["deliver"]) && dueAgrees()
                 } else {
-                    agrees = refusal?.contains(refusals[text(step["error"])!]!) ?? false
+                    // A hold, or a look that finds nothing overdue.
+                    agrees = delivered == [] && dueAgrees()
                 }
                 if !agrees {
-                    wrong.append("step \(at) of script \(index) (\(arrivals)): \(String(describing: delivered)) \(refusal ?? "")")
+                    wrong.append("step \(position) of script \(index) (\(ops)): \(String(describing: delivered)) \(refusal ?? "") due \(String(describing: buffer.nextDue()))")
                     break
                 }
             }
