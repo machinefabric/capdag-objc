@@ -159,9 +159,10 @@ static NSString *jsonString(id object) {
 }
 
 // TEST1990: many readers and writers on one cache entry at once: every read
-// finds no entry or one whole entry a writer wrote, never part of one and
-// never an error, and no temporary file is left behind. The readers read for as
-// long as any writer writes, so every write overlaps reads.
+// finds one whole entry a writer wrote, never part of one, never none and
+// never an error, and no temporary file is left behind. The entry is there
+// before the readers start, and they read for as long as any writer writes, so
+// every replacement overlaps reads.
 - (void)test1990_ConcurrentReadersAndWritersNeverSeeATornEntry {
     NSString *cacheDir = [CSFabricRegistry cacheFolderOfRegistryFolder:[self scratch] manifestVersion:11];
     NSDictionary *manifest = pinned(11);
@@ -187,9 +188,11 @@ static NSString *jsonString(id object) {
     atomic_long reads = 0;
     atomic_bool *donePointer = &done;
     atomic_long *readsPointer = &reads;
+    NSError *seedError = store(cacheDir, variants[0]);
+    XCTAssertNil(seedError, @"the entry is written before the readers start: %@", seedError);
     for (NSDictionary *definition in variants) {
         dispatch_group_async(writers, queue, ^{
-            for (int i = 0; i < 400; i++) {
+            for (int i = 0; i < 1000; i++) {
                 NSError *error = store(cacheDir, definition);
                 if (error) fail([NSString stringWithFormat:@"a write failed: %@", error.localizedDescription]);
             }
@@ -208,7 +211,10 @@ static NSString *jsonString(id object) {
                     continue;
                 }
                 CSCap *cap = [entries[@"caps"] allValues].firstObject;
-                if (!cap) continue;
+                if (!cap) {
+                    fail(@"found no entry while it was being replaced");
+                    continue;
+                }
                 BOOL written = NO;
                 for (NSDictionary *v in variants) {
                     if ([v[@"title"] isEqualToString:cap.title] && [v[@"documentation"] isEqualToString:cap.documentation]) {
