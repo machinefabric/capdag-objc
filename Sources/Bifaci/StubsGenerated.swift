@@ -19,14 +19,20 @@ public struct StubFile: Sendable {
 /// `entry` is the executable the host launches, placeholder-substituted like
 /// any other rendered path. `build` holds the commands that turn the sources
 /// into it — empty for interpreted languages, which have nothing to build.
+/// `venv` is the project's own environment, whose interpreter runs the entry,
+/// for a language whose runtime is installed into one. `setupUnix` and
+/// `setupWindows` hold the commands, run in the project before `build`, that
+/// install its runtime, as spelled on each platform.
 public struct StubLanguage: Sendable {
     public let id: String
     public let display: String
     public let entry: String
     public let build: [String]
+    public let venv: String?
+    public let setupUnix: [String]
+    public let setupWindows: [String]
     public let runtimePackage: String
     public let runtimeRegistry: String
-    public let runtimeInstall: String
     public let files: [StubFile]
 }
 
@@ -34,7 +40,11 @@ public struct StubLanguage: Sendable {
 /// destination path and entry.
 public let stubPlaceholder = #"__CARTRIDGE_NAME__"#
 
-public let stubContractVersion = 1
+public let stubContractVersion = 2
+
+/// What `capdag dev new` prints last, after `cd`, the language's setup and its
+/// build: in every language, placeholder-substituted.
+public let stubNext: [String] = [#"capdag dev install"#, #"echo "I love this" | capdag run '[in -> __CARTRIDGE_NAME__ -> out]' -"#]
 
 /// Every language `capdag dev new` can scaffold, in contract order.
 public let stubLanguages: [StubLanguage] = [
@@ -43,9 +53,11 @@ public let stubLanguages: [StubLanguage] = [
         display: #"Python"#,
         entry: #"cartridge.py"#,
         build: [],
+        venv: #".venv"#,
+        setupUnix: [#"python3 -m venv .venv"#, #".venv/bin/python -m pip install capdag"#],
+        setupWindows: [#"python -m venv .venv"#, #".venv\Scripts\python -m pip install capdag"#],
         runtimePackage: #"capdag"#,
         runtimeRegistry: #"PyPI"#,
-        runtimeInstall: #"pip install capdag"#,
         files: [
             StubFile(
                 dest: #"cartridge.py"#,
@@ -255,8 +267,11 @@ stdin and emits `positive`, `neutral`, or `negative`.
 ## Develop
 
 ```bash
-# 1. Install capdag (the cartridge runtime) so `cartridge.py` can import it:
-pip install capdag
+# 1. Make the project's own environment, and install capdag (the cartridge
+#    runtime) into it. On Windows: python -m venv .venv, then
+#    .venv\Scripts\python -m pip install capdag
+python3 -m venv .venv
+.venv/bin/python -m pip install capdag
 
 # 2. Install this cartridge under the local `dev` slug:
 capdag dev install
@@ -268,6 +283,15 @@ echo "I love this" | capdag run '[in -> __CARTRIDGE_NAME__ -> out]' -
 # 4. Edit the labels or the peer cap in cartridge.py, then re-run step 2:
 capdag dev install
 ```
+
+## Its environment
+
+The cartridge runs on the Python of `.venv`, the project's own environment,
+which is where capdag is installed. `capdag dev install` reads the cartridge's
+manifest with that interpreter, and installs an entry that starts it on the
+cartridge, so the cartridge runs the same from any shell, with no environment
+activated. Keep `.venv` where it is while the cartridge is installed; after
+you add a package to it, nothing needs reinstalling.
 
 ## It needs the host
 
@@ -308,9 +332,11 @@ cartridge.json
         display: #"Rust"#,
         entry: #"target/release/__CARTRIDGE_NAME__"#,
         build: [#"cargo build --release --target-dir target"#],
+        venv: nil,
+        setupUnix: [],
+        setupWindows: [],
         runtimePackage: #"capdag"#,
         runtimeRegistry: #"git tag"#,
-        runtimeInstall: #"cargo build (the dependency is declared in Cargo.toml)"#,
         files: [
             StubFile(
                 dest: #"src/main.rs"#,
@@ -643,9 +669,11 @@ cartridge.json
         display: #"Go"#,
         entry: #"__CARTRIDGE_NAME__"#,
         build: [#"go mod tidy"#, #"go build -buildvcs=false -o __CARTRIDGE_NAME__ ."#],
+        venv: nil,
+        setupUnix: [],
+        setupWindows: [],
         runtimePackage: #"github.com/machinefabric/capdag-go"#,
         runtimeRegistry: #"git tag"#,
-        runtimeInstall: #"go mod tidy"#,
         files: [
             StubFile(
                 dest: #"cartridge.go"#,
@@ -944,9 +972,11 @@ cartridge.json
         display: #"Swift"#,
         entry: #".build/release/__CARTRIDGE_NAME__"#,
         build: [#"swift build -c release"#],
+        venv: nil,
+        setupUnix: [],
+        setupWindows: [],
         runtimePackage: #"capdag-objc"#,
         runtimeRegistry: #"git tag"#,
-        runtimeInstall: #"swift build (the dependency is declared in Package.swift)"#,
         files: [
             StubFile(
                 dest: #"Sources/main.swift"#,
