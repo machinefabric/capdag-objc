@@ -141,6 +141,47 @@ final class LiveFeedTests: XCTestCase {
         reordered.handles.closeAll()
     }
 
+    // TEST7447: a request that opened a live feed says what the feed
+    // delivered: its handle's tally — the reference, the items and bytes its
+    // consumer was given, the items lost to overrun — is the `live_feed` meta
+    // of an `info` LOG the runtime sends before the request's terminal, and
+    // reads back whole; a `live_feed` entry that is not a whole tally is
+    // refused, naming what is wrong, and a LOG with none carries no tally.
+    func test7447_aRequestReportsItsLiveFeedsTallyBeforeItsTerminal() throws {
+        let (ctx, _, handles) = try makeContext()
+        let package = demuxLiveReference(
+            ctx: ctx,
+            selector: #"{"params":{"items":5,"interval_ms":1,"item_bytes":4}}"#
+        )
+        let stream = try XCTUnwrap(package.nextStream(), "the resolved feed stream must be delivered").get()
+        for item in stream {
+            _ = try item.get()
+        }
+        let tally = try XCTUnwrap(handles.all().first?.tally, "the opened feed is bound to its source")
+        let expected = LiveFeedTally(
+            referenceUrn: MEDIA_LIVE_SYNTHETIC, device: nil, items: 5, bytes: 20, overruns: 0
+        )
+        XCTAssertEqual(tally, expected, "the five 4-byte items the consumer was given")
+
+        let log = tally.logFrame(id: MessageId.newUUID())
+        XCTAssertEqual(log.frameType, .log)
+        XCTAssertEqual(log.meta?["level"], CBOR.utf8String("info"))
+        XCTAssertEqual(try LiveFeedTally.from(meta: try XCTUnwrap(log.meta)), expected, "the LOG carries it whole")
+
+        let partial: [String: CBOR] = [
+            LiveFeedTally.metaKey: .map([
+                .utf8String("reference"): .utf8String(MEDIA_LIVE_SYNTHETIC),
+                .utf8String("items"): .utf8String("five"),
+                .utf8String("bytes"): .unsignedInt(20),
+                .utf8String("overruns"): .unsignedInt(0),
+            ])
+        ]
+        XCTAssertThrowsError(try LiveFeedTally.from(meta: partial)) { error in
+            XCTAssertTrue("\(error)".contains("live_feed.items"), "\(error)")
+        }
+        XCTAssertNil(try LiveFeedTally.from(meta: [:]), "no entry, no tally")
+    }
+
     // TEST8129: overrun under drop-oldest — a flooding feed with a lagging
     // consumer loses items ONLY at the capture edge, counts every loss, and
     // stamps the next delivered item with a gap marker so the discontinuity
@@ -270,6 +311,40 @@ final class LiveFeedTests: XCTestCase {
         XCTAssertLessThanOrEqual(delivered.count, heldBack + 1, "only what the feeder took before the close is delivered, got \(delivered.count) of \(captured)")
         XCTAssertEqual(delivered, (0..<UInt8(delivered.count)).map { $0 }, "in order from the first")
         withExtendedLifetime(kept) {}
+    }
+
+    // TEST7448: under on_overrun=fail, the item a full ring refuses is lost to the overrun that ends the feed, and is counted as one: the feed's tally and the runtime-wide counter each say one item was lost, and the stream ends with the FEED_OVERRUN error naming it.
+    func test7448_aFeedThatFailsOnOverrunCountsTheItemItRefused() throws {
+        struct Overrun: LiveFeedProvider {
+            var name: String { "overrun-test" }
+            var contentUrn: String { MEDIA_FEED_FRAMES }
+            func open(selector: LiveFeedSelector, sink: LiveFeedSink) throws -> StreamMeta? {
+                // The feeder starts once the device is open, so nothing drains
+                // the ring yet: two items fill it and the third is refused.
+                XCTAssertTrue(sink.push(LiveFeedItem(payload: [0], ptsUs: 0, captureTsUs: 0)))
+                XCTAssertTrue(sink.push(LiveFeedItem(payload: [1], ptsUs: 1, captureTsUs: 1)))
+                XCTAssertFalse(sink.push(LiveFeedItem(payload: [2], ptsUs: 2, captureTsUs: 2)), "a full ring under fail ends the feed")
+                return nil
+            }
+        }
+        let providers = LiveFeedProviders()
+        providers.register(pattern: "media:live;overrun-test", provider: Overrun())
+        let selector = try LiveFeedSelector.parse(Data(#"{"on_overrun":"fail","params":{"ring":2}}"#.utf8))
+        let opened = try openFeed(providers: providers, referenceUrn: "media:live;overrun-test", selector: selector)
+
+        let ended = try XCTUnwrap(opened.items.next(), "the feed ends with its error")
+        guard case .failure(let error) = ended else {
+            return XCTFail("the overrun ends the feed as an error, got \(ended)")
+        }
+        let said = "\(error)"
+        XCTAssertTrue(said.contains("FEED_OVERRUN") && said.contains("seq=2"), said)
+        XCTAssertNil(opened.items.next(), "nothing follows the error")
+
+        opened.handle.bind(referenceUrn: "media:live;overrun-test", streamMeta: nil)
+        let tally = try XCTUnwrap(opened.handle.tally, "a bound handle tallies")
+        XCTAssertEqual([tally.items, tally.bytes, tally.overruns], [0, 0, 1], "the refused item is the one lost")
+        XCTAssertEqual(opened.handle.overruns, 1)
+        XCTAssertEqual(providers.overrunsTotal, 1, "the runtime-wide counter counts it too")
     }
 
     // TEST8132: stop = close the tap — closing the feed's handle ends the
