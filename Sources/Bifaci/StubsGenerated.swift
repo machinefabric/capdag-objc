@@ -236,7 +236,7 @@ def build_manifest() -> CapManifest:
 
     return CapManifest(
         name="__CARTRIDGE_NAME__",
-        version="1.255.2773",
+        version="1.256.2785",
         channel="nightly",          # 'nightly' or 'release'; nightly for dev.
         registry_url=None,           # None => dev cartridge (installed locally).
         description="Classify a piece of text as positive, neutral, or negative.",
@@ -557,7 +557,7 @@ async fn main() -> Result<()> {
                 contents: #"""
 [package]
 name = "__CARTRIDGE_NAME__"
-version = "1.255.2773"
+version = "1.256.2785"
 edition = "2021"
 
 [dependencies]
@@ -739,10 +739,9 @@ func (op *TagOp) Perform(req *bifaci.Request) error {
 		return err
 	}
 
+	// One value answers: the output stream starts, bounded, when it is
+	// emitted. Progress forwarded before then goes out beside it.
 	output := req.Output()
-	if err := output.StartUnbounded(false); err != nil {
-		return err
-	}
 
 	// Ask the model cartridge. Arguments are addressed by media URN, not by
 	// position.
@@ -863,7 +862,7 @@ func buildManifest() *bifaci.CapManifest {
 
 	return capdag.NewCapManifest(
 		"__CARTRIDGE_NAME__",
-		"1.255.2773",
+		"1.256.2785",
 		"nightly", // 'nightly' or 'release'; nightly for dev.
 		nil,       // nil => dev cartridge (installed locally).
 		"Classify a piece of text as positive, neutral, or negative.",
@@ -1145,7 +1144,7 @@ func buildManifest() -> Manifest {
 
     return Manifest(
         name: "__CARTRIDGE_NAME__",
-        version: "1.255.2773",
+        version: "1.256.2785",
         channel: "nightly",   // 'nightly' or 'release'; nightly for dev.
         registryURL: nil,     // nil => dev cartridge (installed locally).
         description: "Classify a piece of text as positive, neutral, or negative.",
