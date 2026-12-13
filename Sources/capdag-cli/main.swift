@@ -9,7 +9,7 @@
 // The commands here are exactly those the Swift library can back today, named
 // and shaped as the reference capdag CLI names them:
 //
-//     dev new <path> --lang <language>   start a cartridge project in any vendored language
+//     dev new <path> [--lang <language>] start a cartridge project in any vendored language
 //     dev hash-dir <dir>                 the deterministic content hash of a version directory
 //
 // `info`, `cache` and `dev install` need a fabric registry client, which this
@@ -53,7 +53,7 @@ The Swift capdag CLI: cartridge development.
 Usage: capdag [--json] dev <command>
 
 Commands:
-  dev new <path> --lang <language>   start a cartridge project
+  dev new <path> [--lang <language>] start a cartridge project
 
 Examples:
   capdag dev new sentiment --lang swift
@@ -101,9 +101,25 @@ func devNew(_ args: [String], json: Bool) throws {
         throw usage("dev new needs the path of the project to make", hint: "capdag dev new <path> --lang <language>")
     }
     // No default language: a default would make one command mean different
-    // projects as the stub set grows.
-    guard let lang, let language = stubLanguageList().first(where: { $0.id == lang }) else {
-        throw usage("'\(lang ?? "")' is not a language capdag scaffolds", hint: "languages: \(languageIds())")
+    // projects as the stub set grows. This command asks nothing: with no
+    // language given, it names each one and the flag that gives it, as the
+    // reference does with nobody to ask.
+    guard let lang else {
+        let languages = stubLanguageList()
+        if json {
+            for (index, choice) in languages.enumerated() {
+                try emit([
+                    "type": "choice", "of": "the language", "flag": "--lang ", "index": index + 1,
+                    "value": choice.id, "label": choice.id, "detail": choice.display, "urn": NSNull(),
+                ])
+            }
+        }
+        throw usage("\(languages.count) options for the language, and nobody to ask",
+                    hint: "give one with --lang <value>",
+                    context: languages.map { "--lang \($0.id)  \($0.display)" })
+    }
+    guard let language = stubLanguageList().first(where: { $0.id == lang }) else {
+        throw usage("'\(lang)' is not a language capdag scaffolds", hint: "languages: \(languageIds())")
     }
     let name = (path as NSString).lastPathComponent
     let parent = (path as NSString).deletingLastPathComponent
@@ -119,12 +135,9 @@ func devNew(_ args: [String], json: Bool) throws {
     }
     say("Made the \(language.display) cartridge '\(name)' at \(projectDir)")
     say("Next:")
-    say("  cd \(projectDir)")
-    for step in language.build {
-        say("  " + step.replacingOccurrences(of: stubPlaceholder, with: name))
+    for step in nextSteps(language, name, projectDir) {
+        say("  \(step)")
     }
-    say("  capdag dev install")
-    say("  echo \"I love this\" | capdag run \(name)")
     print(projectDir)
 }
 

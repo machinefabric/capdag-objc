@@ -5,7 +5,7 @@ import CapDAG
 // =============================================================================
 // Dev Tests
 //
-// Covers TEST7154-7160, TEST7166 and TEST7357 from `dev.rs` in the reference Rust implementation:
+// Covers TEST7108, TEST7109, TEST7154-7160, TEST7166 and TEST7357 from `dev.rs` in the reference Rust implementation:
 // the `capdag dev new` / `capdag dev install` scaffolding and staging path, and the
 // local-manifest alias resolution that lets an unpublished cap run.
 //
@@ -210,7 +210,118 @@ final class DevTests: XCTestCase {
         try script.write(toFile: path, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes(
             [.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: path)
+        try writeFixtureEnvironment(directory)
         return path
+    }
+
+    /// Make the project's own environment, as its setup does, without pip: the
+    /// stand-in entries import only the standard library. Answers its
+    /// interpreter.
+    @discardableResult
+    private func writeFixtureEnvironment(_ project: String) throws -> String {
+        let venv = (project as NSString).appendingPathComponent(stubLanguage("python")!.venv!)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-m", "venv", "--without-pip", venv]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "making the environment \(venv)")
+        let interpreter = environmentInterpreter(venv)
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: interpreter),
+            "the environment has no interpreter at \(interpreter)")
+        return interpreter
+    }
+
+    // TEST7109: a Python cartridge runs on its project's own environment. A
+    // project without one is refused, naming the interpreter it lacks and the
+    // commands that make it; with one, its manifest is read on that
+    // environment's interpreter, and the install's entry is a launcher, named
+    // after the project, that starts the cartridge on it from any directory
+    // with nothing on PATH.
+    func test7109_aPythonCartridgeRunsOnItsProjectsEnvironment() throws {
+        let fm = FileManager.default
+        let root = try makeTempDir("environment")
+        let project = (root as NSString).appendingPathComponent("tagger")
+        try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
+        try writeStubEntry(
+            project, name: "tagger", alias: "tag",
+            capURN: #"cap:tag;in="media:enc=utf8";out="media:enc=utf8;tagged""#)
+        let python = stubLanguage("python")!
+        let venv = (project as NSString).appendingPathComponent(python.venv!)
+
+        // Without the environment.
+        let aside = (root as NSString).appendingPathComponent("aside")
+        try fm.moveItem(atPath: venv, toPath: aside)
+        XCTAssertThrowsError(try projectEntry(project)) { error in
+            guard case DevError.noEnvironment = error else {
+                return XCTFail("expected noEnvironment, got \(error)")
+            }
+            let text = "\(error)"
+            XCTAssertTrue(text.contains(environmentInterpreter(venv)), text)
+            for step in stubSetup(python) {
+                XCTAssertTrue(text.contains(step), "\(step) is not named: \(text)")
+            }
+        }
+        try fm.moveItem(atPath: aside, toPath: venv)
+
+        // With it.
+        let entry = try projectEntry(project)
+        XCTAssertEqual(entry.interpreter, environmentInterpreter(venv))
+        let manifest = try readEntryManifest(entry)
+        let versionDir = try stageDevCartridge(
+            projectDir: project, manifest: manifest,
+            userCartridgeDir: (root as NSString).appendingPathComponent("cartridges"),
+            registryVersion: 1, fabricManifestVersion: 7)
+        let record = try CartridgeJson.readFromDir(versionDir, folder: .dev)
+        XCTAssertEqual(record.entry, "tagger", "the launcher, named after the project, is the entry")
+
+        let elsewhere = (root as NSString).appendingPathComponent("elsewhere")
+        try fm.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
+        let process = ProjectEntry.startingItself(
+            (versionDir as NSString).appendingPathComponent(record.entry)
+        ).process(arguments: ["manifest"])
+        process.currentDirectoryURL = URL(fileURLWithPath: elsewhere)
+        process.environment = ["PATH": ""]
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        try process.run()
+        let out = stdout.fileHandleForReading.readDataToEndOfFile()
+        let err = stderr.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, String(decoding: err, as: UTF8.self))
+        let answered = try JSONDecoder().decode(Manifest.self, from: out)
+        XCTAssertEqual(answered.name, "tagger")
+    }
+
+    // TEST7108: a project reached by a path with no name of its own — `.` in
+    // the project's directory, as `capdag dev new` says to run `capdag dev
+    // install`, or `src/..` — is the project, its name read from the directory
+    // the path resolves to.
+    func test7108_aProjectReachedByAPathWithNoNameOfItsOwnIsFound() throws {
+        let fm = FileManager.default
+        let root = try makeTempDir("unnamed-path")
+        let python = stubLanguage("python")!
+        let project = try scaffoldCartridge(name: "sentiment", language: python, parentDir: root)
+        try writeFixtureEnvironment(project)
+        try fm.createDirectory(
+            atPath: (project as NSString).appendingPathComponent("src"),
+            withIntermediateDirectories: true)
+        let want = URL(fileURLWithPath: (project as NSString)
+            .appendingPathComponent(stubEntry(python, "sentiment"))).resolvingSymlinksInPath().path
+        for spelled in [project + "/.", project + "/src/.."] {
+            let entry = try projectEntry(spelled)
+            XCTAssertEqual(
+                URL(fileURLWithPath: entry.path).standardizedFileURL.resolvingSymlinksInPath().path,
+                want, "\(spelled) finds the project's own entry")
+        }
+        let here = fm.currentDirectoryPath
+        XCTAssertTrue(fm.changeCurrentDirectoryPath(project))
+        defer { _ = fm.changeCurrentDirectoryPath(here) }
+        let entry = try projectEntry(".")
+        XCTAssertEqual((entry.path as NSString).lastPathComponent, stubEntry(python, "sentiment"))
     }
 
     // TEST7156: read_entry_manifest + stage_dev_cartridge + find_dev_cap_by_alias
@@ -246,6 +357,12 @@ final class DevTests: XCTestCase {
             FileManager.default.fileExists(
                 atPath: (versionDir as NSString)
                     .appendingPathComponent(stubEntry(stubLanguage("python")!, "proj"))))
+        // The project's environment is not copied: the installed entry is the
+        // launcher that starts it.
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: (versionDir as NSString).appendingPathComponent(".venv")))
+        XCTAssertEqual(try CartridgeJson.readFromDir(versionDir, folder: .dev).entry, "proj")
 
         let found = try findDevCapByAlias(
             userCartridgeDir: userDir, registryVersion: 1, alias: "greet")
@@ -458,6 +575,7 @@ final class DevTests: XCTestCase {
             contract["contract_version"] as? Int, stubContractVersion,
             "vendored contract version differs from canonical — re-vendor the stubs")
         XCTAssertEqual(contract["placeholder"] as? String, stubPlaceholder)
+        XCTAssertEqual(contract["next"] as? [String], stubNext, "vendored next steps differ from canonical")
         XCTAssertEqual(
             languages.count, stubLanguages.count,
             "vendored language count differs from canonical — re-vendor the stubs")
@@ -468,6 +586,10 @@ final class DevTests: XCTestCase {
                 continue
             }
             XCTAssertEqual(spec["entry"] as? String, vendored.entry)
+            XCTAssertEqual(spec["venv"] as? String, vendored.venv, vendored.id)
+            let setup = spec["setup"] as? [String: [String]]
+            XCTAssertEqual(setup?["unix"], vendored.setupUnix, vendored.id)
+            XCTAssertEqual(setup?["windows"], vendored.setupWindows, vendored.id)
             guard let declaredFiles = spec["files"] as? [[String: Any]] else {
                 XCTFail("\(vendored.id): canonical `files` is not a list of objects")
                 continue

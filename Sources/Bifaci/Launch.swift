@@ -78,4 +78,17 @@ public enum Launch {
         process.arguments = arguments
         return process
     }
+
+    /// A `Process` set up to run a script entry on `interpreter`, the one its
+    /// project's environment names, with `arguments`: the interpreter is the
+    /// project's, never whichever the platform finds first.
+    public static func process(_ entry: String, on interpreter: String, arguments: [String] = []) -> Process {
+        let process = Process()
+        var environment = ProcessInfo.processInfo.environment
+        environment[cartridgeLogLevelEnv] = CartridgeHost.hostLogLevel.word
+        process.environment = environment
+        process.executableURL = URL(fileURLWithPath: interpreter)
+        process.arguments = [entry] + arguments
+        return process
+    }
 }

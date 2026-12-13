@@ -38,6 +38,10 @@ public enum DevError: Error, CustomStringConvertible {
     case invalidName(String)
     case alreadyExists(String)
     case noEntry(project: String, candidates: String)
+    /// A project whose language runs on its own environment, which is not made.
+    case noEnvironment(project: String, interpreter: String, setup: [String])
+    /// A project file where the install's launcher goes.
+    case entryTaken(String)
     case ambiguousEntry(project: String, found: [String])
     case notDev(registryURL: String)
     case fabricConflict(alias: String, devURN: String, fabricURN: String)
@@ -62,6 +66,12 @@ public enum DevError: Error, CustomStringConvertible {
             return "no cartridge entry found in '\(project)'. Looked for \(candidates). "
                 + "A compiled cartridge must be BUILT before it is installed — the host "
                 + "launches the binary, not the sources. Create the project with `capdag dev new`."
+        case .noEnvironment(let project, let interpreter, let setup):
+            return "'\(project)' has no environment to run its cartridge on: \(interpreter) is not "
+                + "there. Make it in the project's directory with: \(setup.joined(separator: "; "))"
+        case .entryTaken(let path):
+            return "'\(path)' is where `capdag dev install` writes the cartridge's entry, and the "
+                + "project has a file or directory of that name: rename it"
         case .ambiguousEntry(let project, let found):
             return "'\(project)' contains more than one cartridge entry "
                 + "(\(found.joined(separator: ", "))) — capdag cannot tell which one to "
@@ -116,6 +126,25 @@ public func stubLanguage(_ selector: String) -> StubLanguage? {
 /// function serves all three rather than three call sites each remembering.
 func renderStub(_ template: String, _ name: String) -> String {
     template.replacingOccurrences(of: stubPlaceholder, with: name)
+}
+
+/// The commands, run in the project before its build, that install a
+/// language's runtime, as spelled on this platform.
+public func stubSetup(_ language: StubLanguage) -> [String] {
+    #if os(Windows)
+    return language.setupWindows
+    #else
+    return language.setupUnix
+    #endif
+}
+
+/// What `capdag dev new` tells a person to run once it has made the project
+/// at `projectDir`, in order: `cd` into it, the language's setup for this
+/// platform, its build, and the steps every language shares. Every capdag
+/// prints these, and each runs as printed.
+public func nextSteps(_ language: StubLanguage, _ name: String, _ projectDir: String) -> [String] {
+    ["cd \(projectDir)"]
+        + (stubSetup(language) + language.build + stubNext).map { renderStub($0, name) }
 }
 
 /// The executable the host launches, relative to the project directory.
@@ -206,43 +235,147 @@ func makeExecutable(_ path: String) throws {
 /// `capdag dev new <path>` creates the directory <path>, its last part the name,
 /// and every rendered path is seeded from that name, so the directory IS the
 /// name. Reading it back is how `capdag dev install` knows what a compiled entry is called without being told.
-func projectName(_ projectDir: String) -> String {
-    ((projectDir as NSString).standardizingPath as NSString).lastPathComponent
+///
+/// The name is read from the directory the path RESOLVES to, not from how the
+/// path is spelled: `capdag dev new` says `cd <project>` and then `capdag dev
+/// install`, whose directory is `.`, and `.` (like `src/..`) has no last part of
+/// its own.
+func projectName(_ projectDir: String) throws -> String {
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: projectDir, isDirectory: &isDirectory),
+          isDirectory.boolValue else {
+        throw DevError.io("reading the project directory '\(projectDir)': no directory is there")
+    }
+    let resolved = URL(fileURLWithPath: projectDir).standardizedFileURL.resolvingSymlinksInPath()
+    let name = resolved.lastPathComponent
+    guard !name.isEmpty, name != "/", name != "." else {
+        throw DevError.noEntry(project: projectDir, candidates: "the entry of each supported language")
+    }
+    return name
 }
 
 /// Name every entry path that WOULD have been accepted, turning "no entry found"
 /// into an instruction.
 func stubEntryCandidatesDescription(_ projectDir: String) -> String {
-    let name = projectName(projectDir)
+    guard let name = try? projectName(projectDir) else {
+        return "the entry of each supported language"
+    }
     return stubLanguages.map { "\(stubEntry($0, name)) (\($0.display))" }.joined(separator: ", ")
 }
 
+/// A cartridge entry, and the interpreter it runs on when that is its
+/// project's own environment's rather than whichever the platform finds.
+public struct ProjectEntry: Equatable {
+    public let path: String
+    /// The interpreter of the project's environment, for a language whose
+    /// runtime is installed into one (`StubLanguage.venv`).
+    public let interpreter: String?
+
+    public init(path: String, interpreter: String?) {
+        self.path = path
+        self.interpreter = interpreter
+    }
+
+    /// An entry that starts itself, as an installed one does.
+    public static func startingItself(_ path: String) -> ProjectEntry {
+        ProjectEntry(path: path, interpreter: nil)
+    }
+
+    /// A `Process` that runs the entry with `arguments`.
+    public func process(arguments: [String] = []) -> Process {
+        if let interpreter = interpreter {
+            return Launch.process(path, on: interpreter, arguments: arguments)
+        }
+        // Through the launcher: a `.py` entry is run under its interpreter.
+        // See `Launch`.
+        return Launch.process(path, arguments: arguments)
+    }
+}
+
+/// The interpreter of a Python environment: where `python -m venv` puts it on
+/// this platform.
+func environmentInterpreter(_ venv: String) -> String {
+    #if os(Windows)
+    return ((venv as NSString).appendingPathComponent("Scripts") as NSString)
+        .appendingPathComponent("python.exe")
+    #else
+    return ((venv as NSString).appendingPathComponent("bin") as NSString)
+        .appendingPathComponent("python")
+    #endif
+}
+
+/// The entry `capdag dev install` writes for a cartridge that runs on its
+/// project's environment: a launcher, named after the project, that starts
+/// that environment's interpreter, by absolute path, on the installed copy of
+/// the cartridge's own entry beside it. Answers its file name and contents.
+///
+/// The installed cartridge then starts the same way from any shell and from
+/// any host, with no environment activated, and its cartridge.json names an
+/// entry like any other.
+func environmentLauncher(_ name: String, _ interpreter: String, _ script: String) -> (file: String, contents: String) {
+    #if os(Windows)
+    // `%` starts a variable in a batch file, so a literal one is doubled.
+    let interp = interpreter.replacingOccurrences(of: "%", with: "%%")
+    let entry = script.replacingOccurrences(of: "/", with: "\\").replacingOccurrences(of: "%", with: "%%")
+    return ("\(name).cmd",
+            "@echo off\r\n"
+            + "rem Written by `capdag dev install`: the cartridge runs on its project's environment.\r\n"
+            + "\"\(interp)\" \"%~dp0\(entry)\" %*\r\n")
+    #else
+    let quote = { (text: String) in "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+    return (name,
+            "#!/bin/sh\n"
+            + "# Written by `capdag dev install`: the cartridge runs on its project's environment.\n"
+            + "exec \(quote(interpreter)) \"${0%/*}\"/\(quote(script)) \"$@\"\n")
+    #endif
+}
+
 /// The project's entry, discovered across every scaffoldable language and
-/// verified to exist.
+/// verified to exist, with the interpreter of the project's environment for a
+/// language that runs on one.
 ///
 /// A project is ONE cartridge, so finding two entries is an error rather than a
 /// silent pick: installing whichever language happened to sort first would be a
 /// coin flip the developer never sees.
-public func projectEntry(_ projectDir: String) throws -> String {
+///
+/// A language whose runtime is installed into the project's environment
+/// (Python) runs on that environment's interpreter, never on whichever the
+/// platform finds first: a system Python refuses a package install, and an
+/// activated environment only lasts as long as the shell that activated it. A
+/// project without the environment is refused, naming the commands that make
+/// it.
+public func projectEntry(_ projectDir: String) throws -> ProjectEntry {
     let fm = FileManager.default
-    let name = projectName(projectDir)
-    var found: [String] = []
+    let name = try projectName(projectDir)
+    var found: [(language: StubLanguage, path: String)] = []
     for language in stubLanguages {
         let candidate = (projectDir as NSString).appendingPathComponent(
             stubEntryFile(language, name))
         var isDirectory: ObjCBool = false
         if fm.fileExists(atPath: candidate, isDirectory: &isDirectory), !isDirectory.boolValue {
-            found.append(candidate)
+            found.append((language, candidate))
         }
     }
     switch found.count {
-    case 1: return found[0]
+    case 1: break
     case 0:
         throw DevError.noEntry(
             project: projectDir, candidates: stubEntryCandidatesDescription(projectDir))
     default:
-        throw DevError.ambiguousEntry(project: projectDir, found: found)
+        throw DevError.ambiguousEntry(project: projectDir, found: found.map { $0.path })
     }
+    let (language, path) = found[0]
+    guard let venv = language.venv else {
+        return ProjectEntry(path: path, interpreter: nil)
+    }
+    let interpreter = environmentInterpreter((projectDir as NSString).appendingPathComponent(venv))
+    var isDirectory: ObjCBool = false
+    guard fm.fileExists(atPath: interpreter, isDirectory: &isDirectory), !isDirectory.boolValue else {
+        throw DevError.noEnvironment(
+            project: projectDir, interpreter: interpreter,
+            setup: stubSetup(language).map { renderStub($0, name) })
+    }
+    return ProjectEntry(path: path, interpreter: interpreter)
 }
 
 // MARK: - Reading a project's manifest
@@ -252,10 +385,9 @@ public func projectEntry(_ projectDir: String) throws -> String {
 /// Every cartridge in every language prints the same wire shape, which is what
 /// lets capdag read a Go project's manifest from Swift without knowing or caring
 /// which language wrote it.
-public func readEntryManifest(_ entry: String) throws -> Manifest {
-    // Through the launcher: a scaffolded Python cartridge is a `.py`. See
-    // `Launch`.
-    let process = Launch.process(entry, arguments: ["manifest"])
+public func readEntryManifest(_ projectEntry: ProjectEntry) throws -> Manifest {
+    let entry = projectEntry.path
+    let process = projectEntry.process(arguments: ["manifest"])
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout
@@ -373,7 +505,8 @@ public func stageDevCartridge(
     // The entry is discovered in the PROJECT, then recorded relative to the
     // install — a compiled cartridge's entry lives under its build directory
     // (.build/release/<name>), and the two are the same relative path.
-    let entryPath = try projectEntry(projectDir)
+    let found = try projectEntry(projectDir)
+    let entryPath = found.path
     let projectPrefix = (projectDir as NSString).standardizingPath
     guard entryPath.hasPrefix(projectPrefix) || entryPath.hasPrefix(projectDir) else {
         throw DevError.io("the discovered entry '\(entryPath)' is not inside '\(projectDir)'")
@@ -414,6 +547,31 @@ public func stageDevCartridge(
         }
     }
     try makeExecutable(installedEntry)
+
+    // An entry that runs on the project's environment is started by a
+    // launcher naming that environment's interpreter, and the install records
+    // the launcher as its entry. The interpreter is named by an absolute path,
+    // so the launcher works from any directory, and no link on the way to it is
+    // resolved: an environment is found from where its interpreter is, not
+    // from what it links to.
+    if let interpreter = found.interpreter {
+        let absolute = (interpreter as NSString).isAbsolutePath
+            ? interpreter
+            : (fm.currentDirectoryPath as NSString).appendingPathComponent(interpreter)
+        let launcher = environmentLauncher(
+            try projectName(projectDir), (absolute as NSString).standardizingPath, relativeEntry)
+        let launcherPath = (versionDir as NSString).appendingPathComponent(launcher.file)
+        if (try? fm.attributesOfItem(atPath: launcherPath)) != nil {
+            throw DevError.entryTaken(launcherPath)
+        }
+        do {
+            try launcher.contents.write(toFile: launcherPath, atomically: true, encoding: .utf8)
+        } catch {
+            throw DevError.io("writing the cartridge entry '\(launcherPath)': \(error)")
+        }
+        try makeExecutable(launcherPath)
+        relativeEntry = launcher.file
+    }
 
     guard let channel = CartridgeChannel.from(manifest.channel) else {
         throw DevError.io(
@@ -470,7 +628,7 @@ public func findDevCapByAlias(
             throw DevError.io(
                 "the dev install at '\(versionDir)' has an unreadable cartridge.json: \(error)")
         }
-        let manifest = try readEntryManifest(cj.resolveEntryPoint(versionDir))
+        let manifest = try readEntryManifest(.startingItself(cj.resolveEntryPoint(versionDir)))
         for group in manifest.capGroups {
             for cap in group.caps where cap.hasAlias(alias) {
                 return (cap, versionDir)
