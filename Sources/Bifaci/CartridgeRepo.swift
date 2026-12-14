@@ -13,6 +13,8 @@
 //
 
 import Foundation
+import CapDAGFormal
+import LungoKit
 
 // MARK: - CartridgeChannel
 
@@ -85,6 +87,12 @@ public struct CartridgeDistributionInfo: Codable, Hashable, Sendable {
 /// `primaryPackage()`.
 public struct CartridgeBuild: Codable, Hashable, Sendable {
     public let platform: String
+    /// The fabric manifest version this build was built against. A host
+    /// admits a cartridge only at its own fabric manifest version, so it
+    /// installs only a build recorded at that version (`resolveForHost`).
+    /// `nil` when the manifest does not declare it; validation refuses that,
+    /// and 0, naming the build.
+    public let fabricManifestVersion: UInt32?
     /// Per-format installer list (`.pkg`/`.deb`/`.rpm`/`.msi`/`.exe`): what
     /// installs the build, and the only field read for it. `nil` when the
     /// manifest does not declare it; validation refuses that by name, and an
@@ -92,24 +100,27 @@ public struct CartridgeBuild: Codable, Hashable, Sendable {
     /// installed macOS apps is read by no one.
     public var packages: [CartridgeDistributionInfo]?
 
-    public init(platform: String, packages: [CartridgeDistributionInfo]?) {
+    public init(platform: String, fabricManifestVersion: UInt32?, packages: [CartridgeDistributionInfo]?) {
         self.platform = platform
+        self.fabricManifestVersion = fabricManifestVersion
         self.packages = packages
     }
 
     enum CodingKeys: String, CodingKey {
-        case platform, packages
+        case platform, fabricManifestVersion, packages
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         platform = try c.decode(String.self, forKey: .platform)
+        fabricManifestVersion = try c.decodeIfPresent(UInt32.self, forKey: .fabricManifestVersion)
         packages = try c.decodeIfPresent([CartridgeDistributionInfo].self, forKey: .packages)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(platform, forKey: .platform)
+        try c.encodeIfPresent(fabricManifestVersion, forKey: .fabricManifestVersion)
         try c.encodeIfPresent(packages, forKey: .packages)
     }
 
@@ -171,8 +182,8 @@ public struct CartridgeVersionData: Codable, Hashable, Sendable {
 
     /// Refuse, naming what is wrong, version `version` of cartridge
     /// `cartridgeId` when a field a registry must declare is missing: no
-    /// builds, a build with no platform, a build that declares no `packages`
-    /// or ships none, and a package with no name or that declares no
+    /// builds, a build with no platform, a build that records no fabric
+    /// manifest or records 0, a build that declares no `packages` or ships none, and a package with no name or that declares no
     /// `format` or an empty one. Mirrors the reference's
     /// `validate_version_data`.
     public func validate(cartridgeId id: String, version: String) throws {
@@ -182,6 +193,14 @@ public struct CartridgeVersionData: Codable, Hashable, Sendable {
         for (i, build) in builds.enumerated() {
             guard !build.platform.isEmpty else {
                 throw CartridgeRepoError.parseError("Cartridge \(id) v\(version): build[\(i)] missing platform")
+            }
+            guard let manifest = build.fabricManifestVersion else {
+                throw CartridgeRepoError.parseError(
+                    "Cartridge \(id) v\(version): build[\(i)] (\(build.platform)) declares no `fabricManifestVersion`")
+            }
+            guard manifest != 0 else {
+                throw CartridgeRepoError.parseError(
+                    "Cartridge \(id) v\(version): build[\(i)] (\(build.platform)) records fabric manifest 0, which names no manifest; a build is built against manifest 1 or later")
             }
             guard let packages = build.packages else {
                 throw CartridgeRepoError.parseError(
@@ -258,29 +277,36 @@ public func hostPlatform() -> String {
 // MARK: - Compatibility resolution
 
 /// Host-compatibility status of a registry cartridge, resolved against a
-/// specific host platform string. Mirrors the proto
-/// `CartridgeCompatibilityStatus`.
+/// host's platform and the fabric manifest version it is built against.
+/// Mirrors the proto `CartridgeCompatibilityStatus`.
 public enum CompatStatus: String, Codable, Hashable, Sendable {
-    /// The latest version has a build for this host platform — install as-is.
+    /// The latest version has an installable build for this host's platform
+    /// and fabric manifest — install it.
     case compatible
-    /// The latest version has no host build, but an older version does;
+    /// The latest version has no such build, but an older version does;
     /// `resolvedVersion` names that older version. Install it, mark outdated.
     case compatibleOutdated
-    /// No version has a build for this host platform. Nothing to install.
+    /// No version has such a build. Nothing to install; the reason says
+    /// whether the platform has no build at all or only builds for other
+    /// fabric manifests, naming them.
     case incompatible
 }
 
-/// The resolved verdict the engine attaches to an available cartridge: which
-/// version/package the host should install (if any) and a human reason when
-/// it is not the latest-and-greatest.
+/// The resolved verdict a host attaches to an available cartridge: which
+/// version and build it installs (if any) and a human reason when it is not
+/// the latest.
 public struct CartridgeCompatibilityResolution: Hashable, Sendable {
     public let status: CompatStatus
     public let hostPlatform: String
-    /// Newest version that has a build for this host (`nil` when incompatible).
+    /// The fabric manifest version the host is built against, which the
+    /// resolved build records.
+    public let hostFabricManifestVersion: UInt32
+    /// Newest version that has an installable build for this host (`nil`
+    /// when incompatible).
     public let resolvedVersion: String?
-    /// Host-preferred installer package within `resolvedVersion` (`nil` when
-    /// incompatible).
-    public let resolvedPackage: CartridgeDistributionInfo?
+    /// That version's build for this host (`nil` when incompatible); its
+    /// `primaryPackage()` is what the host installs.
+    public let resolvedBuild: CartridgeBuild?
     /// Explanation, set whenever status is not `.compatible`.
     public let reason: String?
 }
@@ -348,64 +374,77 @@ public struct CartridgeInfo: Sendable {
         self.registryURL = registryURL
     }
 
-    /// Find this cartridge's build for `hostPlatform` within a given version,
-    /// if any. The host package within it is then chosen by
-    /// `CartridgeBuild.primaryPackage()`.
-    func buildForHost(version: String, hostPlatform: String) -> CartridgeBuild? {
-        versions[version]?.builds.first(where: { $0.platform == hostPlatform })
+    /// The build of `version` a host on `hostPlatform` at fabric manifest
+    /// `hostFabricManifestVersion` installs, if that version holds one: for
+    /// the platform, recorded at the host's manifest, with an installer
+    /// package.
+    func buildForHost(version: String, hostPlatform: String, hostFabricManifestVersion: UInt32) -> CartridgeBuild? {
+        versions[version]?.builds.first(where: {
+            $0.platform == hostPlatform && $0.fabricManifestVersion == hostFabricManifestVersion
+                && $0.primaryPackage() != nil
+        })
     }
 
-    /// Resolve which version/package this host should install, scanning
-    /// versions newest-first (`availableVersions` is the authoritative
-    /// newest-first ordering). The newest version with a usable host build
-    /// wins:
-    ///   * it IS the latest version → `.compatible`
+    /// Resolve which version and build a host installs: of the versions,
+    /// newest first (`availableVersions` is the authoritative newest-first
+    /// ordering), the newest holding a build for `hostPlatform`, recorded at
+    /// the host's own fabric manifest version, that carries an installer
+    /// package. A host admits a cartridge only at its own fabric manifest
+    /// version, so it never installs a build for another one. The decision is
+    /// the proved model's (`CapDAG.Registry.Install.resolve`):
+    ///   * the version found IS the latest → `.compatible`
     ///   * it is older than the latest → `.compatibleOutdated`
-    ///   * no version has a host build → `.incompatible`
+    ///   * none holds one → `.incompatible`, saying whether the platform has
+    ///     no installable build at all or only builds for other manifests,
+    ///     and naming those
     ///
-    /// "Latest" is `self.version` — not `availableVersions.first`. They must
-    /// agree; if they do not, the host build found at `self.version` still
-    /// classifies as `.compatible` while any other found version classifies
-    /// as `.compatibleOutdated`. We do not paper over a `self.version` with no
-    /// host build by silently calling another version latest.
-    public func resolveForHost(_ hostPlatform: String) -> CartridgeCompatibilityResolution {
+    /// "Latest" is `self.version`, not `availableVersions.first`. A build
+    /// that records no fabric manifest is read as built for 0, a version no
+    /// host is built against: validation refuses such a build in a manifest,
+    /// so it reaches no host.
+    public func resolveForHost(_ hostPlatform: String, hostFabricManifestVersion: UInt32) -> CartridgeCompatibilityResolution {
         let latest = version
-
-        for ver in availableVersions {
-            guard let build = buildForHost(version: ver, hostPlatform: hostPlatform) else {
-                continue
-            }
-            // primaryPackage() returns nil only when the build declares no
-            // packages or an empty list. That is a malformed registry build; skip it
-            // rather than resolve to a version the host cannot actually
-            // download, and keep scanning older versions for a usable one.
-            guard let pkg = build.primaryPackage() else {
-                continue
-            }
-            if ver == latest {
-                return CartridgeCompatibilityResolution(
-                    status: .compatible,
-                    hostPlatform: hostPlatform,
-                    resolvedVersion: ver,
-                    resolvedPackage: pkg,
-                    reason: nil
-                )
+        let listed: [CapDAGFormal.Listed] = availableVersions.compactMap { ver in
+            guard let data = versions[ver] else { return nil }
+            return CapDAGFormal.Listed(version: ver, builds: data.builds.map { build in
+                CapDAGFormal.Build(
+                    platform: build.platform,
+                    manifest: LungoNat(UInt64(build.fabricManifestVersion ?? 0)),
+                    installable: build.primaryPackage() != nil)
+            })
+        }
+        let choice: CapDAGFormal.Choice
+        do {
+            choice = try CapDAGFormal.resolve(latest, listed, hostPlatform, LungoNat(UInt64(hostFabricManifestVersion)))
+        } catch {
+            fatalError("bifaci: the model could not decide: \(error)")
+        }
+        func resolved(_ status: CompatStatus, _ chosen: String, _ reason: String?) -> CartridgeCompatibilityResolution {
+            guard let build = buildForHost(version: chosen, hostPlatform: hostPlatform,
+                                           hostFabricManifestVersion: hostFabricManifestVersion) else {
+                fatalError("BUG: the install model chose \(id) v\(chosen), which holds no installable \(hostPlatform) build for fabric manifest \(hostFabricManifestVersion)")
             }
             return CartridgeCompatibilityResolution(
-                status: .compatibleOutdated,
-                hostPlatform: hostPlatform,
-                resolvedVersion: ver,
-                resolvedPackage: pkg,
-                reason: "Latest \(latest) has no \(hostPlatform) build; newest compatible is \(ver)"
-            )
+                status: status, hostPlatform: hostPlatform,
+                hostFabricManifestVersion: hostFabricManifestVersion,
+                resolvedVersion: chosen, resolvedBuild: build, reason: reason)
         }
-
-        return CartridgeCompatibilityResolution(
-            status: .incompatible,
-            hostPlatform: hostPlatform,
-            resolvedVersion: nil,
-            resolvedPackage: nil,
-            reason: "No installable \(hostPlatform) build available in any version"
-        )
+        func nothing(_ reason: String) -> CartridgeCompatibilityResolution {
+            CartridgeCompatibilityResolution(
+                status: .incompatible, hostPlatform: hostPlatform,
+                hostFabricManifestVersion: hostFabricManifestVersion,
+                resolvedVersion: nil, resolvedBuild: nil, reason: reason)
+        }
+        switch choice {
+        case .current(let chosen):
+            return resolved(.compatible, chosen, nil)
+        case .outdated(let chosen):
+            return resolved(.compatibleOutdated, chosen,
+                            "Latest \(latest) has no \(hostPlatform) build for fabric manifest \(hostFabricManifestVersion); newest for it is \(chosen)")
+        case .noPlatform:
+            return nothing("No installable \(hostPlatform) build of \(id) in any version")
+        case .otherManifests(let manifests):
+            return nothing("No installable \(hostPlatform) build of \(id) for fabric manifest \(hostFabricManifestVersion); its builds are for manifest \(manifests.map { "\($0)" }.joined(separator: ", "))")
+        }
     }
 }
