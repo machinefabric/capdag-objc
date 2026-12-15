@@ -17,16 +17,20 @@ public struct StubFile: Sendable {
 /// One scaffoldable language.
 ///
 /// `entry` is the executable the host launches, placeholder-substituted like
-/// any other rendered path. `build` holds the commands that turn the sources
-/// into it — empty for interpreted languages, which have nothing to build.
+/// any other rendered path. `setupUnix` and `setupWindows` hold the commands
+/// run in the project before the build, on each platform: what installs the
+/// runtime a project imports, where the build does not. `build` holds the
+/// commands that turn the sources into the entry — empty for interpreted
+/// languages, which have nothing to build.
 public struct StubLanguage: Sendable {
     public let id: String
     public let display: String
     public let entry: String
+    public let setupUnix: [String]
+    public let setupWindows: [String]
     public let build: [String]
     public let runtimePackage: String
     public let runtimeRegistry: String
-    public let runtimeInstall: String
     public let files: [StubFile]
 }
 
@@ -34,7 +38,7 @@ public struct StubLanguage: Sendable {
 /// destination path and entry.
 public let stubPlaceholder = #"__CARTRIDGE_NAME__"#
 
-public let stubContractVersion = 1
+public let stubContractVersion = 2
 
 /// Every language `capdag dev new` can scaffold, in contract order.
 public let stubLanguages: [StubLanguage] = [
@@ -42,10 +46,11 @@ public let stubLanguages: [StubLanguage] = [
         id: #"python"#,
         display: #"Python"#,
         entry: #"cartridge.py"#,
+        setupUnix: [#"python3 -m venv .venv"#, #".venv/bin/python -m pip install capdag"#],
+        setupWindows: [#"python -m venv .venv"#, #".venv\Scripts\python -m pip install capdag"#],
         build: [],
         runtimePackage: #"capdag"#,
         runtimeRegistry: #"PyPI"#,
-        runtimeInstall: #"pip install capdag"#,
         files: [
             StubFile(
                 dest: #"cartridge.py"#,
@@ -224,7 +229,7 @@ def build_manifest() -> CapManifest:
 
     return CapManifest(
         name="__CARTRIDGE_NAME__",
-        version="1.257.2798",
+        version="1.259.2823",
         channel="nightly",          # 'nightly' or 'release'; nightly for dev.
         registry_url=None,           # None => dev cartridge (installed locally).
         description="Classify a piece of text as positive, neutral, or negative.",
@@ -255,8 +260,12 @@ stdin and emits `positive`, `neutral`, or `negative`.
 ## Develop
 
 ```bash
-# 1. Install capdag (the cartridge runtime) so `cartridge.py` can import it:
-pip install capdag
+# 1. Make the project's own venv, and install capdag (the cartridge runtime)
+#    in it, so `cartridge.py` can import it. On Windows:
+#    python -m venv .venv
+#    .venv\Scripts\python -m pip install capdag
+python3 -m venv .venv
+.venv/bin/python -m pip install capdag
 
 # 2. Install this cartridge under the local `dev` slug:
 capdag dev install
@@ -268,6 +277,10 @@ echo "I love this" | capdag run '[in -> __CARTRIDGE_NAME__ -> out]' -
 # 4. Edit the labels or the peer cap in cartridge.py, then re-run step 2:
 capdag dev install
 ```
+
+The venv is used without activating it. `capdag dev install` records its
+interpreter, and every capdag host starts the cartridge under it, from any
+shell and from the apps.
 
 ## It needs the host
 
@@ -307,10 +320,11 @@ cartridge.json
         id: #"rust"#,
         display: #"Rust"#,
         entry: #"target/release/__CARTRIDGE_NAME__"#,
+        setupUnix: [],
+        setupWindows: [],
         build: [#"cargo build --release --target-dir target"#],
         runtimePackage: #"capdag"#,
         runtimeRegistry: #"git tag"#,
-        runtimeInstall: #"cargo build (the dependency is declared in Cargo.toml)"#,
         files: [
             StubFile(
                 dest: #"src/main.rs"#,
@@ -531,7 +545,7 @@ async fn main() -> Result<()> {
                 contents: #"""
 [package]
 name = "__CARTRIDGE_NAME__"
-version = "1.257.2798"
+version = "1.259.2823"
 edition = "2021"
 
 [dependencies]
@@ -540,7 +554,7 @@ anyhow = "1.0"
 # which is unpublishable, and cargo requires a version requirement on every
 # dependency. The tag is stamped from capdag's own version.txt, so it tracks
 # what capdag's next release tags instead of drifting until someone notices.
-capdag = { git = "https://github.com/machinefabric/capdag-rs", tag = "v1.1199.77" }
+capdag = { git = "https://github.com/machinefabric/capdag-rs", tag = "v1.1210.225" }
 ciborium = "0.2"
 serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }
@@ -642,10 +656,11 @@ cartridge.json
         id: #"go"#,
         display: #"Go"#,
         entry: #"__CARTRIDGE_NAME__"#,
+        setupUnix: [],
+        setupWindows: [],
         build: [#"go mod tidy"#, #"go build -buildvcs=false -o __CARTRIDGE_NAME__ ."#],
         runtimePackage: #"github.com/machinefabric/capdag-go"#,
         runtimeRegistry: #"git tag"#,
-        runtimeInstall: #"go mod tidy"#,
         files: [
             StubFile(
                 dest: #"cartridge.go"#,
@@ -835,7 +850,7 @@ func buildManifest() *bifaci.CapManifest {
 
 	return capdag.NewCapManifest(
 		"__CARTRIDGE_NAME__",
-		"1.257.2798",
+		"1.259.2823",
 		"nightly", // 'nightly' or 'release'; nightly for dev.
 		nil,       // nil => dev cartridge (installed locally).
 		"Classify a piece of text as positive, neutral, or negative.",
@@ -873,7 +888,7 @@ go 1.21
 // always ahead of the newest tag -- asked for one no tag satisfies and
 // resolved whatever older one it could, so every fix to the mirror stayed
 // invisible to the stub suite until a release happened to catch up.
-require github.com/machinefabric/capdag-go v1.712.35
+require github.com/machinefabric/capdag-go v1.717.44
 
 """#,
                 executable: false
@@ -943,10 +958,11 @@ cartridge.json
         id: #"swift"#,
         display: #"Swift"#,
         entry: #".build/release/__CARTRIDGE_NAME__"#,
+        setupUnix: [],
+        setupWindows: [],
         build: [#"swift build -c release"#],
         runtimePackage: #"capdag-objc"#,
         runtimeRegistry: #"git tag"#,
-        runtimeInstall: #"swift build (the dependency is declared in Package.swift)"#,
         files: [
             StubFile(
                 dest: #"Sources/main.swift"#,
@@ -1115,7 +1131,7 @@ func buildManifest() -> Manifest {
 
     return Manifest(
         name: "__CARTRIDGE_NAME__",
-        version: "1.257.2798",
+        version: "1.259.2823",
         channel: "nightly",   // 'nightly' or 'release'; nightly for dev.
         registryURL: nil,     // nil => dev cartridge (installed locally).
         description: "Classify a piece of text as positive, neutral, or negative.",
@@ -1151,7 +1167,7 @@ let package = Package(
         .macOS(.v13)
     ],
     dependencies: [
-        .package(url: "https://github.com/machinefabric/capdag-objc.git", from: "1.790.28"),
+        .package(url: "https://github.com/machinefabric/capdag-objc.git", from: "1.797.49"),
         .package(url: "https://github.com/jowharshamshiri/ops-objc.git", from: "2.0.0"),
     ],
     targets: [
