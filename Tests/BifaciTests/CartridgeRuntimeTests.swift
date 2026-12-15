@@ -1408,6 +1408,14 @@ final class CborFilePathConversionTests: XCTestCase {
     #if os(macOS) || os(Linux)
     // TEST352: file permission denied error is clear (Unix-specific)
     func test352_file_permission_denied_clear_error() throws {
+        // Root reads a file whatever its mode, and only Linux lets one thread
+        // of a process give that up. This package builds for Apple's
+        // platforms, so as root a mode cannot deny this test's read and the
+        // test is refused rather than passed.
+        guard geteuid() != 0 else {
+            XCTFail("this test cannot mean anything as root: root reads a file whatever its mode; run the suite as an ordinary user")
+            return
+        }
         let tempDir = FileManager.default.temporaryDirectory
         let testFile = tempDir.appendingPathComponent("test352_noperm.txt")
         try Data("content".utf8).write(to: testFile)
@@ -1434,8 +1442,15 @@ final class CborFilePathConversionTests: XCTestCase {
 
         let cliArgs = [testFile.path]
         let rawPayload = try runtime.buildPayloadFromCli(cap: cap, cliArgs: cliArgs)
+        // The denial the system gives this read, which the runtime's error must carry.
+        var denial: Error?
+        XCTAssertThrowsError(try Data(contentsOf: testFile)) { denial = $0 }
+        XCTAssertEqual((denial as? CocoaError)?.code, .fileReadNoPermission, "The file's mode should deny its read: \(String(describing: denial))")
         XCTAssertThrowsError(try extractEffectivePayload(payload: rawPayload, contentType: "application/cbor", cap: cap, isCliMode: true)) { error in
             let err = error.localizedDescription
+            if let denial {
+                XCTAssertTrue(err.contains(denial.localizedDescription), "Error should be the read's permission denial (\(denial.localizedDescription)): \(err)")
+            }
             XCTAssertTrue(err.contains("test352_noperm.txt"), "Error should mention the file: \(err)")
         }
 
