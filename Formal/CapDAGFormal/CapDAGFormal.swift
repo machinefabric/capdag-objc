@@ -311,10 +311,12 @@ extension FrameType {
 public struct Reorder {
     public let expected: LungoNat
     public let held: [LungoNat]
+    public let waitingSince: LungoNat?
 
-    public init(expected: LungoNat, held: [LungoNat]) {
+    public init(expected: LungoNat, held: [LungoNat], waitingSince: LungoNat?) {
         self.expected = expected
         self.held = held
+        self.waitingSince = waitingSince
     }
 }
 
@@ -322,7 +324,7 @@ extension Reorder: Equatable {}
 
 extension Reorder {
     /// The layout fingerprint of Lean's CapDAG.Bifaci.Flow.Reorder.
-    public static var lungoFingerprint: String { "d1e8b655f24db5e8b2348d6d41084a5c454346eb0a81fcf11b671432e72291bf" }
+    public static var lungoFingerprint: String { "de9e2e8acd0a8a9b0dde1ab6744f24bc7af67669ccf1fd6df4a532589a4fa13c" }
 
     /// Describes CapDAG.Bifaci.Flow.Reorder for polymorphic functions.
     public static var lungoType: LungoType<Reorder> {
@@ -332,11 +334,12 @@ extension Reorder {
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.expected)
                 try Lungo.list(Lungo.nat).encode(&w, v.held)
+                try Lungo.option(Lungo.nat).encode(&w, v.waitingSince)
             },
             decode: { r in
                 let c = try r.u32()
                 guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Flow.Reorder") }
-                return Reorder(expected: try Lungo.nat.decode(&r), held: try Lungo.list(Lungo.nat).decode(&r))
+                return Reorder(expected: try Lungo.nat.decode(&r), held: try Lungo.list(Lungo.nat).decode(&r), waitingSince: try Lungo.option(Lungo.nat).decode(&r))
             })
     }
 }
@@ -353,13 +356,15 @@ public enum Accepted {
     case duplicate
     /// Lean's CapDAG.Bifaci.Flow.Accepted.overflow.
     case overflow
+    /// Lean's CapDAG.Bifaci.Flow.Accepted.expired.
+    case expired(missing: LungoNat)
 }
 
 extension Accepted: Equatable {}
 
 extension Accepted {
     /// The layout fingerprint of Lean's CapDAG.Bifaci.Flow.Accepted.
-    public static var lungoFingerprint: String { "a821d7a044f52a71dfd932fff60d2f3560ce5197658283853a56fb54aa96b69b" }
+    public static var lungoFingerprint: String { "b4b7a243491794fd45135d55adcec5e9be2299c38ba2a8111180272537b5dafd" }
 
     /// Describes CapDAG.Bifaci.Flow.Accepted for polymorphic functions.
     public static var lungoType: LungoType<Accepted> {
@@ -380,6 +385,9 @@ extension Accepted {
                     w.u32(3)
                 case .overflow:
                     w.u32(4)
+                case .expired(let missing):
+                    w.u32(5)
+                    try Lungo.nat.encode(&w, missing)
                 }
             },
             decode: { r in
@@ -389,6 +397,7 @@ extension Accepted {
                 case 2: return .stale
                 case 3: return .duplicate
                 case 4: return .overflow
+                case 5: return .expired(missing: try Lungo.nat.decode(&r))
                 case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Flow.Accepted")
                 }
             })
@@ -2139,16 +2148,38 @@ public func ofCode(_ a: LungoNat) throws -> FrameType? {
         returns: .value(Lungo.option(FrameType.lungoType)))
 }
 
-/// Lean's CapDAG.Bifaci.Flow.Reorder.accept : CapDAG.Bifaci.Flow.Reorder → Nat → Nat → CapDAG.Bifaci.Flow.Accepted
-public func accept(_ r_: Reorder, _ seq: LungoNat, _ limit: LungoNat) throws -> Accepted {
+/// Lean's CapDAG.Bifaci.Flow.Reorder.accept : CapDAG.Bifaci.Flow.Reorder → Nat → Nat → Nat → CapDAG.Bifaci.Flow.Accepted
+public func accept(_ r_: Reorder, _ seq: LungoNat, _ limit: LungoNat, _ now: LungoNat) throws -> Accepted {
     return try program.invoke(
         entry(capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_daccept), typeArgs: [],
         args: { w in
             try Reorder.lungoType.encode(&w, r_)
             try Lungo.nat.encode(&w, seq)
             try Lungo.nat.encode(&w, limit)
+            try Lungo.nat.encode(&w, now)
         },
         returns: .value(Accepted.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Flow.Reorder.due : CapDAG.Bifaci.Flow.Reorder → Option Nat
+public func due(_ r_: Reorder) throws -> LungoNat? {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_ddue), typeArgs: [],
+        args: { w in
+            try Reorder.lungoType.encode(&w, r_)
+        },
+        returns: .value(Lungo.option(Lungo.nat)))
+}
+
+/// Lean's CapDAG.Bifaci.Flow.Reorder.overdue : CapDAG.Bifaci.Flow.Reorder → Nat → Option Nat
+public func overdue(_ r_: Reorder, _ now: LungoNat) throws -> LungoNat? {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_doverdue), typeArgs: [],
+        args: { w in
+            try Reorder.lungoType.encode(&w, r_)
+            try Lungo.nat.encode(&w, now)
+        },
+        returns: .value(Lungo.option(Lungo.nat)))
 }
 
 /// Lean's CapDAG.Bifaci.Flow.Reorder.start : CapDAG.Bifaci.Flow.Reorder
@@ -2157,6 +2188,14 @@ public func reorderStart() throws -> Reorder {
         entry(capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_dstart), typeArgs: [],
         args: { _ in },
         returns: .value(Reorder.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Flow.gapDeadline : Nat
+public func gapDeadline() throws -> LungoNat {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dFlow_dgapDeadline), typeArgs: [],
+        args: { _ in },
+        returns: .value(Lungo.nat))
 }
 
 /// Lean's CapDAG.Bifaci.Hold.Held.initial : CapDAG.Bifaci.Hold.Held
@@ -4488,7 +4527,7 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Flow.Reorder.accept"
       ],
       "specifications": [],
-      "statement": "∀ {r r' : CapDAG.Bifaci.Flow.Reorder} {seq limit : Nat} {seqs : List Nat},\n  CapDAG.Bifaci.Flow.Ordered r →\n    r.accept seq limit = CapDAG.Bifaci.Flow.Accepted.deliver r' seqs →\n      seq = r.expected ∧\n        seqs = List.range' r.expected seqs.length ∧\n          seqs ≠ [] ∧\n            r'.expected = r.expected + seqs.length ∧\n              CapDAG.Bifaci.Flow.Ordered r' ∧ ∀ (n : Nat), n ∈ r.held → n ∈ seqs ∨ n ∈ r'.held",
+      "statement": "∀ {r r' : CapDAG.Bifaci.Flow.Reorder} {seq limit now : Nat} {seqs : List Nat},\n  CapDAG.Bifaci.Flow.Ordered r →\n    r.accept seq limit now = CapDAG.Bifaci.Flow.Accepted.deliver r' seqs →\n      seq = r.expected ∧\n        seqs = List.range' r.expected seqs.length ∧\n          seqs ≠ [] ∧\n            r'.expected = r.expected + seqs.length ∧\n              CapDAG.Bifaci.Flow.Ordered r' ∧\n                (∀ (n : Nat), n ∈ r.held → n ∈ seqs ∨ n ∈ r'.held) ∧\n                  (r'.waitingSince = if r'.held.isEmpty = true then none else some now) ∧ CapDAG.Bifaci.Flow.Timed r'",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -4499,17 +4538,144 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "c4f818715ab38ad55493efefa24aea4bbb31530dee8f6906258962eb8a6c8e0d",
+      "fingerprint": "57016f7ee4606fd457aa30813e35b9ad8a96ca08e7d4ee78fd06ae92a9abcdf1",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Flow.lean",
         "start": {
-          "line": 147,
+          "line": 257,
           "column": 1
         },
         "end": {
-          "line": 179,
-          "column": 93
+          "line": 274,
+          "column": 23
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.due_iff_held",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.Reorder.due"
+      ],
+      "specifications": [],
+      "statement": "∀ {r : CapDAG.Bifaci.Flow.Reorder}, CapDAG.Bifaci.Flow.Timed r → (r.due = none ↔ r.held = [])",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "71099a4ba6c8a17905374ace6228c4bd8767d0004572b2c8b17f7a8926c78f65",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 362,
+          "column": 1
+        },
+        "end": {
+          "line": 366,
+          "column": 66
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.expired_iff",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.Reorder.accept",
+        "CapDAG.Bifaci.Flow.Reorder.overdue"
+      ],
+      "specifications": [],
+      "statement": "∀ (r : CapDAG.Bifaci.Flow.Reorder) (seq limit now m : Nat),\n  r.accept seq limit now = CapDAG.Bifaci.Flow.Accepted.expired m ↔ r.overdue now = some m",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "d40cd7541ccf3c46654a2c09b31e8bc638f66a03cd2ead2269f89ad6bff8716e",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 320,
+          "column": 1
+        },
+        "end": {
+          "line": 328,
+          "column": 94
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.gapDeadline_pos",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.gapDeadline"
+      ],
+      "specifications": [],
+      "statement": "0 < CapDAG.Bifaci.Flow.gapDeadline",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "8e42a8ab6edc03945cba834dfb9822b34a0ab177826962842fac345c22fe3600",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 315,
+          "column": 1
+        },
+        "end": {
+          "line": 318,
+          "column": 55
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.gap_has_deadline",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.Reorder.due",
+        "CapDAG.Bifaci.Flow.Reorder.overdue",
+        "CapDAG.Bifaci.Flow.Reorder.accept"
+      ],
+      "specifications": [],
+      "statement": "∀ {r : CapDAG.Bifaci.Flow.Reorder},\n  CapDAG.Bifaci.Flow.Timed r →\n    r.held ≠ [] →\n      ∃ due,\n        r.due = some due ∧\n          ∀ (now : Nat),\n            due ≤ now →\n              r.overdue now = some r.expected ∧\n                ∀ (seq limit : Nat), r.accept seq limit now = CapDAG.Bifaci.Flow.Accepted.expired r.expected",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "b8b6bd66d72be06f1c3f25eb7099ab1b1bc9f76d7e061b649e8a15722acfc255",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 368,
+          "column": 1
+        },
+        "end": {
+          "line": 381,
+          "column": 79
         }
       }
     },
@@ -4520,10 +4686,11 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Flow.Reorder.accept"
       ],
       "specifications": [],
-      "statement": "∀ {r r' : CapDAG.Bifaci.Flow.Reorder} {seq limit : Nat},\n  CapDAG.Bifaci.Flow.Ordered r → r.accept seq limit = CapDAG.Bifaci.Flow.Accepted.hold r' → r'.held.length ≤ limit",
+      "statement": "∀ {r r' : CapDAG.Bifaci.Flow.Reorder} {seq limit now : Nat},\n  CapDAG.Bifaci.Flow.Ordered r → r.accept seq limit now = CapDAG.Bifaci.Flow.Accepted.hold r' → r'.held.length ≤ limit",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
+          "Classical.choice",
           "Quot.sound",
           "propext"
         ],
@@ -4531,17 +4698,51 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "13675b5d03834a04903a8d5514ed0710882abf8c9ba6e3997e3f7a215469590d",
+      "fingerprint": "f33ee3b261f5d456affa1ca81b7386d11134e91d1dd17fee2da9b52c352ea2bb",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Flow.lean",
         "start": {
-          "line": 211,
+          "line": 293,
           "column": 1
         },
         "end": {
-          "line": 215,
-          "column": 68
+          "line": 297,
+          "column": 71
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.hold_keeps_deadline",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.Reorder.accept",
+        "CapDAG.Bifaci.Flow.Reorder.due"
+      ],
+      "specifications": [],
+      "statement": "∀ {r r' : CapDAG.Bifaci.Flow.Reorder} {seq limit now : Nat},\n  CapDAG.Bifaci.Flow.Ordered r →\n    CapDAG.Bifaci.Flow.Timed r →\n      r.accept seq limit now = CapDAG.Bifaci.Flow.Accepted.hold r' →\n        r'.due = if r.held = [] then some (now + CapDAG.Bifaci.Flow.gapDeadline) else r.due",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "9eacbed1594e21b1516e1cd4ffc824f8cfdb5e065735a6e7914a2bd39da0cf33",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 299,
+          "column": 1
+        },
+        "end": {
+          "line": 311,
+          "column": 56
         }
       }
     },
@@ -4552,10 +4753,11 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Flow.Reorder.accept"
       ],
       "specifications": [],
-      "statement": "∀ {r r' : CapDAG.Bifaci.Flow.Reorder} {seq limit : Nat},\n  CapDAG.Bifaci.Flow.Ordered r →\n    r.accept seq limit = CapDAG.Bifaci.Flow.Accepted.hold r' →\n      r'.expected = r.expected ∧\n        CapDAG.Bifaci.Flow.Ordered r' ∧\n          r.expected < seq ∧\n            (∀ (n : Nat), n ∈ r'.held ↔ n = seq ∨ n ∈ r.held) ∧\n              r'.held.length = r.held.length + 1 ∧ r.held.length < limit",
+      "statement": "∀ {r r' : CapDAG.Bifaci.Flow.Reorder} {seq limit now : Nat},\n  CapDAG.Bifaci.Flow.Ordered r →\n    r.accept seq limit now = CapDAG.Bifaci.Flow.Accepted.hold r' →\n      r'.expected = r.expected ∧\n        CapDAG.Bifaci.Flow.Ordered r' ∧\n          r.expected < seq ∧\n            (∀ (n : Nat), n ∈ r'.held ↔ n = seq ∨ n ∈ r.held) ∧\n              r'.held.length = r.held.length + 1 ∧\n                r.held.length < limit ∧ r'.waitingSince = some (r.waitingSince.getD now) ∧ CapDAG.Bifaci.Flow.Timed r'",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
+          "Classical.choice",
           "Quot.sound",
           "propext"
         ],
@@ -4563,17 +4765,49 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "aa4632a601f7d7c93b6f0168f8db58cfc9bef3c553ee3176cac8c209ce4e2b5b",
+      "fingerprint": "855fe38f84a8d9280df948709a7287f969d40ecef471ea8e4318addfd6ed165d",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Flow.lean",
         "start": {
-          "line": 181,
+          "line": 276,
           "column": 1
         },
         "end": {
-          "line": 209,
-          "column": 30
+          "line": 291,
+          "column": 50
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.not_overdue_before",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.Reorder.due",
+        "CapDAG.Bifaci.Flow.Reorder.overdue"
+      ],
+      "specifications": [],
+      "statement": "∀ {r : CapDAG.Bifaci.Flow.Reorder} {due now : Nat}, r.due = some due → now < due → r.overdue now = none",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "b44644102c1d060b5df083009617bcff19bd1a2e6a43f1b0e34d1f455cc5678a",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 356,
+          "column": 1
+        },
+        "end": {
+          "line": 360,
+          "column": 46
         }
       }
     },
@@ -4625,28 +4859,60 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "73519436a36d13f41170ee35397e571fed71f8a54a5628edaadd1455120bf5c8",
+      "fingerprint": "2866b5904c41b6ec34c33b1d346f978b59e39f63f76eb344db85619a84aec716",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Flow.lean",
         "start": {
-          "line": 129,
+          "line": 132,
           "column": 1
         },
         "end": {
-          "line": 130,
+          "line": 133,
           "column": 82
         }
       }
     },
     {
-      "name": "CapDAG.Bifaci.Flow.stale_iff",
+      "name": "CapDAG.Bifaci.Flow.overdue_iff_due",
       "relation": "lungo.law",
       "subjects": [
-        "CapDAG.Bifaci.Flow.Reorder.accept"
+        "CapDAG.Bifaci.Flow.Reorder.due",
+        "CapDAG.Bifaci.Flow.Reorder.overdue"
       ],
       "specifications": [],
-      "statement": "∀ (r : CapDAG.Bifaci.Flow.Reorder) (seq limit : Nat),\n  r.accept seq limit = CapDAG.Bifaci.Flow.Accepted.stale ↔ seq < r.expected",
+      "statement": "∀ {r : CapDAG.Bifaci.Flow.Reorder} {due now : Nat}, r.due = some due → (r.overdue now = some r.expected ↔ due ≤ now)",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "4ccf85a460c33b6791743b6ea458a9a74fc987270f8a5cea2e58e5055cf3e859",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 349,
+          "column": 1
+        },
+        "end": {
+          "line": 354,
+          "column": 72
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.overdue_names_the_gap",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.Reorder.overdue"
+      ],
+      "specifications": [],
+      "statement": "∀ {r : CapDAG.Bifaci.Flow.Reorder} {now m : Nat},\n  CapDAG.Bifaci.Flow.Ordered r →\n    CapDAG.Bifaci.Flow.Timed r → r.overdue now = some m → m = r.expected ∧ r.held ≠ [] ∧ ¬m ∈ r.held",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -4657,17 +4923,49 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "fd605e270a6480e6f445023248988558e4ce1c44b0d9feee92f99d4b85277abc",
+      "fingerprint": "440bf50af3e19a5cfe028d895f3c75274d01aaa9052ea2845146bd680ccb7a1f",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Flow.lean",
         "start": {
-          "line": 132,
+          "line": 330,
           "column": 1
         },
         "end": {
-          "line": 145,
-          "column": 80
+          "line": 347,
+          "column": 23
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.stale_iff",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.Reorder.accept"
+      ],
+      "specifications": [],
+      "statement": "∀ {r : CapDAG.Bifaci.Flow.Reorder} {now : Nat} (seq limit : Nat),\n  r.overdue now = none → (r.accept seq limit now = CapDAG.Bifaci.Flow.Accepted.stale ↔ seq < r.expected)",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "a7532453dd63211effef0932f2e89b7eddeafafaee0f2605e7d9ccc0ec2e722e",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 250,
+          "column": 1
+        },
+        "end": {
+          "line": 255,
+          "column": 69
         }
       }
     },
@@ -4700,6 +4998,37 @@ public let assuranceJSON = #"""
         "end": {
           "line": 25,
           "column": 64
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.timed_start",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Flow.Reorder.start"
+      ],
+      "specifications": [],
+      "statement": "CapDAG.Bifaci.Flow.Timed CapDAG.Bifaci.Flow.Reorder.start",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "10ebdc62f41187515b330c8adc4da9c9097af30865501442c7ee8338a0a3f076",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Flow.lean",
+        "start": {
+          "line": 135,
+          "column": 1
+        },
+        "end": {
+          "line": 136,
+          "column": 76
         }
       }
     },
@@ -10246,11 +10575,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Flow.lean",
         "start": {
-          "line": 38,
+          "line": 43,
           "column": 1
         },
         "end": {
-          "line": 54,
+          "line": 59,
           "column": 18
         }
       }
@@ -10279,11 +10608,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Flow.lean",
         "start": {
-          "line": 75,
+          "line": 80,
           "column": 1
         },
         "end": {
-          "line": 79,
+          "line": 84,
           "column": 14
         }
       }
@@ -10311,11 +10640,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Flow.lean",
         "start": {
-          "line": 81,
+          "line": 86,
           "column": 1
         },
         "end": {
-          "line": 84,
+          "line": 89,
           "column": 15
         }
       }
@@ -10344,11 +10673,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Flow.lean",
         "start": {
-          "line": 56,
+          "line": 61,
           "column": 1
         },
         "end": {
-          "line": 73,
+          "line": 78,
           "column": 14
         }
       }
@@ -10371,7 +10700,10 @@ public let assuranceJSON = #"""
       },
       "claims": [
         "CapDAG.Bifaci.Flow.deliver_is_the_next_run",
+        "CapDAG.Bifaci.Flow.expired_iff",
+        "CapDAG.Bifaci.Flow.gap_has_deadline",
         "CapDAG.Bifaci.Flow.held_within_limit",
+        "CapDAG.Bifaci.Flow.hold_keeps_deadline",
         "CapDAG.Bifaci.Flow.hold_keeps_order",
         "CapDAG.Bifaci.Flow.stale_iff"
       ],
@@ -10382,12 +10714,85 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Flow.lean",
         "start": {
-          "line": 127,
+          "line": 172,
           "column": 1
         },
         "end": {
-          "line": 135,
-          "column": 59
+          "line": 178,
+          "column": 35
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.Reorder.due",
+      "module": "CapDAG.Bifaci.Flow",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Flow.due_iff_held",
+        "CapDAG.Bifaci.Flow.gap_has_deadline",
+        "CapDAG.Bifaci.Flow.hold_keeps_deadline",
+        "CapDAG.Bifaci.Flow.not_overdue_before",
+        "CapDAG.Bifaci.Flow.overdue_iff_due"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Flow.lean",
+        "start": {
+          "line": 113,
+          "column": 1
+        },
+        "end": {
+          "line": 116,
+          "column": 83
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.Reorder.overdue",
+      "module": "CapDAG.Bifaci.Flow",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_le"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Flow.expired_iff",
+        "CapDAG.Bifaci.Flow.gap_has_deadline",
+        "CapDAG.Bifaci.Flow.not_overdue_before",
+        "CapDAG.Bifaci.Flow.overdue_iff_due",
+        "CapDAG.Bifaci.Flow.overdue_names_the_gap"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Flow.lean",
+        "start": {
+          "line": 118,
+          "column": 1
+        },
+        "end": {
+          "line": 125,
+          "column": 17
         }
       }
     },
@@ -10403,7 +10808,8 @@ public let assuranceJSON = #"""
         "extern_dependencies": []
       },
       "claims": [
-        "CapDAG.Bifaci.Flow.ordered_start"
+        "CapDAG.Bifaci.Flow.ordered_start",
+        "CapDAG.Bifaci.Flow.timed_start"
       ],
       "assumptions": [],
       "facilities": [],
@@ -10412,12 +10818,42 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Flow.lean",
         "start": {
-          "line": 95,
+          "line": 110,
           "column": 1
         },
         "end": {
-          "line": 96,
-          "column": 39
+          "line": 111,
+          "column": 45
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Flow.gapDeadline",
+      "module": "CapDAG.Bifaci.Flow",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Bifaci.Flow.gapDeadline_pos"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Flow.lean",
+        "start": {
+          "line": 93,
+          "column": 1
+        },
+        "end": {
+          "line": 98,
+          "column": 31
         }
       }
     },

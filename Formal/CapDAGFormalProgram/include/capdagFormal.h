@@ -125,18 +125,20 @@ lungo_value *capdagFormal_frame_type_close_stream(void);
 lungo_value *capdagFormal_frame_type_policy(void);
 
 /* CapDAG.Bifaci.Flow.Reorder */
-#define CAPDAGFORMAL_REORDER_FINGERPRINT "d1e8b655f24db5e8b2348d6d41084a5c454346eb0a81fcf11b671432e72291bf"
+#define CAPDAGFORMAL_REORDER_FINGERPRINT "de9e2e8acd0a8a9b0dde1ab6744f24bc7af67669ccf1fd6df4a532589a4fa13c"
 lungo_type *capdagFormal_reorder_type(void);
 #define CAPDAGFORMAL_REORDER_MK 0
 /* CapDAG.Bifaci.Flow.Reorder.mk; takes ownership of the fields. */
-lungo_value *capdagFormal_reorder_mk(lungo_value *expected, lungo_value *held);
+lungo_value *capdagFormal_reorder_mk(lungo_value *expected, lungo_value *held, lungo_value *waiting_since);
 /* Field expected of CapDAG.Bifaci.Flow.Reorder.mk (borrowed). */
 const lungo_value *capdagFormal_reorder_expected(const lungo_value *v);
 /* Field held of CapDAG.Bifaci.Flow.Reorder.mk (borrowed). */
 const lungo_value *capdagFormal_reorder_held(const lungo_value *v);
+/* Field waitingSince of CapDAG.Bifaci.Flow.Reorder.mk (borrowed). */
+const lungo_value *capdagFormal_reorder_waiting_since(const lungo_value *v);
 
 /* CapDAG.Bifaci.Flow.Accepted */
-#define CAPDAGFORMAL_ACCEPTED_FINGERPRINT "a821d7a044f52a71dfd932fff60d2f3560ce5197658283853a56fb54aa96b69b"
+#define CAPDAGFORMAL_ACCEPTED_FINGERPRINT "b4b7a243491794fd45135d55adcec5e9be2299c38ba2a8111180272537b5dafd"
 lungo_type *capdagFormal_accepted_type(void);
 #define CAPDAGFORMAL_ACCEPTED_DELIVER 0
 /* CapDAG.Bifaci.Flow.Accepted.deliver; takes ownership of the fields. */
@@ -159,6 +161,11 @@ lungo_value *capdagFormal_accepted_duplicate(void);
 #define CAPDAGFORMAL_ACCEPTED_OVERFLOW 4
 /* CapDAG.Bifaci.Flow.Accepted.overflow; takes ownership of the fields. */
 lungo_value *capdagFormal_accepted_overflow(void);
+#define CAPDAGFORMAL_ACCEPTED_EXPIRED 5
+/* CapDAG.Bifaci.Flow.Accepted.expired; takes ownership of the fields. */
+lungo_value *capdagFormal_accepted_expired(lungo_value *missing);
+/* Field missing of CapDAG.Bifaci.Flow.Accepted.expired (borrowed). */
+const lungo_value *capdagFormal_accepted_expired_missing(const lungo_value *v);
 
 /* CapDAG.Bifaci.Hold.Held */
 #define CAPDAGFORMAL_HELD_FINGERPRINT "740012ff4bb49611134fbb1709eb87edba3a63583ea4aec7393a195de8c139ef"
@@ -820,13 +827,25 @@ int32_t capdagFormal_is_terminal(const lungo_value *a, lungo_value **result, lun
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_of_code(const lungo_value *a, lungo_value **result, lungo_error **error);
 
-/* CapDAG.Bifaci.Flow.Reorder.accept : CapDAG.Bifaci.Flow.Reorder → Nat → Nat → CapDAG.Bifaci.Flow.Accepted */
+/* CapDAG.Bifaci.Flow.Reorder.accept : CapDAG.Bifaci.Flow.Reorder → Nat → Nat → Nat → CapDAG.Bifaci.Flow.Accepted */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
-int32_t capdagFormal_accept(const lungo_value *r, const lungo_value *seq, const lungo_value *limit, lungo_value **result, lungo_error **error);
+int32_t capdagFormal_accept(const lungo_value *r, const lungo_value *seq, const lungo_value *limit, const lungo_value *now, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Flow.Reorder.due : CapDAG.Bifaci.Flow.Reorder → Option Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_due(const lungo_value *r, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Flow.Reorder.overdue : CapDAG.Bifaci.Flow.Reorder → Nat → Option Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_overdue(const lungo_value *r, const lungo_value *now, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Bifaci.Flow.Reorder.start : CapDAG.Bifaci.Flow.Reorder */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_reorder_start(lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Flow.gapDeadline : Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_gap_deadline(lungo_value **result, lungo_error **error);
 
 /* CapDAG.Bifaci.Hold.Held.initial : CapDAG.Bifaci.Hold.Held */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

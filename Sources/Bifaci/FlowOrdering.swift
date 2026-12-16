@@ -62,9 +62,17 @@ public final class SeqAssigner: @unchecked Sendable {
 
 // MARK: - ReorderBuffer
 
+/// How long, in nanoseconds, a flow waits for a missing frame while frames
+/// behind it are held, as the model states it (`gapDeadline`, 30 seconds). A
+/// flow held past it ends with a protocol error naming the flow and the
+/// missing seq.
+public func reorderGapDeadlineNanos() -> UInt64 {
+    ProtocolModel.gapDeadlineMillis() * 1_000_000
+}
+
 /// Per-flow state for the reorder buffer: the model's picture of the flow —
-/// the number expected next and the numbers held — and the held frames
-/// themselves.
+/// the number expected next, the numbers held, and when it began waiting for
+/// the one expected — and the held frames themselves.
 private class FlowState {
     var order = ProtocolModel.reorderStart()
     var buffer: [UInt64: Frame] = [:]
@@ -75,25 +83,57 @@ private class FlowState {
 /// and buffers out-of-order frames until gaps are filled.
 ///
 /// What an arriving frame does — delivered with those it releases, held, or
-/// refused — is the proved model's decision (`formal/CapDAG/Bifaci/Flow.lean`):
-/// frames are handed on in the order they were written, and none is lost.
+/// refused — and when a gap has been held too long is the proved model's
+/// decision (`formal/CapDAG/Bifaci/Flow.lean`): frames are handed on in the
+/// order they were written, none is lost, and no gap is held forever. This
+/// keeps the frames and reads the clock: times are monotonic nanoseconds
+/// (`DispatchTime.now().uptimeNanoseconds`), read by the model as whole
+/// milliseconds since the buffer's origin.
 ///
 /// Protocol errors:
 /// - Stale/duplicate seq (frame.seq < expected_seq)
 /// - Buffer overflow (buffered frames exceed max_buffer_per_flow)
+/// - A gap held past the deadline (`reorderGapDeadlineNanos()`): found when a
+///   frame arrives, or when the owner calls `expire` at the time `nextDue()`
+///   names because nothing arrived
 public final class ReorderBuffer: @unchecked Sendable {
     private var flows: [FlowKey: FlowState] = [:]
     private let maxBufferPerFlow: Int
+    private let originNanos: UInt64
     private let lock = NSLock()
 
-    public init(maxBufferPerFlow: Int) {
+    /// A buffer holding at most `maxBufferPerFlow` frames per flow, whose
+    /// clock starts at `originNanos`.
+    public init(maxBufferPerFlow: Int, originNanos: UInt64) {
         self.maxBufferPerFlow = maxBufferPerFlow
+        self.originNanos = originNanos
     }
 
-    /// Accept a frame into the reorder buffer.
+    /// `nowNanos` on the model's clock: whole milliseconds since the origin.
+    private func clock(_ nowNanos: UInt64) -> UInt64 {
+        nowNanos > originNanos ? (nowNanos - originNanos) / 1_000_000 : 0
+    }
+
+    /// The flow's key as an error names it.
+    private static func describe(_ key: FlowKey) -> String {
+        if let xid = key.xid {
+            return "rid=\(key.rid) xid=\(xid)"
+        }
+        return "rid=\(key.rid)"
+    }
+
+    /// The protocol error for a flow held past its deadline.
+    private static func expired(_ key: FlowKey, _ state: FlowState, missing: UInt64) -> FrameError {
+        FrameError.protocolError(
+            "Reorder gap past its deadline: flow \(describe(key)) is missing seq \(missing) " +
+            "after waiting \(ProtocolModel.gapDeadlineMillis()) ms with \(state.buffer.count) frames held behind it"
+        )
+    }
+
+    /// Accept a frame arriving at `nowNanos` into the reorder buffer.
     /// Returns an array of frames ready for delivery (in seq order).
     /// Non-flow frames bypass reordering and are returned immediately.
-    public func accept(_ frame: Frame) throws -> [Frame] {
+    public func accept(_ frame: Frame, nowNanos: UInt64) throws -> [Frame] {
         // Non-flow frames bypass reordering
         if !frame.isFlowFrame() {
             return [frame]
@@ -109,7 +149,7 @@ public final class ReorderBuffer: @unchecked Sendable {
         }
 
         let expected = ProtocolModel.expected(state.order)
-        switch ProtocolModel.accept(state.order, seq: frame.seq, limit: maxBufferPerFlow) {
+        switch ProtocolModel.accept(state.order, seq: frame.seq, limit: maxBufferPerFlow, now: clock(nowNanos)) {
         case .deliver(let order, let seqs):
             // In order: this frame, then every held frame it releases.
             state.buffer[frame.seq] = frame
@@ -143,6 +183,35 @@ public final class ReorderBuffer: @unchecked Sendable {
             throw FrameError.protocolError(
                 "Stale/duplicate seq: expected >= \(expected) but got \(frame.seq)"
             )
+
+        case .expired(let missing):
+            throw ReorderBuffer.expired(key, state, missing: missing)
+        }
+    }
+
+    /// The earliest time (monotonic nanoseconds) a flow's wait for a missing
+    /// frame runs out, or nil if no flow is waiting: the owner calls `expire`
+    /// then if no frame has arrived to find it first.
+    public func nextDue() -> UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return flows.values
+            .compactMap { ProtocolModel.due($0.order) }
+            .map { originNanos + $0 * 1_000_000 }
+            .min()
+    }
+
+    /// Look at every flow at `nowNanos`, with nothing arriving: a flow whose
+    /// wait for a missing frame has run out is a protocol error naming the
+    /// flow and the seq it is missing.
+    public func expire(nowNanos: UInt64) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = clock(nowNanos)
+        for (key, state) in flows {
+            if let missing = ProtocolModel.overdue(state.order, now: now) {
+                throw ReorderBuffer.expired(key, state, missing: missing)
+            }
         }
     }
 
