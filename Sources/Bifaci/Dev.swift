@@ -109,6 +109,18 @@ public func stubLanguage(_ selector: String) -> StubLanguage? {
     stubLanguages.first { $0.id == selector }
 }
 
+/// The commands a project of `language` runs before its build on this
+/// platform: what installs the runtime the project imports where the build
+/// does not (a Python project's venv, and capdag in it). `capdag dev new`
+/// prints them first among its next steps.
+public func stubSetup(_ language: StubLanguage) -> [String] {
+    #if os(Windows)
+    return language.setupWindows
+    #else
+    return language.setupUnix
+    #endif
+}
+
 /// Substitute the project name into a stub's text.
 ///
 /// The placeholder appears in file CONTENTS, in destination PATHS, and in the

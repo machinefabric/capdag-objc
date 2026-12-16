@@ -102,8 +102,15 @@ func devNew(_ args: [String], json: Bool) throws {
     }
     // No default language: a default would make one command mean different
     // projects as the stub set grows.
-    guard let lang, let language = stubLanguageList().first(where: { $0.id == lang }) else {
-        throw usage("'\(lang ?? "")' is not a language capdag scaffolds", hint: "languages: \(languageIds())")
+    guard let lang else {
+        let ids = stubLanguageList().map { $0.id }
+        throw usage(
+            "dev new needs the language to write \(path) in: --lang <LANGUAGE> [possible values: \(ids.joined(separator: ", "))]",
+            hint: "capdag dev new \(path) --lang \(ids[0])"
+        )
+    }
+    guard let language = stubLanguage(lang) else {
+        throw usage("'\(lang)' is not a language capdag scaffolds", hint: "languages: \(languageIds())")
     }
     let name = (path as NSString).lastPathComponent
     let parent = (path as NSString).deletingLastPathComponent
@@ -120,11 +127,11 @@ func devNew(_ args: [String], json: Bool) throws {
     say("Made the \(language.display) cartridge '\(name)' at \(projectDir)")
     say("Next:")
     say("  cd \(projectDir)")
-    for step in language.build {
+    for step in stubSetup(language) + language.build {
         say("  " + step.replacingOccurrences(of: stubPlaceholder, with: name))
     }
     say("  capdag dev install")
-    say("  echo \"I love this\" | capdag run \(name)")
+    say("  echo \"I love this\" | capdag run '[in -> \(name) -> out]' -")
     print(projectDir)
 }
 
