@@ -288,16 +288,37 @@ enum ProtocolModel {
         case stale
         case duplicate
         case overflow
+        /// The flow waited for this number past the deadline: it is over.
+        case expired(missing: UInt64)
     }
 
-    static func accept(_ order: Reorder, seq: UInt64, limit: Int) -> Arrived {
-        switch decided({ try CapDAGFormal.accept(order, LungoNat(seq), LungoNat(UInt64(limit))) }) {
+    /// How long a flow waits for a missing frame while frames behind it are
+    /// held, in milliseconds (`gapDeadline`).
+    static func gapDeadlineMillis() -> UInt64 {
+        count(decided { try CapDAGFormal.gapDeadline() })
+    }
+
+    /// `now` is milliseconds on the buffer's clock.
+    static func accept(_ order: Reorder, seq: UInt64, limit: Int, now: UInt64) -> Arrived {
+        switch decided({ try CapDAGFormal.accept(order, LungoNat(seq), LungoNat(UInt64(limit)), LungoNat(now)) }) {
         case .deliver(let flow, let seqs): return .deliver(flow, seqs: seqs.map(count))
         case .hold(let flow): return .hold(flow)
         case .stale: return .stale
         case .duplicate: return .duplicate
         case .overflow: return .overflow
+        case .expired(let missing): return .expired(missing: count(missing))
         }
+    }
+
+    /// When the flow's wait for its missing frame runs out, in milliseconds on
+    /// the buffer's clock; nil when it holds nothing.
+    static func due(_ order: Reorder) -> UInt64? {
+        decided { try CapDAGFormal.due(order) }.map(count)
+    }
+
+    /// The number the flow has waited for past the deadline at `now`, if any.
+    static func overdue(_ order: Reorder, now: UInt64) -> UInt64? {
+        decided { try CapDAGFormal.overdue(order, LungoNat(now)) }.map(count)
     }
 
     /// The first thing wrong with a flow's frames, in order; nil when they
