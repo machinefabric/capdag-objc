@@ -2399,4 +2399,23 @@ static NSString* testUrn(NSString *tags) {
     XCTAssertEqual([CSCapUrn selectFromCandidates:caps forRequest:request], 1u);
 }
 
+// TEST7460: every capdag library reads the standard cap URNs capdag-go
+// writes: each one its fixture holds parses as a cap URN
+- (void)test7460_everyLibraryReadsTheStandardCapUrnsGoWrites {
+    NSString *path = [NSString stringWithUTF8String:__FILE__];
+    path = [[[path stringByDeletingLastPathComponent] stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent:@"Fixtures/standard_caps/go.json"];
+    NSData *raw = [NSData dataWithContentsOfFile:path];
+    XCTAssertNotNil(raw, @"the fixture is at %@", path);
+    NSError *error = nil;
+    NSDictionary<NSString *, NSString *> *held = [NSJSONSerialization JSONObjectWithData:raw options:0 error:&error];
+    XCTAssertNotNil(held, @"the fixture is JSON: %@", error);
+    XCTAssertGreaterThan(held.count, 0u, @"the fixture holds the standard caps capdag-go writes");
+    for (NSString *name in held) {
+        NSError *parseError = nil;
+        CSCapUrn *parsed = [CSCapUrn fromString:held[name] error:&parseError];
+        XCTAssertNotNil(parsed, @"the standard cap %@ parses: %@: %@", name, held[name], parseError);
+    }
+}
+
 @end
