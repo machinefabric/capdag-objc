@@ -269,7 +269,7 @@ private final class MasterConnection: @unchecked Sendable {
         self.hostProtocolStats = hostProtocolStats
         self.healthy = healthy
         self.lastError = lastError
-        self.reorderBuffer = ReorderBuffer(maxBufferPerFlow: limits.maxReorderBuffer)
+        self.reorderBuffer = ReorderBuffer(maxBufferPerFlow: limits.maxReorderBuffer, originNanos: relayNowNanos())
     }
 }
 
@@ -788,6 +788,11 @@ public final class RelaySwitch: @unchecked Sendable {
             if isShutdown { return }
 
             do {
+                // A gap this master leaves unfilled past its deadline ends
+                // the master when the deadline comes, though nothing more
+                // arrives.
+                guard let waiting = reorderBuffer(masterIdx: masterIdx) else { return }
+                try awaitFrameOrOverdueGap(mutableReader, waiting)
                 guard let frame = try mutableReader.read() else {
                     enqueueFrame(masterIdx: masterIdx, frame: nil, error: nil)
                     return
@@ -829,14 +834,9 @@ public final class RelaySwitch: @unchecked Sendable {
                 }
 
                 // Pass through reorder buffer
-                lock.lock()
-                let shutdownDuringReorder = isShutdown
-                let reorderBuffer = shutdownDuringReorder ? nil : masters[masterIdx].reorderBuffer
-                lock.unlock()
+                guard let buffer = reorderBuffer(masterIdx: masterIdx) else { return }
 
-                guard let buffer = reorderBuffer else { return }
-
-                let readyFrames = try buffer.accept(frame)
+                let readyFrames = try buffer.accept(frame, nowNanos: relayNowNanos())
 
                 for readyFrame in readyFrames {
                     if readyFrame.frameType.isTerminal {
@@ -872,6 +872,13 @@ public final class RelaySwitch: @unchecked Sendable {
                 return
             }
         }
+    }
+
+    /// The master's reorder buffer, or nil once the switch is shut down.
+    private func reorderBuffer(masterIdx: Int) -> ReorderBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+        return isShutdown ? nil : masters[masterIdx].reorderBuffer
     }
 
     private func enqueueFrame(masterIdx: Int, frame: Frame?, error: Error?) {
@@ -1142,7 +1149,7 @@ public final class RelaySwitch: @unchecked Sendable {
             // new reader thread is wired in below.
             slot.socketWriter = socketWriter
             slot.seqAssigner = seqAssigner
-            slot.reorderBuffer = ReorderBuffer(maxBufferPerFlow: masterLimits.maxReorderBuffer)
+            slot.reorderBuffer = ReorderBuffer(maxBufferPerFlow: masterLimits.maxReorderBuffer, originNanos: relayNowNanos())
             slot.manifest = capsPayload
             slot.limits = masterLimits
             slot.caps = caps

@@ -248,12 +248,12 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(chunk2.seq, 1, "flow seq must be contiguous across a Credit")
 
         // ReorderBuffer returns Credit immediately even while the flow is gapped
-        let buffer = ReorderBuffer(maxBufferPerFlow: 8)
+        let buffer = ReorderBuffer(maxBufferPerFlow: 8, originNanos: fixedNowNanos)
         var gapped = Frame.chunk(reqId: rid, streamId: "s1", seq: 5, payload: Data([3]), chunkIndex: 5, checksum: 1)
         gapped.seq = 5
-        XCTAssertTrue(try buffer.accept(gapped).isEmpty, "out-of-order flow frame must be buffered")
+        XCTAssertTrue(try buffer.accept(gapped, nowNanos: fixedNowNanos).isEmpty, "out-of-order flow frame must be buffered")
         let creditFrame = Frame.credit(targetRid: rid, streamId: "s1", credits: 4, direction: .response)
-        let delivered = try buffer.accept(creditFrame)
+        let delivered = try buffer.accept(creditFrame, nowNanos: fixedNowNanos)
         XCTAssertEqual(delivered.count, 1, "Credit must bypass the reorder buffer and deliver immediately")
         XCTAssertEqual(delivered[0].frameType, .credit)
     }
@@ -320,7 +320,7 @@ final class ProtocolTests: XCTestCase {
     // TEST7026: An out-of-order terminal is buffered until the gap fills; buffered pre-terminal frames flush ahead of it in seq order, and only then may the flow be cleaned up
     func test7026_reorderFlushesPreTerminalBeforeCleanup() throws {
         let rid = MessageId.newUUID()
-        let buffer = ReorderBuffer(maxBufferPerFlow: 8)
+        let buffer = ReorderBuffer(maxBufferPerFlow: 8, originNanos: fixedNowNanos)
 
         func mk(_ seq: UInt64, _ frameType: FrameType) -> Frame {
             var frame = Frame(frameType: frameType, id: rid)
@@ -329,17 +329,17 @@ final class ProtocolTests: XCTestCase {
         }
 
         // seq 0 delivers immediately.
-        var delivered = try buffer.accept(mk(0, .chunk))
+        var delivered = try buffer.accept(mk(0, .chunk), nowNanos: fixedNowNanos)
         XCTAssertEqual(delivered.count, 1)
 
         // seq 2 (chunk) and seq 3 (END) arrive out of order — both buffered,
         // nothing delivered, no premature cleanup possible.
-        XCTAssertTrue(try buffer.accept(mk(2, .chunk)).isEmpty)
-        XCTAssertTrue(try buffer.accept(mk(3, .end)).isEmpty)
+        XCTAssertTrue(try buffer.accept(mk(2, .chunk), nowNanos: fixedNowNanos).isEmpty)
+        XCTAssertTrue(try buffer.accept(mk(3, .end), nowNanos: fixedNowNanos).isEmpty)
 
         // The gap fills: seq 1 arrives → 1, 2, 3(END) all deliver in order.
         // The terminal is DELIVERED strictly after every pre-terminal frame.
-        delivered = try buffer.accept(mk(1, .chunk))
+        delivered = try buffer.accept(mk(1, .chunk), nowNanos: fixedNowNanos)
         XCTAssertEqual(delivered.map { $0.seq }, [1, 2, 3])
         XCTAssertEqual(delivered.last?.frameType, .end)
 
@@ -347,7 +347,7 @@ final class ProtocolTests: XCTestCase {
         // the flow state resets and a fresh flow under the same key starts
         // cleanly at seq 0.
         buffer.cleanupFlow(FlowKey.fromFrame(delivered[2]))
-        let fresh = try buffer.accept(mk(0, .chunk))
+        let fresh = try buffer.accept(mk(0, .chunk), nowNanos: fixedNowNanos)
         XCTAssertEqual(fresh.count, 1, "cleaned flow accepts a fresh seq 0")
     }
 

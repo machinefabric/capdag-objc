@@ -1459,6 +1459,50 @@ final class CborRelaySwitchTests: XCTestCase {
         switch_.shutdown()
     }
 
+    // TEST23741: A master that leaves a gap in a flow it sends the switch ends
+    // with a protocol error naming the flow and the missing seq when the gap's
+    // deadline comes, though no further frame arrives and its socket stays
+    // open: the switch's reader waits on no gap forever.
+    func test23741_switchEndsAMasterOnAGapPastItsDeadline() throws {
+        let deadline = reorderGapDeadlineNanos()
+        let pair1 = FileHandle.socketPair()  // engine reads, master writes
+        let pair2 = FileHandle.socketPair()  // master reads, engine writes
+        let sendGap = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            let reader = FrameReader(handle: pair2.read, limits: Limits())
+            let writer = FrameWriter(handle: pair1.write, limits: Limits())
+            try? self.sendNotifyEmpty(writer: writer, limits: Limits())
+            _ = try? reader.read()  // the switch's policy
+            sendGap.wait()
+            // Seq 1 of the flow, with seq 0 never sent.
+            var log = Frame(frameType: .log, id: .uint(43))
+            log.seq = 1
+            try? writer.write(log)
+            // The socket stays open until the switch shuts down.
+            while (try? reader.read()) != nil {}
+        }
+        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let started = DispatchTime.now().uptimeNanoseconds
+        sendGap.signal()
+
+        let giveUp = started + deadline + 5_000_000_000
+        while switch_.getMasterHealth()[0].lastError == nil, DispatchTime.now().uptimeNanoseconds < giveUp {
+            XCTAssertNil(try switch_.readFromMasters(timeout: 0.05), "the gapped flow delivers nothing")
+        }
+        let waited = DispatchTime.now().uptimeNanoseconds - started
+        let health = switch_.getMasterHealth()[0]
+        let message = health.lastError ?? ""
+        XCTAssertTrue(message.contains("Reorder gap past its deadline"), "the master ends on the gap: \(message)")
+        XCTAssertTrue(message.contains("flow rid=43"), "names the flow: \(message)")
+        XCTAssertTrue(message.contains("missing seq 0"), "names the missing seq: \(message)")
+        // The model's clock counts whole milliseconds since the buffer began,
+        // so a deadline comes up to a millisecond before the frame's arrival
+        // plus the deadline.
+        XCTAssertTrue(waited + 1_000_000 >= deadline && waited < deadline + 1_000_000_000,
+                      "the master ends when the deadline comes, not before and not long after: \(waited) ns")
+        switch_.shutdown()
+    }
+
     /// Send an EMPTY initial RelayNotify (no installed cartridges, no
     /// caps), so `RelaySwitch.init` skips the synchronous identity probe
     /// and the master joins capless+healthy.

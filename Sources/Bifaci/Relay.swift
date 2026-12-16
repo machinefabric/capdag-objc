@@ -23,6 +23,30 @@ public enum RelayError: Error, Sendable {
     case protocolError(String)
 }
 
+/// The relays' clock: monotonic nanoseconds, as a `ReorderBuffer` reads them.
+func relayNowNanos() -> UInt64 {
+    DispatchTime.now().uptimeNanoseconds
+}
+
+/// Wait until `reader` has a frame to read — or its end — or until a flow of
+/// `reorderBuffer` has held a gap past its deadline, which throws the protocol
+/// error naming the flow and the missing seq. Returns at once while no flow
+/// holds a gap. A relay calls it before each read, so a gap that never fills
+/// ends the relay when its deadline comes, whether or not another frame
+/// arrives.
+func awaitFrameOrOverdueGap(_ reader: FrameReader, _ reorderBuffer: ReorderBuffer) throws {
+    guard let due = reorderBuffer.nextDue() else {
+        return
+    }
+    if try reader.waitReadable(untilNanos: due) {
+        return
+    }
+    // waitReadable returns false only once `due` has come.
+    let now = relayNowNanos()
+    try reorderBuffer.expire(nowNanos: now)
+    fatalError("BUG: a flow is overdue once its deadline has come (Flow.overdue_iff_due), yet none is at \(now) with \(due) due")
+}
+
 /// Slave relay endpoint. Manages bidirectional frame forwarding between
 /// a socket (master/engine side) and local streams (CartridgeHostRuntime side).
 @available(macOS 10.15.4, iOS 13.4, *)
@@ -75,6 +99,10 @@ public final class RelaySlave: @unchecked Sendable {
     /// When either direction closes, the other is shut down by closing the
     /// corresponding write handle, causing the blocked read to return EOF.
     ///
+    /// A gap either direction holds past its deadline ends that direction
+    /// when the deadline comes, whether or not another frame arrives, and
+    /// `run` throws the protocol error naming the flow and the missing seq.
+    ///
     /// - Parameters:
     ///   - socketRead: FileHandle for the socket read end (from master)
     ///   - socketWrite: FileHandle for the socket write end (to master)
@@ -118,7 +146,7 @@ public final class RelaySlave: @unchecked Sendable {
             // Create reorder buffer for socket -> local direction
             // Use negotiated limit from initialNotify, or default
             let maxReorderBuffer = initialNotify?.limits.maxReorderBuffer ?? DEFAULT_MAX_REORDER_BUFFER
-            let reorderBuffer = ReorderBuffer(maxBufferPerFlow: maxReorderBuffer)
+            let reorderBuffer = ReorderBuffer(maxBufferPerFlow: maxReorderBuffer, originNanos: relayNowNanos())
 
             defer {
                 group.leave()
@@ -144,6 +172,7 @@ public final class RelaySlave: @unchecked Sendable {
             while true {
                 let step: PumpStep = autoreleasepool {
                     do {
+                        try awaitFrameOrOverdueGap(socketReader, reorderBuffer)
                         guard let frame = try socketReader.read() else {
                             return .stop // Socket closed by master
                         }
@@ -165,7 +194,7 @@ public final class RelaySlave: @unchecked Sendable {
                         }
 
                         // Pass through reorder buffer
-                        let readyFrames = try reorderBuffer.accept(frame)
+                        let readyFrames = try reorderBuffer.accept(frame, nowNanos: relayNowNanos())
                         for readyFrame in readyFrames {
                             // Cleanup flow state after terminal frames
                             if readyFrame.frameType.isTerminal {
@@ -203,7 +232,7 @@ public final class RelaySlave: @unchecked Sendable {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             // Create reorder buffer for local -> socket direction
             let maxReorderBuffer = initialNotify?.limits.maxReorderBuffer ?? DEFAULT_MAX_REORDER_BUFFER
-            let reorderBuffer = ReorderBuffer(maxBufferPerFlow: maxReorderBuffer)
+            let reorderBuffer = ReorderBuffer(maxBufferPerFlow: maxReorderBuffer, originNanos: relayNowNanos())
 
             defer {
                 group.leave()
@@ -222,6 +251,7 @@ public final class RelaySlave: @unchecked Sendable {
             while true {
                 let step: PumpStep = autoreleasepool {
                     do {
+                        try awaitFrameOrOverdueGap(localReader, reorderBuffer)
                         guard let frame = try localReader.read() else {
                             return .stop // Local side closed (host shut down)
                         }
@@ -239,7 +269,7 @@ public final class RelaySlave: @unchecked Sendable {
                         }
 
                         // Pass through reorder buffer to validate seq
-                        let readyFrames = try reorderBuffer.accept(frame)
+                        let readyFrames = try reorderBuffer.accept(frame, nowNanos: relayNowNanos())
                         for readyFrame in readyFrames {
                             // Cleanup flow state after terminal frames
                             if readyFrame.frameType.isTerminal {
@@ -322,7 +352,7 @@ public final class RelayMaster: @unchecked Sendable {
     private init(manifest: Data, limits: Limits) {
         self.manifest = manifest
         self.limits = limits
-        self.reorderBuffer = ReorderBuffer(maxBufferPerFlow: limits.maxReorderBuffer)
+        self.reorderBuffer = ReorderBuffer(maxBufferPerFlow: limits.maxReorderBuffer, originNanos: relayNowNanos())
     }
 
     /// Connect to a relay slave by reading the initial RelayNotify frame.
@@ -373,6 +403,10 @@ public final class RelayMaster: @unchecked Sendable {
     /// When reorder buffer returns multiple frames (gap filled), they are queued
     /// and returned one at a time on subsequent calls.
     ///
+    /// A gap the slave leaves unfilled past its deadline is a protocol error
+    /// naming the flow and the missing seq, thrown when the deadline comes,
+    /// whether or not another frame arrives.
+    ///
     /// - Parameter socketReader: Reader connected to the slave relay socket
     /// - Returns: The next protocol frame (reordered), or nil on EOF
     public func readFrame(socketReader: FrameReader) throws -> Frame? {
@@ -388,6 +422,7 @@ public final class RelayMaster: @unchecked Sendable {
 
         // No buffered frames - read from socket and process through reorder buffer
         while true {
+            try awaitFrameOrOverdueGap(socketReader, reorderBuffer)
             guard let frame = try socketReader.read() else {
                 return nil // Socket closed
             }
@@ -411,7 +446,7 @@ public final class RelayMaster: @unchecked Sendable {
             }
 
             // Pass through reorder buffer
-            let readyFrames = try reorderBuffer.accept(frame)
+            let readyFrames = try reorderBuffer.accept(frame, nowNanos: relayNowNanos())
 
             if readyFrames.isEmpty {
                 // Frame buffered out-of-order, keep reading
