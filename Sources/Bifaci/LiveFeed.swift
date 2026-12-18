@@ -6,10 +6,18 @@
 //
 //  A live feed is an input that arrives BY REFERENCE: the wire value is a
 //  small selector record, and the runtime — never the op — resolves it by
-//  opening a capture device through a registered `LiveFeedProvider` and
-//  delivering an UNBOUNDED SEQUENCE stream of items labeled with the arg's
-//  stdin content URN. The op is transport-blind: it consumes items exactly
-//  as it would consume a file's bytes, and cannot tell the difference.
+//  opening the feed through a `LiveFeedProvider` the cartridge registered
+//  for a live family of its own, and delivering an UNBOUNDED SEQUENCE stream
+//  of items labeled with the arg's stdin content URN. The op is
+//  transport-blind: it consumes items exactly as it would consume a file's
+//  bytes, and cannot tell the difference.
+//
+//  A DEVICE feed (`DEVICE_FAMILIES`: the synthetic clock, the microphone,
+//  the webcam) is never a cartridge's to open: the host that runs the plan
+//  opens it and streams its items to the cap that consumes them as that
+//  cap's ordinary input stream (13.2 §Live feeds). A provider registered
+//  for a device family is refused, and a device reference given to a
+//  cartridge is refused, each naming that rule.
 //
 //  Backpressure is end-to-end and every stage has a defined full-state
 //  behavior (12.5 §Overrun): wire credit stalls the op's output → the op
@@ -20,12 +28,9 @@
 //  an in-band `gap` marker on the next delivered item so downstream sees
 //  the discontinuity.
 //
-//  The runtime ships one built-in provider, `SyntheticFeedProvider`
-//  (`media:live;synthetic`): a deterministic clock source used by the
-//  shared test range and available everywhere as a fixture feed. Hardware
-//  providers (microphone, webcam) are registered by capture-capable
-//  cartridges; on sandboxed platforms the host captures instead and this
-//  seam is not involved.
+//  `SyntheticFeedProvider` is the deterministic clock of
+//  `media:live;synthetic`: the shared test range registers it as a family
+//  of its own to exercise the transport without a host.
 //
 //  Mirrors capdag/src/bifaci/live_feed.rs (and the LiveFeedContext part of
 //  cartridge_runtime.rs) one-to-one.
@@ -41,6 +46,34 @@ public let MEDIA_LIVE_FEED: String = "media:live"
 
 /// The built-in deterministic test feed's reference URN.
 public let MEDIA_LIVE_SYNTHETIC: String = "media:live;synthetic"
+
+/// The microphone's reference family.
+public let MICROPHONE_REFERENCE: String = "media:audio;live;microphone"
+
+/// The webcam's reference family.
+public let WEBCAM_REFERENCE: String = "media:image;live;webcam"
+
+/// The reference of every device family: what the host that runs the plan
+/// opens, and a cartridge's own family may not cover. (matches Rust
+/// `capture::DEVICE_FAMILIES`)
+public let DEVICE_FAMILIES: [String] = [MEDIA_LIVE_SYNTHETIC, MICROPHONE_REFERENCE, WEBCAM_REFERENCE]
+
+/// Whether `reference` is a reference of a device family.
+public func isDeviceReference(_ reference: CSMediaUrn) -> Bool {
+    DEVICE_FAMILIES.contains { device in
+        guard let family = try? CSMediaUrn.fromString(device) else {
+            preconditionFailure("BUG: device family constant '\(device)' is an invalid media URN")
+        }
+        return reference.conforms(to: family)
+    }
+}
+
+/// Why a cartridge refuses a device reference: the rule that only the host
+/// that runs the plan opens a device feed (13.2 §Live feeds). (matches Rust
+/// `live_feed::device_feed_refused`)
+public func deviceFeedRefused(_ referenceUrn: String) -> String {
+    "a device feed ('\(referenceUrn)') is opened by the host that runs the plan, never by a cartridge (13.2 §Live feeds)"
+}
 
 /// Ring capacity when the selector's params don't override it (`ring`).
 private let DEFAULT_RING_CAP: Int = 64
@@ -584,10 +617,9 @@ public protocol LiveFeedProvider: Sendable {
 /// run, naming the output.
 public typealias LiveOutputOpener = @Sendable (LiveFeedSelector, AnyIterator<[UInt8]>) throws -> Void
 
-/// Registered providers: reference-URN pattern → provider. First
-/// registered pattern that ACCEPTS the incoming reference URN wins;
-/// registration order is deliberate (a cartridge may register a more
-/// specific device provider before the generic family).
+/// Registered providers: reference-URN pattern → provider, for the live
+/// families a cartridge resolves itself. One reference has one opener, and a
+/// device family is never a cartridge's.
 public final class LiveFeedProviders: @unchecked Sendable {
     private var entries: [(pattern: CSMediaUrn, provider: any LiveFeedProvider)] = []
     /// The live outputs a cartridge opens (13.2 §Live outputs): every
@@ -597,38 +629,54 @@ public final class LiveFeedProviders: @unchecked Sendable {
     /// Runtime-wide overrun total (heartbeat `overruns_total`).
     fileprivate let overrunCounter = OverrunCounter()
 
-    /// A registry with the built-in synthetic provider pre-registered.
-    public init() {
-        register(pattern: MEDIA_LIVE_SYNTHETIC, provider: SyntheticFeedProvider())
-    }
+    /// A registry with no family: a cartridge registers its own.
+    public init() {}
 
-    /// Register a provider for a reference-URN pattern. The pattern must
-    /// itself be a live-feed reference (carry the `live` marker) — a
-    /// provider registered off-family would be unreachable, which is a
-    /// wiring bug surfaced loudly here.
-    public func register(pattern: String, provider: any LiveFeedProvider) {
-        guard let patternUrn = try? CSMediaUrn.fromString(pattern) else {
-            preconditionFailure("BUG: live-feed provider pattern '\(pattern)' is not a valid media URN")
-        }
-        guard let family = try? CSMediaUrn.fromString(MEDIA_LIVE_FEED) else {
-            preconditionFailure("BUG: MEDIA_LIVE_FEED constant is invalid")
-        }
-        // family.accepts(patternUrn) == patternUrn.conforms(to: family).
-        guard patternUrn.conforms(to: family) else {
-            preconditionFailure(
-                "BUG: live-feed provider pattern '\(pattern)' is outside the live reference "
-                + "family '\(MEDIA_LIVE_FEED)' — it would never be resolved"
-            )
-        }
+    /// Register a provider for a live family of the cartridge's own. Refused,
+    /// naming why, when `pattern` is no live reference, when it covers a
+    /// reference a device family covers (the host opens those), and when a
+    /// registered provider or live output covers a reference it covers: one
+    /// reference has one opener. (matches Rust `LiveFamilies::register`)
+    public func register(pattern: String, provider: any LiveFeedProvider) throws {
+        let patternUrn = try Self.checkedFamily(pattern)
         lock.lock()
         defer { lock.unlock() }
-        if let output = outputs.first(where: { Self.overlaps($0.pattern, patternUrn) }) {
-            preconditionFailure(
-                "BUG: live-feed provider pattern '\(pattern)' covers references the live output "
-                + "'\(output.pattern.toString())' covers: one reference has one opener"
+        let registered = entries.map { $0.pattern } + outputs.map { $0.pattern }
+        if let existing = registered.first(where: { Self.overlaps($0, patternUrn) }) {
+            throw CartridgeRuntimeError.handlerError(
+                "live family '\(pattern)' covers references '\(existing.toString())', registered already, "
+                + "covers too: one reference has one opener"
             )
         }
         entries.append((pattern: patternUrn, provider: provider))
+    }
+
+    /// `pattern` parsed, when it may name a family of a cartridge's own: a
+    /// live reference no device family overlaps.
+    private static func checkedFamily(_ pattern: String) throws -> CSMediaUrn {
+        let patternUrn: CSMediaUrn
+        do {
+            patternUrn = try CSMediaUrn.fromString(pattern)
+        } catch {
+            throw CartridgeRuntimeError.handlerError("live family '\(pattern)' is not a valid media URN: \(error)")
+        }
+        guard CSMediaUrnIsLiveFeed(patternUrn.toString()) else {
+            throw CartridgeRuntimeError.handlerError(
+                "live family '\(pattern)' does not carry the `live` marker: only a live reference names a family"
+            )
+        }
+        for device in DEVICE_FAMILIES {
+            guard let family = try? CSMediaUrn.fromString(device) else {
+                preconditionFailure("BUG: device family constant '\(device)' is an invalid media URN")
+            }
+            if overlaps(family, patternUrn) {
+                throw CartridgeRuntimeError.handlerError(
+                    "live family '\(pattern)' covers references the built-in device family '\(device)' covers, "
+                    + "which the host that runs the plan opens"
+                )
+            }
+        }
+        return patternUrn
     }
 
     private static func overlaps(_ a: CSMediaUrn, _ b: CSMediaUrn) -> Bool {
@@ -641,17 +689,7 @@ public final class LiveFeedProviders: @unchecked Sendable {
     /// when a provider or another output covers a reference it covers: one
     /// reference has one opener.
     public func registerOutput(pattern: String, contentUrn: String, opener: @escaping LiveOutputOpener) throws {
-        let patternUrn: CSMediaUrn
-        do {
-            patternUrn = try CSMediaUrn.fromString(pattern)
-        } catch {
-            throw CartridgeRuntimeError.handlerError("live family '\(pattern)' is not a valid media URN: \(error)")
-        }
-        guard CSMediaUrnIsLiveFeed(patternUrn.toString()) else {
-            throw CartridgeRuntimeError.handlerError(
-                "live family '\(pattern)' does not carry the `live` marker: only a live reference names a family"
-            )
-        }
+        let patternUrn = try Self.checkedFamily(pattern)
         let content: CSMediaUrn
         do {
             content = try CSMediaUrn.fromString(contentUrn)
@@ -701,8 +739,9 @@ public final class LiveFeedProviders: @unchecked Sendable {
     }
 
     /// The CONTENT urn the provider matching `reference` delivers, if a
-    /// provider is registered for it. Used by main-input resolution: the
-    /// content urn must conform to the consuming arg's declared urn.
+    /// provider is registered for it — never for a device reference, which
+    /// only the host opens. Used by main-input resolution: the content urn
+    /// must conform to the consuming arg's declared urn.
     public func contentUrn(for reference: CSMediaUrn) -> String? {
         find(reference)?.contentUrn
     }
@@ -838,8 +877,10 @@ public struct LiveFeedTally: Equatable {
     }
 }
 
-/// Resolve a live-feed reference: find the provider, open the device, and
-/// bridge capture → bounded delivery through the ring + feeder thread.
+/// Resolve a live-feed reference of a cartridge's own family: find the
+/// provider, open the feed, and bridge it → bounded delivery through the
+/// ring + feeder thread. A device reference is refused: the host that runs
+/// the plan opens it. (matches Rust `LiveFamilies::open`)
 public func openFeed(
     providers: LiveFeedProviders,
     referenceUrn: String,
@@ -853,6 +894,9 @@ public func openFeed(
             "live-feed reference URN '\(referenceUrn)' is not a valid media URN: \(error)"
         )
     }
+    if isDeviceReference(reference) {
+        throw CartridgeRuntimeError.handlerError(deviceFeedRefused(referenceUrn))
+    }
     if providers.isOutput(reference) {
         throw CartridgeRuntimeError.handlerError(
             "live reference '\(referenceUrn)' is a live output: a run writes to it, and it is never opened as a source"
@@ -860,8 +904,7 @@ public func openFeed(
     }
     guard let provider = providers.find(reference) else {
         throw CartridgeRuntimeError.handlerError(
-            "no live-feed provider registered for reference '\(referenceUrn)' — the runtime "
-            + "cannot open this feed"
+            "live reference '\(referenceUrn)' is in no live family this cartridge registered"
         )
     }
 
@@ -1085,11 +1128,15 @@ internal final class LiveFeedContext: @unchecked Sendable {
     /// provider's `contentUrn` must conform to it, and labels the
     /// delivered stream. Hard errors on: no matching arg, no stdin source,
     /// `isSequence=false`, non-conforming provider content, an unparseable
-    /// selector, or a provider/device failure. (matches Rust
-    /// `LiveFeedContext::resolve`)
+    /// selector, or a provider failure; and first on a device reference,
+    /// which the host that runs the plan opens, never a cartridge. (matches
+    /// Rust `LiveFeedContext::resolve`)
     func resolve(streamId: String, referenceUrn: String, selectorBytes: Data) throws -> InputStream {
         guard let incoming = try? CSMediaUrn.fromString(referenceUrn) else {
             throw StreamError.protocolError("invalid live-feed reference URN: \(referenceUrn)")
+        }
+        if isDeviceReference(incoming) {
+            throw StreamError.protocolError(deviceFeedRefused(referenceUrn))
         }
         let arg: CapArg
         let contentUrn: String
@@ -1118,8 +1165,8 @@ internal final class LiveFeedContext: @unchecked Sendable {
             }
             guard let providerContent = providers.contentUrn(for: incoming) else {
                 throw StreamError.protocolError(
-                    "no live-feed provider is registered for reference '\(referenceUrn)' in this "
-                    + "runtime — the cap's cartridge must register a capture backend for that device family"
+                    "live reference '\(referenceUrn)' is in no live family this cartridge registered "
+                    + "(13.2 §Reference Media)"
                 )
             }
             guard let content = try? CSMediaUrn.fromString(providerContent) else {
@@ -1138,7 +1185,7 @@ internal final class LiveFeedContext: @unchecked Sendable {
                 throw StreamError.protocolError(
                     "live-feed reference '\(referenceUrn)' delivers '\(providerContent)' which does not "
                     + "fit cap '\(capUrn)' main input '\(main.mediaUrn)' — this machine cannot "
-                    + "consume that device"
+                    + "consume that feed"
                 )
             }
             arg = main

@@ -2374,7 +2374,8 @@ final class LiveOutputTests: XCTestCase {
     }
 
     // TEST7437: a live output is registered as a source family is, and apart
-    // from every source: one a provider covers is refused, naming both; an
+    // from every source: one a provider covers, and a provider one covers,
+    // are refused, naming both; one a device family covers is refused; an
     // output's reference is never opened as a source; its opener and content
     // are the output's.
     func test7437_aLiveOutputIsRegisteredApartFromEverySource() throws {
@@ -2387,8 +2388,15 @@ final class LiveOutputTests: XCTestCase {
             try providers.registerOutput(pattern: "media:live;socket;fast", contentUrn: record, opener: opener)
         }.contains("one reference has one opener"))
         XCTAssertTrue(refusal {
+            try providers.register(pattern: socket, provider: SyntheticFeedProvider())
+        }.contains("one reference has one opener"), "a source the output covers")
+        try providers.register(pattern: "media:live;ticks", provider: SyntheticFeedProvider())
+        XCTAssertTrue(refusal {
+            try providers.registerOutput(pattern: "media:live;ticks", contentUrn: record, opener: opener)
+        }.contains("one reference has one opener"), "an output the ticks provider covers")
+        XCTAssertTrue(refusal {
             try providers.registerOutput(pattern: MEDIA_LIVE_SYNTHETIC, contentUrn: record, opener: opener)
-        }.contains("one reference has one opener"), "the synthetic provider covers it")
+        }.contains("built-in device family"), "a device family is the host's")
         XCTAssertTrue(refusal {
             try providers.registerOutput(pattern: "media:socket", contentUrn: record, opener: opener)
         }.contains("does not carry the `live` marker"))
