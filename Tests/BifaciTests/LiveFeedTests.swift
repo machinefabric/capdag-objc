@@ -11,12 +11,24 @@ import Foundation
 import CapDAG
 @testable import Bifaci
 
+/// The live family the test cartridge registers: the synthetic clock's
+/// frames, opened by the cartridge as its own family. A device family is
+/// never a cartridge's: the host opens it (13.2 §Live feeds).
+private let TEST_FRAMES = "media:live;test-frames"
+
+/// A registry holding the test family, as a cartridge registers its own.
+private func testFramesProviders() throws -> LiveFeedProviders {
+    let providers = LiveFeedProviders()
+    try providers.register(pattern: TEST_FRAMES, provider: SyntheticFeedProvider())
+    return providers
+}
+
 /// A manifest whose test cap consumes a live feed: the arg is declared
-/// with the SYNTHETIC reference URN, is_sequence (a feed is a sequence
+/// with the test family's reference URN, is_sequence (a feed is a sequence
 /// of items), and a stdin source carrying the CONTENT urn — the exact
 /// file-path reference shape, unbounded.
 private let LIVE_FEED_MANIFEST = #"""
-{"name":"FeedCartridge","version":"1.0.0","channel":"release","registry_url":null,"description":"Live feed test cartridge","cap_groups":[{"name":"default","caps":[{"urn":"cap:effect=none","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},{"urn":"cap:drain;in=\"media:feed-frames\";out=\"media:enc=utf8;fmt=json;record\"","title":"Drain","aliases":["drain"],"args":[{"media_urn":"media:live;synthetic","name":"frames","required":true,"is_sequence":true,"streaming":true,"sources":[{"stdin":"media:feed-frames"}]}],"outputs":[{"media_urn":"media:enc=utf8;fmt=json;record","name":"summary","output_description":"What was drained"}]}]}]}
+{"name":"FeedCartridge","version":"1.0.0","channel":"release","registry_url":null,"description":"Live feed test cartridge","cap_groups":[{"name":"default","caps":[{"urn":"cap:effect=none","title":"Identity","aliases":["identity"],"args":[{"media_urn":"media:","name":"input","required":true,"sources":[{"stdin":"media:"}]}],"outputs":[{"media_urn":"media:","name":"output","output_description":"The input data, unchanged"}]},{"urn":"cap:drain;in=\"media:feed-frames\";out=\"media:enc=utf8;fmt=json;record\"","title":"Drain","aliases":["drain"],"args":[{"media_urn":"media:live;test-frames","name":"frames","required":true,"is_sequence":true,"streaming":true,"sources":[{"stdin":"media:feed-frames"}]}],"outputs":[{"media_urn":"media:enc=utf8;fmt=json;record","name":"summary","output_description":"What was drained"}]}]}]}
 """#
 
 private let FEED_CAP_URN = #"cap:drain;in="media:feed-frames";out="media:enc=utf8;fmt=json;record""#
@@ -32,16 +44,18 @@ final class LiveFeedTests: XCTestCase {
     private func makeContext(
         argIsSequence: Bool = true,
         streams: Bool = true,
-        capUrn: String = FEED_CAP_URN
+        capUrn: String = FEED_CAP_URN,
+        reference: String = TEST_FRAMES
     ) throws -> (ctx: LiveFeedContext, providers: LiveFeedProviders, handles: LiveFeedHandles) {
         var json = argIsSequence
             ? LIVE_FEED_MANIFEST
             : LIVE_FEED_MANIFEST.replacingOccurrences(of: "\"is_sequence\":true", with: "\"is_sequence\":false")
+        json = json.replacingOccurrences(of: TEST_FRAMES, with: reference)
         if !streams {
             json = json.replacingOccurrences(of: ",\"streaming\":true", with: "")
         }
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(json.utf8))
-        let providers = LiveFeedProviders()
+        let providers = try testFramesProviders()
         let handles = LiveFeedHandles()
         let ctx = try LiveFeedContext(
             capUrn: capUrn,
@@ -53,12 +67,13 @@ final class LiveFeedTests: XCTestCase {
     }
 
     // Feed a live-feed reference through the demux: STREAM_START with the
-    // reference URN, one CHUNK carrying the selector JSON, STREAM_END, END.
-    private func demuxLiveReference(ctx: LiveFeedContext, selector: String) -> InputPackage {
+    // reference URN (the test family's unless said), one CHUNK carrying the
+    // selector JSON, STREAM_END, END.
+    private func demuxLiveReference(ctx: LiveFeedContext, selector: String, reference: String = TEST_FRAMES) -> InputPackage {
         let rid = MessageId.newUUID()
         let payload = Data(CBOR.utf8String(selector).encode())
         let frames: [Frame] = [
-            Frame.streamStart(reqId: rid, streamId: "ref", mediaUrn: MEDIA_LIVE_SYNTHETIC),
+            Frame.streamStart(reqId: rid, streamId: "ref", mediaUrn: reference),
             Frame.chunk(
                 reqId: rid, streamId: "ref", seq: 0,
                 payload: payload, chunkIndex: 0,
@@ -131,7 +146,7 @@ final class LiveFeedTests: XCTestCase {
         )
         let reorderedStream = try reordered.ctx.resolve(
             streamId: "feed",
-            referenceUrn: MEDIA_LIVE_SYNTHETIC,
+            referenceUrn: TEST_FRAMES,
             selectorBytes: Data(#"{"stop":{"max_items":1},"params":{"items":1,"interval_ms":0}}"#.utf8)
         )
         XCTAssertEqual(
@@ -159,7 +174,7 @@ final class LiveFeedTests: XCTestCase {
         }
         let tally = try XCTUnwrap(handles.all().first?.tally, "the opened feed is bound to its source")
         let expected = LiveFeedTally(
-            referenceUrn: MEDIA_LIVE_SYNTHETIC, device: nil, items: 5, bytes: 20, overruns: 0
+            referenceUrn: TEST_FRAMES, device: nil, items: 5, bytes: 20, overruns: 0
         )
         XCTAssertEqual(tally, expected, "the five 4-byte items the consumer was given")
 
@@ -170,7 +185,7 @@ final class LiveFeedTests: XCTestCase {
 
         let partial: [String: CBOR] = [
             LiveFeedTally.metaKey: .map([
-                .utf8String("reference"): .utf8String(MEDIA_LIVE_SYNTHETIC),
+                .utf8String("reference"): .utf8String(TEST_FRAMES),
                 .utf8String("items"): .utf8String("five"),
                 .utf8String("bytes"): .unsignedInt(20),
                 .utf8String("overruns"): .unsignedInt(0),
@@ -293,7 +308,7 @@ final class LiveFeedTests: XCTestCase {
         let heldBack = 8  // the feed's delivery queue
         let providers = LiveFeedProviders()
         let kept = KeptSink()
-        providers.register(pattern: "media:live;ring-test", provider: Captured(count: captured, kept: kept))
+        try providers.register(pattern: "media:live;ring-test", provider: Captured(count: captured, kept: kept))
         let opened = try openFeed(providers: providers, referenceUrn: "media:live;ring-test", selector: LiveFeedSelector())
         // The reader is held back: the feeder fills the delivery queue and
         // waits, the rest of what was captured still in the ring.
@@ -328,7 +343,7 @@ final class LiveFeedTests: XCTestCase {
             }
         }
         let providers = LiveFeedProviders()
-        providers.register(pattern: "media:live;overrun-test", provider: Overrun())
+        try providers.register(pattern: "media:live;overrun-test", provider: Overrun())
         let selector = try LiveFeedSelector.parse(Data(#"{"on_overrun":"fail","params":{"ring":2}}"#.utf8))
         let opened = try openFeed(providers: providers, referenceUrn: "media:live;overrun-test", selector: selector)
 
@@ -465,7 +480,7 @@ final class LiveFeedTests: XCTestCase {
         "outputs":[{"media_urn":"media:enc=utf8;fmt=json;record","name":"summary","output_description":"What was consumed"}]}]}]}
         """
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(json.utf8))
-        let providers = LiveFeedProviders()
+        let providers = try testFramesProviders()
         let handles = LiveFeedHandles()
         let ctx = try LiveFeedContext(
             capUrn: capUrn,
@@ -477,8 +492,8 @@ final class LiveFeedTests: XCTestCase {
     }
 
     // TEST8137: main-input fallback — a cap with NO explicit reference arg
-    // consumes a live source through its MAIN INPUT when the registered
-    // provider's content urn conforms to it. This is what makes generic
+    // consumes a live source of the cartridge's own family through its MAIN
+    // INPUT when the family's content urn conforms to it. This is what makes generic
     // machines (planned over the CONTENT type) valid live-source machines.
     func test8137_mainInputFallbackResolvesLiveReference() throws {
         let (ctx, _, handles) = try makeBlindContext(mainIn: "media:feed-frames")
@@ -517,6 +532,62 @@ final class LiveFeedTests: XCTestCase {
             "\(error)".contains("does not fit"),
             "the error names the failure to fit: \(error)"
         )
+    }
+
+    // TEST7469: a cartridge runtime given a DEVICE reference refuses it,
+    // naming the rule: the host that runs the plan opens every device feed
+    // and streams its items to the cap (13.2 §Live feeds). A cap that declares
+    // the device's reference and one that takes its content at its main
+    // input are refused alike, and nothing is opened.
+    func test7469_aDeviceReferenceIsRefusedByACartridge() throws {
+        for reference in DEVICE_FAMILIES {
+            for (ctx, _, handles) in [
+                try makeContext(reference: reference),
+                try makeBlindContext(mainIn: MEDIA_FEED_FRAMES),
+            ] {
+                let package = demuxLiveReference(ctx: ctx, selector: "{}", reference: reference)
+                guard let result = package.nextStream() else {
+                    return XCTFail("the refusal must be delivered")
+                }
+                guard case .failure(let error) = result else {
+                    return XCTFail("a cartridge never opens device '\(reference)'")
+                }
+                XCTAssertTrue(
+                    "\(error)".contains(
+                        "a device feed ('\(reference)') is opened by the host that runs the plan, never by a cartridge (13.2 §Live feeds)"
+                    ),
+                    "\(error)"
+                )
+                XCTAssertEqual(handles.count, 0, "nothing was opened")
+            }
+        }
+    }
+
+    // TEST7470: a cartridge's live families never open a device: a provider
+    // registered for a device family is refused, naming it; a device
+    // reference is refused, naming the rule that the host opens it; and a
+    // reference no registered family covers is refused, naming it.
+    func test7470_liveFamiliesRefuseADeviceReference() throws {
+        let providers = try testFramesProviders()
+        for device in DEVICE_FAMILIES {
+            XCTAssertThrowsError(try providers.register(pattern: device, provider: SyntheticFeedProvider())) { error in
+                XCTAssertTrue("\(error)".contains("built-in device family '\(device)'"), "\(error)")
+            }
+            XCTAssertThrowsError(
+                try openFeed(providers: providers, referenceUrn: device, selector: try LiveFeedSelector.parse(Data()))
+            ) { error in
+                XCTAssertTrue("\(error)".contains(deviceFeedRefused(device)), "\(error)")
+            }
+            XCTAssertNil(providers.contentUrn(for: try CSMediaUrn.fromString(device)), device)
+        }
+        XCTAssertThrowsError(try providers.register(pattern: "media:live", provider: SyntheticFeedProvider())) { error in
+            XCTAssertTrue("\(error)".contains("built-in device family"), "\(error)")
+        }
+        XCTAssertThrowsError(
+            try openFeed(providers: providers, referenceUrn: "media:live;quotes", selector: try LiveFeedSelector.parse(Data()))
+        ) { error in
+            XCTAssertTrue("\(error)".contains("'media:live;quotes' is in no live family"), "\(error)")
+        }
     }
 
     // TEST8136: unknown selector fields are rejected at every nesting level
