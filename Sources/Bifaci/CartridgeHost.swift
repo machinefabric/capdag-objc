@@ -3686,72 +3686,23 @@ public final class CartridgeHost: @unchecked Sendable {
             }
         }
 
-        // Setup pipes
-        let inputPipe = Pipe()   // host writes → cartridge reads (stdin)
-        let outputPipe = Pipe()  // cartridge writes → host reads (stdout)
-        let errorPipe = Pipe()   // cartridge writes → host reads (stderr)
-
-        var pid: pid_t = 0
-
-        // Build argv (null-terminated for posix_spawn)
-        let argv: [UnsafeMutablePointer<CChar>?] = [strdup(path), nil]
-        defer { argv.compactMap { $0 }.forEach { free($0) } }
-
-        // File actions for pipe redirection
-        var fileActions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&fileActions)
-        defer { posix_spawn_file_actions_destroy(&fileActions) }
-
-        posix_spawn_file_actions_adddup2(&fileActions, inputPipe.fileHandleForReading.fileDescriptor, STDIN_FILENO)
-        posix_spawn_file_actions_adddup2(&fileActions, outputPipe.fileHandleForWriting.fileDescriptor, STDOUT_FILENO)
-        posix_spawn_file_actions_adddup2(&fileActions, errorPipe.fileHandleForWriting.fileDescriptor, STDERR_FILENO)
-
-        // The child inherits NOTHING but the three stdio descriptors
-        // dup2'd above. The Rust reference gets this for free — every
-        // descriptor Rust opens is close-on-exec — and the port must
-        // match: without it a cartridge inherits this process's whole
-        // descriptor table, which is the relay socket to the engine, the
-        // relay listener, and every sibling cartridge's pipes. The
-        // consequences are not theoretical (observed 2026-08-22): when
-        // the host process died, its orphaned cartridges kept the
-        // engine-facing socket open, so the engine never saw EOF, kept
-        // the dead host's slot "healthy", and refused every reconnect
-        // until the app was restarted; and a sibling holding the write
-        // end of another cartridge's stdin means that cartridge never
-        // sees EOF when its own host goes away.
-        var spawnAttr: posix_spawnattr_t?
-        posix_spawnattr_init(&spawnAttr)
-        defer { posix_spawnattr_destroy(&spawnAttr) }
-        posix_spawnattr_setflags(&spawnAttr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
-
-        // The environment: this process's, with the level this host listens
-        // at, which the cartridge sends its log at as LOG frames
-        // (CartridgeLog.swift).
-        var environment = ProcessInfo.processInfo.environment
-        environment[cartridgeLogLevelEnv] = Self.hostLogLevel.word
-        let envp: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer { envp.compactMap { $0 }.forEach { free($0) } }
-
-        // Spawn
-        let spawnResult = posix_spawn(&pid, path, &fileActions, &spawnAttr, argv, envp)
-        guard spawnResult == 0 else {
-            let desc = String(cString: strerror(spawnResult))
-            let msg = "posix_spawn failed for \(path): \(desc)"
+        // In a process group of its own, told this process's id, with its
+        // stdio pipes to this host (`Launch.spawn`).
+        let spawned: Launch.SpawnedCartridge
+        do {
+            spawned = try Launch.spawn(path)
+        } catch {
+            let msg = "\(error)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: .entryPointMissing, message: msg)
             rebuildCapabilities()
             stateLock.unlock()
             throw CartridgeHostError.handshakeFailed(msg)
         }
-
-        // Close child's ends in parent
-        inputPipe.fileHandleForReading.closeFile()
-        outputPipe.fileHandleForWriting.closeFile()
-        errorPipe.fileHandleForWriting.closeFile()
-
-        let stdinHandle = inputPipe.fileHandleForWriting
-        let stdoutHandle = outputPipe.fileHandleForReading
-        let stderrHandle = errorPipe.fileHandleForReading
+        let pid = spawned.pid
+        let stdinHandle = spawned.stdin
+        let stdoutHandle = spawned.stdout
+        let stderrHandle = spawned.stderr
 
         // Drained from the start, so a start that fails can say what the
         // cartridge wrote on stderr, and a full pipe never blocks it.

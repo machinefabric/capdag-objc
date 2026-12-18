@@ -293,6 +293,18 @@ public final class CreditRouter: @unchecked Sendable {
         }
     }
 
+    /// Remove and close every gate: nothing more will grant credit (the host
+    /// has gone). Every waiter is released with `CreditClosed`.
+    public func closeAll(reason: String) {
+        lock.lock()
+        let closing = Array(gates.values)
+        gates.removeAll()
+        lock.unlock()
+        for gate in closing {
+            gate.close(reason: reason)
+        }
+    }
+
     /// Deliver a CREDIT frame's grant to the matching gate.
     /// Returns false when no gate matches (request finished or the sender is
     /// not credit-registered) — a correct no-op, since grants only unblock.
