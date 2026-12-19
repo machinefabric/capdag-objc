@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// version: 1.808.0
+// version: 1.809.17
 import PackageDescription
 
 let package = Package(
@@ -111,7 +111,7 @@ let package = Package(
         // (CartridgeLifecycleTests).
         .executableTarget(
             name: "capdag-lifecycle-cartridge",
-            dependencies: ["Bifaci"],
+            dependencies: ["Bifaci", .product(name: "Ops", package: "ops-objc")],
             path: "Tests/LifecycleCartridge"
         ),
         .executableTarget(

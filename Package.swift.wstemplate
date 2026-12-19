@@ -123,7 +123,7 @@ let package = Package(
         // (CartridgeLifecycleTests).
         .executableTarget(
             name: "capdag-lifecycle-cartridge",
-            dependencies: ["Bifaci"],
+            dependencies: ["Bifaci", .product(name: "Ops", package: "ops-objc")],
             path: "Tests/LifecycleCartridge"
         ),
         .executableTarget(
