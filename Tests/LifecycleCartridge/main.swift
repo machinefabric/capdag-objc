@@ -4,6 +4,7 @@
 
 import Bifaci
 import Foundation
+import Ops
 
 let drainCap = #"cap:in="media:enc=utf8;chunk-stream";test-drain;out="media:void""#
 let ticksCap = #"cap:in="media:tick";test-ticks;out="media:void""#

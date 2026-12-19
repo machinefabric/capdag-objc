@@ -6231,7 +6231,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
 
         // Every handler thread still running, so the end of input can wait
         // for them, a while.
-        let runningHandlers = RunningHandlers()
+        let runningHandlers = HandlerThreads()
 
         // Helper: spawn a handler thread for a request. The handler receives
         // input INCREMENTALLY: dispatch begins at REQ and its
@@ -7007,7 +7007,7 @@ private final class HostGoneSignal: @unchecked Sendable {
 }
 
 /// The handler threads still running.
-private final class RunningHandlers: @unchecked Sendable {
+private final class HandlerThreads: @unchecked Sendable {
     private let condition = NSCondition()
     private var count = 0
 
