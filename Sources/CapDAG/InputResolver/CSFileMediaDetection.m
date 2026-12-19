@@ -127,7 +127,21 @@ static NSError *CSDetectionError(CSInputResolverError code, NSString *path, NSSt
 
 static NSError *CSInspectionFailed(NSString *path, NSString *reason) {
     return CSDetectionError(CSInputResolverErrorInspectionFailed, path,
-                            [NSString stringWithFormat:@"Content inspection failed for %@: %@", path, reason], nil);
+                            [NSString stringWithFormat:@"Content inspection failed for %@: %@", path, reason],
+                            @{CSInputResolverReasonKey: reason});
+}
+
+/// The file could not be inspected: each cartridge in `failures` (dictionaries
+/// of CSInputResolverFailureCartridgeKey and CSInputResolverFailureReasonKey)
+/// was asked what it is and failed.
+static NSError *CSNotInspected(NSString *path, NSArray<NSDictionary<NSString *, NSString *> *> *failures) {
+    NSMutableString *said = [NSMutableString stringWithFormat:@"%@ could not be inspected", path];
+    [failures enumerateObjectsUsingBlock:^(NSDictionary<NSString *, NSString *> *failure, NSUInteger i, BOOL *stop) {
+        [said appendFormat:@"%@ the cartridge '%@' failed: %@", i == 0 ? @":" : @";",
+                           failure[CSInputResolverFailureCartridgeKey], failure[CSInputResolverFailureReasonKey]];
+    }];
+    return CSDetectionError(CSInputResolverErrorNotInspected, path, said,
+                            @{CSInputResolverFailuresKey: [failures copy]});
 }
 
 #pragma mark - The model
@@ -617,11 +631,15 @@ static BOOL CSReadPrefix(NSString *path, uint64_t *outSize, NSData *_Nullable *_
 
 /// Ask every cartridge whose adapter covers a candidate, from `index` on, what
 /// the file is, one after another. Every covering adapter's URN is an owner;
-/// a cartridge is asked once. A cartridge that declines, or fails, claims
-/// nothing; its domain stays covered, so its candidates fall.
+/// a cartridge is asked once. A cartridge that has nothing to claim gives no
+/// answer, and claims nothing. One that fails — its answer an error, or it
+/// could not be asked at all — judged nothing: it is kept in `failures`, and
+/// once every owner has been asked, the caller ends detection with them as
+/// CSInputResolverErrorNotInspected.
 static void CSConsultFrom(NSArray<CSCartridgeAdapter *> *pairs, NSUInteger index, NSString *path,
                           id<CSCartridgeAdapterInvoker> invoker, NSMutableSet<NSString *> *asked,
                           NSMutableArray<CSMediaUrn *> *owners, NSMutableArray<CSMediaUrn *> *claims,
+                          NSMutableArray<NSDictionary<NSString *, NSString *> *> *failures,
                           void (^done)(void)) {
     while (index < pairs.count) {
         CSCartridgeAdapter *pair = pairs[index];
@@ -636,8 +654,11 @@ static void CSConsultFrom(NSArray<CSCartridgeAdapter *> *pairs, NSUInteger index
                                            filePath:path
                                          completion:^(NSArray<NSString *> *answer, NSError *error) {
             if (error) {
-                NSLog(@"[CSFileMediaDetection] cartridge '%@' (adapter %@) failed to inspect %@: %@",
-                      pair.cartridgeId, [pair.adapterUrn toString], path, error.localizedDescription);
+                NSString *reason = error.userInfo[CSInputResolverReasonKey] ?: error.localizedDescription;
+                [failures addObject:@{
+                    CSInputResolverFailureCartridgeKey: pair.cartridgeId,
+                    CSInputResolverFailureReasonKey: reason,
+                }];
             } else {
                 for (NSString *claim in answer) {
                     NSError *parseError = nil;
@@ -650,7 +671,7 @@ static void CSConsultFrom(NSArray<CSCartridgeAdapter *> *pairs, NSUInteger index
                     }
                 }
             }
-            CSConsultFrom(pairs, next, path, invoker, asked, owners, claims, done);
+            CSConsultFrom(pairs, next, path, invoker, asked, owners, claims, failures, done);
         }];
         return;
     }
@@ -684,7 +705,12 @@ void CSDetectFileMedia(NSString *path,
         NSArray<CSCartridgeAdapter *> *pairs = [adapters adaptersForCandidates:urns];
         NSMutableArray<CSMediaUrn *> *owners = [NSMutableArray array];
         NSMutableArray<CSMediaUrn *> *claims = [NSMutableArray array];
-        CSConsultFrom(pairs, 0, path, invoker, [NSMutableSet set], owners, claims, ^{
+        NSMutableArray<NSDictionary<NSString *, NSString *> *> *failures = [NSMutableArray array];
+        CSConsultFrom(pairs, 0, path, invoker, [NSMutableSet set], owners, claims, failures, ^{
+            if (failures.count > 0) {
+                completion(nil, CSNotInspected(path, failures));
+                return;
+            }
             NSString *failure = nil;
             CSTwoKinds *refused = nil;
             NSArray<CSMediaUrn *> *survivors =

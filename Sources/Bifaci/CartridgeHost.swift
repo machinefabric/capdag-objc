@@ -586,6 +586,31 @@ let CARTRIDGE_EXIT_WAIT_LIMIT: TimeInterval = 5.0
 /// How often the process is asked whether it has exited.
 let CARTRIDGE_REAP_POLL: TimeInterval = 0.02
 
+/// How long a cartridge the host starts has to greet it (HELLO), from the
+/// spawn. A process that ends before then is seen at once, by the end of its
+/// output, and reported as having ended while starting; this bounds only a
+/// process that is alive and says nothing. Everything that waits on a start
+/// (the switch's identity probe among them) waits at least this long, so the
+/// host's verdict comes first. Mirrors the reference CARTRIDGE_START_TIMEOUT.
+public let CARTRIDGE_START_TIMEOUT: TimeInterval = 60.0
+
+/// What a blocking step of a cartridge's start came to, handed from the thread
+/// that ran it to the one waiting on it under the start's deadline. Written
+/// once before the step's semaphore is signalled, read once after it is
+/// waited on.
+final class CartridgeStartStep<T>: @unchecked Sendable {
+    var outcome: Result<T, Error>?
+    let done = DispatchSemaphore(value: 0)
+
+    /// Run `step` on a thread of its own.
+    init(_ step: @escaping @Sendable () throws -> T) {
+        Thread.detachNewThread { [self] in
+            outcome = Result { try step() }
+            done.signal()
+        }
+    }
+}
+
 /// Wait, by asking, up to `limit` for `pid` to exit, and collect it. A process
 /// still running then is killed, and collected.
 func awaitCartridgeExit(pid: pid_t, limit: TimeInterval) -> CartridgeProcessEnd {
@@ -2386,7 +2411,22 @@ public final class CartridgeHost: @unchecked Sendable {
                     sendToRelay(err)
                     return
                 } catch {
-                    var err = Frame.err(id: frame.id, code: "SPAWN_FAILED", attributionClass: .environment, message: "Failed to spawn cartridge: \(error.localizedDescription)")
+                    // A cartridge that could not be started is told why:
+                    // CARTRIDGE_UNAVAILABLE, with the failure recorded against
+                    // it, which the next RelayNotify carries. The host and its
+                    // other cartridges go on. Mirrors the reference host.
+                    stateLock.lock()
+                    let recorded = cartridges[cartridgeIdx].attachmentError?.message
+                    stateLock.unlock()
+                    let message: String
+                    if let recorded = recorded {
+                        message = recorded
+                    } else if case CartridgeHostError.handshakeFailed(let said) = error {
+                        message = said
+                    } else {
+                        message = "\(error)"
+                    }
+                    var err = Frame.err(id: frame.id, code: "CARTRIDGE_UNAVAILABLE", attributionClass: .environment, message: message)
                     err.routingId = xid
                     sendToRelay(err)
                     return
@@ -3770,19 +3810,51 @@ public final class CartridgeHost: @unchecked Sendable {
         let reader = FrameReader(handle: stdoutHandle)
         let writer = FrameWriter(handle: stdinHandle)
 
-        let handshakeResult: HandshakeResult
-        do {
-            handshakeResult = try performHandshakeWithManifest(reader: reader, writer: writer)
-        } catch {
-            // HELLO failure → permanent removal (binary is broken)
+        // The start — HELLO, then the identity check — has one deadline from
+        // the spawn. A process that ends before it greets ends its output,
+        // which ends the handshake at once.
+        let startDeadline = DispatchTime.now() + CARTRIDGE_START_TIMEOUT
+        let greeting = CartridgeStartStep { try performHandshakeWithManifest(reader: reader, writer: writer) }
+        if greeting.done.wait(timeout: startDeadline) == .timedOut {
             kill(pid, SIGKILL)
-            _ = waitpid(pid, nil, 0)
+            greeting.done.wait() // the process is stopped, so its output ends
+            _ = awaitCartridgeExit(pid: pid, limit: CARTRIDGE_EXIT_WAIT_LIMIT)
             writer.close()
             stdoutHandle.closeFile()
             let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
             stderrHandle.closeFile()
 
-            let msg = "HELLO failed for \(path): \(error.localizedDescription)\(stderrSaid)"
+            let msg = "Cartridge '\(path)' was started but did not greet its host within \(Int(CARTRIDGE_START_TIMEOUT)) s, so it was stopped\(stderrSaid)"
+            stateLock.lock()
+            cartridges[idx].recordAttachmentError(kind: .handshakeFailed, message: msg)
+            rebuildCapabilities()
+            stateLock.unlock()
+
+            throw CartridgeHostError.handshakeFailed(msg)
+        }
+        let handshakeResult: HandshakeResult
+        switch greeting.outcome! {
+        case .success(let result):
+            handshakeResult = result
+        case .failure(let error):
+            // HELLO failure → permanent removal (binary is broken). A process
+            // whose output ended is asked how it ended, so a cartridge that
+            // died while starting is said to have.
+            let ended: String
+            switch awaitCartridgeExit(pid: pid, limit: CARTRIDGE_EXIT_WAIT_LIMIT) {
+            case .exited(let status):
+                ended = "ended while starting (\(describeCartridgeExit(status)))"
+            case .unknown(let why):
+                ended = "did not start, and whether it exited could not be read (\(why))"
+            case .killed, .noProcess:
+                ended = "did not start"
+            }
+            writer.close()
+            stdoutHandle.closeFile()
+            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
+            stderrHandle.closeFile()
+
+            let msg = "Cartridge '\(path)' \(ended): HELLO failed: \(error.localizedDescription)\(stderrSaid)"
             stateLock.lock()
             cartridges[idx].recordAttachmentError(kind: .handshakeFailed, message: msg)
             rebuildCapabilities()
@@ -3820,10 +3892,26 @@ public final class CartridgeHost: @unchecked Sendable {
 
         // Identity verification: send nonce, expect echo. Mirrors the Rust
         // host_runtime identity check and proves the protocol stack works
-        // end-to-end for this cartridge.
-        do {
-            try Self.verifyCartridgeIdentity(reader: reader, writer: writer)
-        } catch {
+        // end-to-end for this cartridge. Within the start's deadline.
+        let identity = CartridgeStartStep { try Self.verifyCartridgeIdentity(reader: reader, writer: writer) }
+        if identity.done.wait(timeout: startDeadline) == .timedOut {
+            kill(pid, SIGKILL)
+            identity.done.wait() // the process is stopped, so its output ends
+            _ = awaitCartridgeExit(pid: pid, limit: CARTRIDGE_EXIT_WAIT_LIMIT)
+            writer.close()
+            stdoutHandle.closeFile()
+            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
+            stderrHandle.closeFile()
+
+            let msg = "Cartridge '\(path)' greeted its host but did not answer the identity check within \(Int(CARTRIDGE_START_TIMEOUT)) s of starting, so it was stopped\(stderrSaid)"
+            stateLock.lock()
+            cartridges[idx].recordAttachmentError(kind: .identityRejected, message: msg)
+            rebuildCapabilities()
+            stateLock.unlock()
+
+            throw CartridgeHostError.handshakeFailed(msg)
+        }
+        if case .failure(let error) = identity.outcome! {
             kill(pid, SIGKILL)
             _ = waitpid(pid, nil, 0)
             writer.close()

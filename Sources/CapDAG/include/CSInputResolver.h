@@ -61,7 +61,12 @@ typedef NS_ERROR_ENUM(CSInputResolverErrorDomain, CSInputResolverError) {
     /// begins on it: the extension names no source (the extension under
     /// CSInputResolverExtensionKey, its kinds under CSInputResolverKindsKey,
     /// their join under CSInputResolverJoinKey)
-    CSInputResolverErrorNamesNoSource = 14
+    CSInputResolverErrorNamesNoSource = 14,
+    /// The file could not be inspected: a cartridge owning one of its
+    /// candidates was asked what it is and failed, so nothing was decided
+    /// (each failure under CSInputResolverFailuresKey, in the order the
+    /// cartridges were asked)
+    CSInputResolverErrorNotInspected = 15
 };
 
 /// userInfo key of a CSInputResolverErrorDomain error about one file: its path
@@ -84,6 +89,18 @@ FOUNDATION_EXPORT NSString * const CSInputResolverProvenKey;
 /// extension names (NSArray<NSString *>), and their join (NSString).
 FOUNDATION_EXPORT NSString * const CSInputResolverKindsKey;
 FOUNDATION_EXPORT NSString * const CSInputResolverJoinKey;
+
+/// userInfo key of a CSInputResolverErrorInspectionFailed error: why, without
+/// the file's path (NSString).
+FOUNDATION_EXPORT NSString * const CSInputResolverReasonKey;
+
+/// userInfo key of a CSInputResolverErrorNotInspected error: each cartridge
+/// that failed, in the order asked (NSArray of NSDictionary, each with the
+/// cartridge's id under CSInputResolverFailureCartridgeKey and why under
+/// CSInputResolverFailureReasonKey, both NSString).
+FOUNDATION_EXPORT NSString * const CSInputResolverFailuresKey;
+FOUNDATION_EXPORT NSString * const CSInputResolverFailureCartridgeKey;
+FOUNDATION_EXPORT NSString * const CSInputResolverFailureReasonKey;
 
 #pragma mark - Content Structure
 

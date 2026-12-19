@@ -1061,7 +1061,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         let frame = try Self.readProtocolFrame(engineReader)
         XCTAssertNotNil(frame, "Must receive ERR frame for failed spawn")
         XCTAssertEqual(frame!.frameType, .err, "Failed spawn must return ERR")
-        XCTAssertEqual(frame!.errorCode, "SPAWN_FAILED", "Error code must be SPAWN_FAILED")
+        XCTAssertEqual(frame!.errorCode, "CARTRIDGE_UNAVAILABLE", "a cartridge that cannot be started is unavailable")
 
         engineToHost.fileHandleForWriting.closeFile()
         try? await hostTask.value
@@ -1150,7 +1150,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         // fails here only because the fixture is not a program.
         let (started, _) = try await startBundled { try hashCartridgeDirectory($0) }
         XCTAssertEqual(started.frameType, .err)
-        XCTAssertEqual(started.errorCode, "SPAWN_FAILED", "an unchanged cartridge must pass the check and be started")
+        XCTAssertEqual(started.errorCode, "CARTRIDGE_UNAVAILABLE", "an unchanged cartridge must pass the check and be started")
         let startedSaid = started.errorMessage ?? ""
         XCTAssertFalse(startedSaid.contains("was changed"), "an unchanged cartridge must pass the check: \(startedSaid)")
         XCTAssertTrue(startedSaid.contains("posix_spawn failed"), "an unchanged cartridge must be started: \(startedSaid)")
