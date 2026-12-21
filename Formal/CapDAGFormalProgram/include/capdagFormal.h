@@ -523,6 +523,62 @@ lungo_value *capdagFormal_effect_none(void);
 /* CapDAG.Effect.patch; takes ownership of the fields. */
 lungo_value *capdagFormal_effect_patch(void);
 
+/* CapDAG.RankPolicy */
+#define CAPDAGFORMAL_RANK_POLICY_FINGERPRINT "103597901d711af6d987cdcc0f7563d024b932ac98d9b85c6b2bfaa891af8106"
+lungo_type *capdagFormal_rank_policy_type(void);
+#define CAPDAGFORMAL_RANK_POLICY_INTENT 0
+/* CapDAG.RankPolicy.intent; takes ownership of the fields. */
+lungo_value *capdagFormal_rank_policy_intent(void);
+#define CAPDAGFORMAL_RANK_POLICY_SHORTEST 1
+/* CapDAG.RankPolicy.shortest; takes ownership of the fields. */
+lungo_value *capdagFormal_rank_policy_shortest(void);
+#define CAPDAGFORMAL_RANK_POLICY_COST 2
+/* CapDAG.RankPolicy.cost; takes ownership of the fields. */
+lungo_value *capdagFormal_rank_policy_cost(void);
+
+/* CapDAG.Reading */
+#define CAPDAGFORMAL_READING_FINGERPRINT "b35886a2caf9d06d1901bd453913fd9afd1f0be425517a7c3ba92479c395b90d"
+lungo_type *capdagFormal_reading_type(void);
+#define CAPDAGFORMAL_READING_COMBINE 0
+/* CapDAG.Reading.combine; takes ownership of the fields. */
+lungo_value *capdagFormal_reading_combine(void);
+#define CAPDAGFORMAL_READING_EACH 1
+/* CapDAG.Reading.each; takes ownership of the fields. */
+lungo_value *capdagFormal_reading_each(void);
+#define CAPDAGFORMAL_READING_NEITHER 2
+/* CapDAG.Reading.neither; takes ownership of the fields. */
+lungo_value *capdagFormal_reading_neither(void);
+
+/* CapDAG.PlanCost */
+#define CAPDAGFORMAL_PLAN_COST_FINGERPRINT "ca6757c75af4dab3f6efdad87914f9524260a9b042a627ece95c037f1b70d50e"
+lungo_type *capdagFormal_plan_cost_type(void);
+#define CAPDAGFORMAL_PLAN_COST_MK 0
+/* CapDAG.PlanCost.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_plan_cost_mk(lungo_value *cap_steps, lungo_value *total_steps, lungo_value *max_leg_depth, lungo_value *near, lungo_value *reach, lungo_value *combined);
+/* Field capSteps of CapDAG.PlanCost.mk (borrowed). */
+const lungo_value *capdagFormal_plan_cost_cap_steps(const lungo_value *v);
+/* Field totalSteps of CapDAG.PlanCost.mk (borrowed). */
+const lungo_value *capdagFormal_plan_cost_total_steps(const lungo_value *v);
+/* Field maxLegDepth of CapDAG.PlanCost.mk (borrowed). */
+const lungo_value *capdagFormal_plan_cost_max_leg_depth(const lungo_value *v);
+/* Field near of CapDAG.PlanCost.mk (borrowed). */
+const lungo_value *capdagFormal_plan_cost_near(const lungo_value *v);
+/* Field reach of CapDAG.PlanCost.mk (borrowed). */
+const lungo_value *capdagFormal_plan_cost_reach(const lungo_value *v);
+/* Field combined of CapDAG.PlanCost.mk (borrowed). */
+const lungo_value *capdagFormal_plan_cost_combined(const lungo_value *v);
+
+/* CapDAG.RouteKey */
+#define CAPDAGFORMAL_ROUTE_KEY_FINGERPRINT "12032670a1c6762c8ecb1733728f7daf6115a9b4f22a6f14c32f1955debab86d"
+lungo_type *capdagFormal_route_key_type(void);
+#define CAPDAGFORMAL_ROUTE_KEY_MK 0
+/* CapDAG.RouteKey.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_route_key_mk(lungo_value *near, lungo_value *caps);
+/* Field near of CapDAG.RouteKey.mk (borrowed). */
+const lungo_value *capdagFormal_route_key_near(const lungo_value *v);
+/* Field caps of CapDAG.RouteKey.mk (borrowed). */
+const lungo_value *capdagFormal_route_key_caps(const lungo_value *v);
+
 /* CapDAG.Exec.WfQuery */
 #define CAPDAGFORMAL_WF_QUERY_FINGERPRINT "07629955483d5bf47510eb149641f29757ccb66717fa8c88e0696612276a145d"
 lungo_type *capdagFormal_wf_query_type(void);
@@ -1082,6 +1138,22 @@ int32_t capdagFormal_may_dispatch(const lungo_value *candidate, const lungo_valu
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_may_flow(const lungo_value *a, const lungo_value *b, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Exec.planNear : List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → Nat × Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_plan_near(const lungo_value *targets, const lungo_value *outputs, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Exec.planRank : CapDAG.RankPolicy → CapDAG.Reading → List CapDAG.PlanCost → List Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_plan_rank(const lungo_value *policy, const lungo_value *reading, const lungo_value *cs, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Exec.planRequestReading : Bool → List CapDAG.Reading → CapDAG.Reading */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_plan_request_reading(const lungo_value *roles, const lungo_value *rs, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Exec.planSourceReading : Option CapDAG.RouteKey → Option CapDAG.RouteKey → CapDAG.Reading */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_plan_source_reading(const lungo_value *gather, const lungo_value *mapped, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Exec.queryAdmits : CapDAG.Exec.WfQuery → CapDAG.Exec.WfCap → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_query_admits(const lungo_value *q, const lungo_value *c, lungo_value **result, lungo_error **error);
@@ -1117,6 +1189,10 @@ int32_t capdagFormal_query_producing(const lungo_value *output, const lungo_valu
 /* CapDAG.Exec.rankingKey : CapDAG.Exec.WfCap → CapDAG.Exec.WfCap → Nat × Nat */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_ranking_key(const lungo_value *candidate, const lungo_value *request, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Exec.routeNearness : TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Nat × Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_route_nearness(const lungo_value *given, const lungo_value *target, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Exec.routesInOrder : TaggedUrn.Exec.Wf → List (List CapDAG.Exec.WfCap × TaggedUrn.Exec.Wf) → List Nat */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
