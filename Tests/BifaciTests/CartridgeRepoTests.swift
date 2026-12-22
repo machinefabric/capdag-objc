@@ -230,7 +230,7 @@ final class CartridgeRepoTests: XCTestCase {
         XCTAssertEqual(oldHost.resolvedVersion, "1.405.1007")
         XCTAssertEqual(oldHost.resolvedBuild?.fabricManifestVersion, 21)
         XCTAssertEqual(oldHost.resolvedBuild?.primaryPackage()?.name, "pdfcartridge-1.405.1007.deb")
-        XCTAssertEqual(oldHost.reason, "pdfcartridge 1.406.0, the newest, has no linux-x86_64 build for fabric manifest 21; 1.405.1007 is the newest that runs here")
+        XCTAssertEqual(oldHost.reason, "pdfcartridge 1.405.1007, not the newest: 1.406.0 is for fabric manifest 23, and this host has 21")
 
         let newHost = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
         XCTAssertEqual(newHost.status, .compatible)
@@ -250,11 +250,11 @@ final class CartridgeRepoTests: XCTestCase {
         XCTAssertEqual(r.status, .incompatible)
         XCTAssertNil(r.resolvedVersion)
         XCTAssertNil(r.resolvedBuild)
-        XCTAssertEqual(r.reason, "No installable linux-x86_64 build of pdfcartridge for fabric manifest 22; its builds are for manifest 23, 21")
+        XCTAssertEqual(r.reason, "no version of pdfcartridge runs here: its builds for linux-x86_64 are for fabric manifest 23, 21, and this host has 22")
 
         let none = cartridge.resolveForHost("windows-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
         XCTAssertEqual(none.status, .incompatible)
-        XCTAssertEqual(none.reason, "No installable windows-x86_64 build of pdfcartridge in any version")
+        XCTAssertEqual(none.reason, "no version of pdfcartridge has a build for windows-x86_64 that this host installs")
     }
 
     // TEST7408: a build that records no fabric manifest, or manifest 0, is refused, naming the cartridge, the version, the build and its platform.
@@ -274,36 +274,41 @@ final class CartridgeRepoTests: XCTestCase {
 
     // MARK: - glibc (TEST7461-7462)
 
-    // TEST7461: a host installs only a build its system has the glibc for. The newest version that needs a newer one is passed over for an older one that runs, saying what the newest needs and what the system has; when none runs, nothing is installed and the reason names the newest and its glibc; a system with that glibc takes the newest.
+    // TEST7461: a host installs only a build its system has the glibc for. The newest version that needs a newer one is passed over for an older one that runs, naming both, what the newest needs and what the system has; when none runs, nothing is installed and the reason names the least any version needs; a system with the newest's glibc takes the newest.
     func test7461_resolveForHostInstallsWhatTheSystemsGlibcRuns() {
-        var cartridge = cartridgeWithVersions("pdfcartridge", [
-            ("1.409.1021", [("linux-x86_64", "deb", "pdfcartridge-1.409.1021.deb", 23)]),
-            ("1.405.1007", [("linux-x86_64", "deb", "pdfcartridge-1.405.1007.deb", 23)]),
-        ])
-        cartridge.versions["1.409.1021"] = CartridgeVersionData(
-            releaseDate: "2026-02-07", changelog: [], minAppVersion: "",
-            builds: [buildForPlatform("linux-x86_64", "deb", "pdfcartridge-1.409.1021.deb", 23, glibc: "2.43")], notesURL: nil)
+        var cartridge = cartridgeWithVersions("pdfcartridge", [])
+        for (version, glibc) in [("1.409.1021", "2.43"), ("1.405.1007", "2.35"), ("1.404.1005", "2.36")] {
+            cartridge.availableVersions.append(version)
+            cartridge.versions[version] = CartridgeVersionData(
+                releaseDate: "2026-02-07", changelog: [], minAppVersion: "",
+                builds: [buildForPlatform("linux-x86_64", "deb", "pdfcartridge-\(version).deb", 23, glibc: glibc)], notesURL: nil)
+        }
 
         let newest = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.43", hostFabricManifestVersion: 23)
         XCTAssertEqual(newest.status, .compatible)
         XCTAssertEqual(newest.resolvedVersion, "1.409.1021")
         XCTAssertNil(newest.reason)
-        XCTAssertNil(newest.passedOver)
+        XCTAssertNil(newest.newest)
 
-        let older = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
-        XCTAssertEqual(older.status, .compatibleOutdated)
-        XCTAssertEqual(older.resolvedVersion, "1.405.1007")
-        XCTAssertEqual(older.resolvedBuild?.primaryPackage()?.name, "pdfcartridge-1.405.1007.deb")
-        XCTAssertEqual(older.passedOver, "pdfcartridge 1.409.1021, the newest, needs glibc 2.43 and this system has 2.41")
-        XCTAssertEqual(older.reason, "pdfcartridge 1.409.1021, the newest, needs glibc 2.43 and this system has 2.41; 1.405.1007 is the newest that runs here")
+        // 2.35 runs a build that needs 2.35.
+        for has in ["2.41", "2.35"] {
+            let older = cartridge.resolveForHost("linux-x86_64", hostGlibc: has, hostFabricManifestVersion: 23)
+            XCTAssertEqual(older.status, .compatibleOutdated)
+            XCTAssertEqual(older.resolvedVersion, "1.405.1007")
+            XCTAssertEqual(older.resolvedBuild?.primaryPackage()?.name, "pdfcartridge-1.405.1007.deb")
+            let reason = "1.409.1021 needs glibc 2.43 or later, and this system has \(has)"
+            XCTAssertEqual(older.reason, "pdfcartridge 1.405.1007, not the newest: \(reason)")
+            XCTAssertEqual(older.newest, PassedOver(version: "1.409.1021", reason: reason))
+        }
 
-        // 2.9 is older than 2.34: releases are numbers, not text.
-        for (glibc, has) in [("2.31", "this system has 2.31"), ("2.9", "this system has 2.9"), (nil, "this system has no glibc")] as [(String?, String)] {
-            let none = cartridge.resolveForHost("linux-x86_64", hostGlibc: glibc, hostFabricManifestVersion: 23)
+        // 2.9 is older than 2.35: releases are numbers, not text.
+        for has in ["2.31", "2.9"] {
+            let none = cartridge.resolveForHost("linux-x86_64", hostGlibc: has, hostFabricManifestVersion: 23)
             XCTAssertEqual(none.status, .incompatible, has)
             XCTAssertNil(none.resolvedVersion)
             XCTAssertNil(none.resolvedBuild)
-            XCTAssertEqual(none.reason, "pdfcartridge 1.409.1021 needs glibc 2.43 and \(has), and no older version runs here")
+            XCTAssertNil(none.newest)
+            XCTAssertEqual(none.reason, "no version of pdfcartridge runs here: the least any needs is glibc 2.35, and this system has \(has)")
         }
     }
 

@@ -1673,20 +1673,16 @@ public enum Choice {
     /// Lean's CapDAG.Registry.Install.Choice.current.
     case current(version: String)
     /// Lean's CapDAG.Registry.Install.Choice.outdated.
-    case outdated(version: String, why: Passed)
-    /// Lean's CapDAG.Registry.Install.Choice.needsNewer.
-    case needsNewer(version: String, glibc: Glibc)
-    /// Lean's CapDAG.Registry.Install.Choice.noPlatform.
-    case noPlatform
-    /// Lean's CapDAG.Registry.Install.Choice.otherManifests.
-    case otherManifests(manifests: [LungoNat])
+    case outdated(version: String, newest: String, why: Miss)
+    /// Lean's CapDAG.Registry.Install.Choice.nothing.
+    case nothing(why: Miss)
 }
 
 extension Choice: Equatable {}
 
 extension Choice {
     /// The layout fingerprint of Lean's CapDAG.Registry.Install.Choice.
-    public static var lungoFingerprint: String { "7eda9e5ace8e0ceb60fa6ac9709fcb64dbf8c4e5d7012a006128e161ff3980a3" }
+    public static var lungoFingerprint: String { "1a3b1b5c713f2324da9510cf5c4bb8ee8989b4999423a5efa025e4f1bf8503c2" }
 
     /// Describes CapDAG.Registry.Install.Choice for polymorphic functions.
     public static var lungoType: LungoType<Choice> {
@@ -1697,28 +1693,21 @@ extension Choice {
                 case .current(let version):
                     w.u32(0)
                     try Lungo.string.encode(&w, version)
-                case .outdated(let version, let why):
+                case .outdated(let version, let newest, let why):
                     w.u32(1)
                     try Lungo.string.encode(&w, version)
-                    try Passed.lungoType.encode(&w, why)
-                case .needsNewer(let version, let glibc):
+                    try Lungo.string.encode(&w, newest)
+                    try Miss.lungoType.encode(&w, why)
+                case .nothing(let why):
                     w.u32(2)
-                    try Lungo.string.encode(&w, version)
-                    try Glibc.lungoType.encode(&w, glibc)
-                case .noPlatform:
-                    w.u32(3)
-                case .otherManifests(let manifests):
-                    w.u32(4)
-                    try Lungo.list(Lungo.nat).encode(&w, manifests)
+                    try Miss.lungoType.encode(&w, why)
                 }
             },
             decode: { r in
                 switch try r.u32() {
                 case 0: return .current(version: try Lungo.string.decode(&r))
-                case 1: return .outdated(version: try Lungo.string.decode(&r), why: try Passed.lungoType.decode(&r))
-                case 2: return .needsNewer(version: try Lungo.string.decode(&r), glibc: try Glibc.lungoType.decode(&r))
-                case 3: return .noPlatform
-                case 4: return .otherManifests(manifests: try Lungo.list(Lungo.nat).decode(&r))
+                case 1: return .outdated(version: try Lungo.string.decode(&r), newest: try Lungo.string.decode(&r), why: try Miss.lungoType.decode(&r))
+                case 2: return .nothing(why: try Miss.lungoType.decode(&r))
                 case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Install.Choice")
                 }
             })
@@ -2230,38 +2219,44 @@ extension Build {
     }
 }
 
-/// Lean's CapDAG.Registry.Install.Passed.
-public enum Passed {
-    /// Lean's CapDAG.Registry.Install.Passed.noBuild.
+/// Lean's CapDAG.Registry.Install.Miss.
+public enum Miss {
+    /// Lean's CapDAG.Registry.Install.Miss.noBuild.
     case noBuild
-    /// Lean's CapDAG.Registry.Install.Passed.needs.
-    case needs(glibc: Glibc)
+    /// Lean's CapDAG.Registry.Install.Miss.otherManifests.
+    case otherManifests(manifests: [LungoNat])
+    /// Lean's CapDAG.Registry.Install.Miss.needsGlibc.
+    case needsGlibc(least: Glibc)
 }
 
-extension Passed: Equatable {}
+extension Miss: Equatable {}
 
-extension Passed {
-    /// The layout fingerprint of Lean's CapDAG.Registry.Install.Passed.
-    public static var lungoFingerprint: String { "19f9a6da6b396244bf1cd350a2f28bce5233f0ce308e523afb5127ba18482f0a" }
+extension Miss {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Install.Miss.
+    public static var lungoFingerprint: String { "bdbeca6b855e2700729eac29ca84b97db0b0ddf102519cbf80d95f87867e8633" }
 
-    /// Describes CapDAG.Registry.Install.Passed for polymorphic functions.
-    public static var lungoType: LungoType<Passed> {
-        LungoType<Passed>(
+    /// Describes CapDAG.Registry.Install.Miss for polymorphic functions.
+    public static var lungoType: LungoType<Miss> {
+        LungoType<Miss>(
             expr: Lungo.inductiveExpr(52),
             encode: { w, v in
                 switch v {
                 case .noBuild:
                     w.u32(0)
-                case .needs(let glibc):
+                case .otherManifests(let manifests):
                     w.u32(1)
-                    try Glibc.lungoType.encode(&w, glibc)
+                    try Lungo.list(Lungo.nat).encode(&w, manifests)
+                case .needsGlibc(let least):
+                    w.u32(2)
+                    try Glibc.lungoType.encode(&w, least)
                 }
             },
             decode: { r in
                 switch try r.u32() {
                 case 0: return .noBuild
-                case 1: return .needs(glibc: try Glibc.lungoType.decode(&r))
-                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Install.Passed")
+                case 1: return .otherManifests(manifests: try Lungo.list(Lungo.nat).decode(&r))
+                case 2: return .needsGlibc(least: try Glibc.lungoType.decode(&r))
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Install.Miss")
                 }
             })
     }
@@ -3304,12 +3299,11 @@ public func withinComplete(_ stated: TaggedUrnFormal.Wf, _ output: TaggedUrnForm
         returns: .value(Lungo.bool))
 }
 
-/// Lean's CapDAG.Registry.Install.resolve : String →   List CapDAG.Registry.Install.Listed →     String → Nat → Option CapDAG.Registry.Runs.Glibc → CapDAG.Registry.Install.Choice
-public func resolve(_ latest: String, _ versions: [Listed], _ platform: String, _ manifest: LungoNat, _ has: Glibc?) throws -> Choice {
+/// Lean's CapDAG.Registry.Install.resolve : List CapDAG.Registry.Install.Listed → String → Nat → Option CapDAG.Registry.Runs.Glibc → CapDAG.Registry.Install.Choice
+public func resolve(_ versions: [Listed], _ platform: String, _ manifest: LungoNat, _ has: Glibc?) throws -> Choice {
     return try program.invoke(
         entry(capdagFormal__call_l_CapDAG_dRegistry_dInstall_dresolve), typeArgs: [],
         args: { w in
-            try Lungo.string.encode(&w, latest)
             try Lungo.list(Listed.lungoType).encode(&w, versions)
             try Lungo.string.encode(&w, platform)
             try Lungo.nat.encode(&w, manifest)
@@ -9191,142 +9185,13 @@ public let assuranceJSON = #"""
       }
     },
     {
-      "name": "CapDAG.Registry.Install.manifestsFor_nodup",
-      "relation": "lungo.law",
-      "subjects": [
-        "CapDAG.Registry.Install.manifestsFor"
-      ],
-      "specifications": [],
-      "statement": "∀ (platform : String) (versions : List CapDAG.Registry.Install.Listed),\n  (CapDAG.Registry.Install.manifestsFor platform versions).Nodup",
-      "status": "proved",
-      "evidence_trust": {
-        "axioms": [
-          "Quot.sound",
-          "propext"
-        ],
-        "depends_on_sorry": false
-      },
-      "assumptions": [],
-      "package": "capdagFormal",
-      "fingerprint": "b79d9673b0cc72bbfc99f06f2bd426604759a6bbe6e35dbb31dd2ffa5d66bc71",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Registry/Laws/Install.lean",
-        "start": {
-          "line": 80,
-          "column": 1
-        },
-        "end": {
-          "line": 84,
-          "column": 42
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Registry.Install.mem_manifestsFor",
-      "relation": "lungo.law",
-      "subjects": [
-        "CapDAG.Registry.Install.manifestsFor"
-      ],
-      "specifications": [],
-      "statement": "∀ (platform : String) (versions : List CapDAG.Registry.Install.Listed) (m : Nat),\n  m ∈ CapDAG.Registry.Install.manifestsFor platform versions ↔\n    ∃ l, l ∈ versions ∧ ∃ b, b ∈ l.builds ∧ b.installable = true ∧ b.platform = platform ∧ b.manifest = m",
-      "status": "proved",
-      "evidence_trust": {
-        "axioms": [
-          "Quot.sound",
-          "propext"
-        ],
-        "depends_on_sorry": false
-      },
-      "assumptions": [],
-      "package": "capdagFormal",
-      "fingerprint": "a90b8a90679154c7e17fea1c9ced574bbee04ae9e79382e84261b10927193eb9",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Registry/Laws/Install.lean",
-        "start": {
-          "line": 63,
-          "column": 1
-        },
-        "end": {
-          "line": 78,
-          "column": 40
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Registry.Install.passed_needs",
-      "relation": "lungo.law",
-      "subjects": [
-        "CapDAG.Registry.Install.passed"
-      ],
-      "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (g : CapDAG.Registry.Runs.Glibc),\n  CapDAG.Registry.Install.passed latest versions platform manifest has = CapDAG.Registry.Install.Passed.needs g →\n    CapDAG.Registry.Runs.runs (some g) has = false ∧\n      ∃ l,\n        l ∈ versions ∧\n          l.version = latest ∧\n            ∃ b, b ∈ l.builds ∧ CapDAG.Registry.Install.Build.isFor platform manifest b = true ∧ b.needs = some g",
-      "status": "proved",
-      "evidence_trust": {
-        "axioms": [
-          "Quot.sound",
-          "propext"
-        ],
-        "depends_on_sorry": false
-      },
-      "assumptions": [],
-      "package": "capdagFormal",
-      "fingerprint": "cc7b0696d0ca963f027b929ac2eb2970b365e40bb2f7eda80a7e5340a7c47126",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Registry/Laws/Install.lean",
-        "start": {
-          "line": 241,
-          "column": 1
-        },
-        "end": {
-          "line": 258,
-          "column": 14
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Registry.Install.passed_noBuild",
-      "relation": "lungo.law",
-      "subjects": [
-        "CapDAG.Registry.Install.passed"
-      ],
-      "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc),\n  CapDAG.Registry.Install.passed latest versions platform manifest has = CapDAG.Registry.Install.Passed.noBuild →\n    ∀ (l : CapDAG.Registry.Install.Listed),\n      l ∈ versions →\n        l.version = latest →\n          ∀ (b : CapDAG.Registry.Install.Build),\n            b ∈ l.builds →\n              CapDAG.Registry.Install.Build.isFor platform manifest b = true →\n                CapDAG.Registry.Runs.runs b.needs has = true",
-      "status": "proved",
-      "evidence_trust": {
-        "axioms": [
-          "Classical.choice",
-          "Quot.sound",
-          "propext"
-        ],
-        "depends_on_sorry": false
-      },
-      "assumptions": [],
-      "package": "capdagFormal",
-      "fingerprint": "8c68298db33000fb8343b7dbf014c5dfe9ec782c9bd9b271c4ed8e42c2c4b3d4",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Registry/Laws/Install.lean",
-        "start": {
-          "line": 260,
-          "column": 1
-        },
-        "end": {
-          "line": 274,
-          "column": 61
-        }
-      }
-    },
-    {
       "name": "CapDAG.Registry.Install.resolve_admitted",
       "relation": "lungo.law",
       "subjects": [
         "CapDAG.Registry.Install.resolve"
       ],
       "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (v : String),\n  (CapDAG.Registry.Install.resolve latest versions platform manifest has = CapDAG.Registry.Install.Choice.current v ∨\n      ∃ why,\n        CapDAG.Registry.Install.resolve latest versions platform manifest has =\n          CapDAG.Registry.Install.Choice.outdated v why) →\n    ∃ l,\n      l ∈ versions ∧\n        l.version = v ∧\n          ∃ b,\n            b ∈ l.builds ∧\n              CapDAG.Registry.Install.Build.isFor platform manifest b = true ∧\n                CapDAG.Registry.Runs.runs b.needs has = true",
+      "statement": "∀ (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (v : String),\n  (CapDAG.Registry.Install.resolve versions platform manifest has = CapDAG.Registry.Install.Choice.current v ∨\n      ∃ n why,\n        CapDAG.Registry.Install.resolve versions platform manifest has =\n          CapDAG.Registry.Install.Choice.outdated v n why) →\n    ∃ l, l ∈ versions ∧ l.version = v ∧ ∃ b, b ∈ l.builds ∧ CapDAG.Registry.Install.Build.Fits platform manifest has b",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -9338,83 +9203,17 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "f7805dc597cbaf061a45d7d879a85fbdbe43d124de40d96d0decd3e7d4d10946",
+      "fingerprint": "612d206134c7185305b2c3491524218960f196bef37c97fb73109de6f9a12447",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Install.lean",
         "start": {
-          "line": 183,
+          "line": 281,
           "column": 1
         },
         "end": {
-          "line": 196,
-          "column": 63
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Registry.Install.resolve_current",
-      "relation": "lungo.law",
-      "subjects": [
-        "CapDAG.Registry.Install.resolve"
-      ],
-      "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (v : String),\n  CapDAG.Registry.Install.resolve latest versions platform manifest has = CapDAG.Registry.Install.Choice.current v →\n    v = latest",
-      "status": "proved",
-      "evidence_trust": {
-        "axioms": [
-          "Classical.choice",
-          "Quot.sound",
-          "propext"
-        ],
-        "depends_on_sorry": false
-      },
-      "assumptions": [],
-      "package": "capdagFormal",
-      "fingerprint": "7bfeface63b314943f6cb9c4fbf018e6d0ada01aac0ef971547b9b0bd72218bc",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Registry/Laws/Install.lean",
-        "start": {
-          "line": 211,
-          "column": 1
-        },
-        "end": {
-          "line": 223,
-          "column": 71
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Registry.Install.resolve_needsNewer",
-      "relation": "lungo.law",
-      "subjects": [
-        "CapDAG.Registry.Install.resolve"
-      ],
-      "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (v : String) (g : CapDAG.Registry.Runs.Glibc),\n  CapDAG.Registry.Install.resolve latest versions platform manifest has =\n      CapDAG.Registry.Install.Choice.needsNewer v g →\n    CapDAG.Registry.Runs.runs (some g) has = false ∧\n      ∃ pre l post,\n        versions = pre ++ l :: post ∧\n          l.version = v ∧\n            (∃ b, b ∈ l.builds ∧ CapDAG.Registry.Install.Build.isFor platform manifest b = true ∧ b.needs = some g) ∧\n              ∀ (x : CapDAG.Registry.Install.Listed),\n                x ∈ pre →\n                  ∀ (b : CapDAG.Registry.Install.Build),\n                    b ∈ x.builds → CapDAG.Registry.Install.Build.isFor platform manifest b = false",
-      "status": "proved",
-      "evidence_trust": {
-        "axioms": [
-          "Classical.choice",
-          "Quot.sound",
-          "propext"
-        ],
-        "depends_on_sorry": false
-      },
-      "assumptions": [],
-      "package": "capdagFormal",
-      "fingerprint": "c427361b448398071643c56f61c73c73f57bebef99f677a519612c5fa63567a8",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Registry/Laws/Install.lean",
-        "start": {
-          "line": 307,
-          "column": 1
-        },
-        "end": {
-          "line": 336,
-          "column": 71
+          "line": 300,
+          "column": 18
         }
       }
     },
@@ -9425,7 +9224,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Install.resolve"
       ],
       "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (v : String),\n  (CapDAG.Registry.Install.resolve latest versions platform manifest has = CapDAG.Registry.Install.Choice.current v ∨\n      ∃ why,\n        CapDAG.Registry.Install.resolve latest versions platform manifest has =\n          CapDAG.Registry.Install.Choice.outdated v why) →\n    ∃ pre l post,\n      versions = pre ++ l :: post ∧\n        l.version = v ∧\n          ∀ (x : CapDAG.Registry.Install.Listed),\n            x ∈ pre → CapDAG.Registry.Install.Listed.fits platform manifest has x = false",
+      "statement": "∀ (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (v : String),\n  (CapDAG.Registry.Install.resolve versions platform manifest has = CapDAG.Registry.Install.Choice.current v ∨\n      ∃ n why,\n        CapDAG.Registry.Install.resolve versions platform manifest has =\n          CapDAG.Registry.Install.Choice.outdated v n why) →\n    ∃ pre l post,\n      versions = pre ++ l :: post ∧\n        l.version = v ∧\n          ∀ (x : CapDAG.Registry.Install.Listed),\n            x ∈ pre → ¬∃ b, b ∈ x.builds ∧ CapDAG.Registry.Install.Build.Fits platform manifest has b",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -9437,50 +9236,17 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "ae55f97776fd47eec345b136ccf909ee8a4c96e63c279dc3235395eec7f5cb53",
+      "fingerprint": "bd0241711702215d52b6a006a121268460fad3470472385fefb5e3eef5b2df68",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Install.lean",
         "start": {
-          "line": 198,
+          "line": 302,
           "column": 1
         },
         "end": {
-          "line": 209,
-          "column": 70
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Registry.Install.resolve_noPlatform_iff",
-      "relation": "lungo.law",
-      "subjects": [
-        "CapDAG.Registry.Install.resolve"
-      ],
-      "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc),\n  CapDAG.Registry.Install.resolve latest versions platform manifest has = CapDAG.Registry.Install.Choice.noPlatform ↔\n    ∀ (l : CapDAG.Registry.Install.Listed),\n      l ∈ versions →\n        ∀ (b : CapDAG.Registry.Install.Build), b ∈ l.builds → ¬(b.installable = true ∧ b.platform = platform)",
-      "status": "proved",
-      "evidence_trust": {
-        "axioms": [
-          "Classical.choice",
-          "Quot.sound",
-          "propext"
-        ],
-        "depends_on_sorry": false
-      },
-      "assumptions": [],
-      "package": "capdagFormal",
-      "fingerprint": "b539eb72e191fc2a14ac26f5227229b9c810cc53390d753e3212fd7b28d0ac07",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Registry/Laws/Install.lean",
-        "start": {
-          "line": 350,
-          "column": 1
-        },
-        "end": {
-          "line": 373,
-          "column": 66
+          "line": 326,
+          "column": 18
         }
       }
     },
@@ -9491,7 +9257,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Install.resolve"
       ],
       "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc),\n  ((∃ v g,\n        CapDAG.Registry.Install.resolve latest versions platform manifest has =\n          CapDAG.Registry.Install.Choice.needsNewer v g) ∨\n      CapDAG.Registry.Install.resolve latest versions platform manifest has =\n          CapDAG.Registry.Install.Choice.noPlatform ∨\n        ∃ ms,\n          CapDAG.Registry.Install.resolve latest versions platform manifest has =\n            CapDAG.Registry.Install.Choice.otherManifests ms) ↔\n    ∀ (l : CapDAG.Registry.Install.Listed),\n      l ∈ versions →\n        ∀ (b : CapDAG.Registry.Install.Build),\n          b ∈ l.builds →\n            ¬(CapDAG.Registry.Install.Build.isFor platform manifest b = true ∧\n                CapDAG.Registry.Runs.runs b.needs has = true)",
+      "statement": "∀ (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc),\n  (∃ why, CapDAG.Registry.Install.resolve versions platform manifest has = CapDAG.Registry.Install.Choice.nothing why) ↔\n    ∀ (l : CapDAG.Registry.Install.Listed),\n      l ∈ versions →\n        ∀ (b : CapDAG.Registry.Install.Build),\n          b ∈ l.builds → ¬CapDAG.Registry.Install.Build.Fits platform manifest has b",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -9503,61 +9269,28 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "0343a28cd4b353059a42c10a70f452d73d66ed559865da6737677d0c7ac6d66b",
+      "fingerprint": "442d10ca93331a4e166490fbddf7c8fb6dc2de8674259de75614965f76fc0bbd",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Install.lean",
         "start": {
-          "line": 278,
+          "line": 352,
           "column": 1
         },
         "end": {
-          "line": 305,
-          "column": 66
-        }
-      }
-    },
-    {
-      "name": "CapDAG.Registry.Install.resolve_otherManifests",
-      "relation": "lungo.law",
-      "subjects": [
-        "CapDAG.Registry.Install.resolve"
-      ],
-      "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (ms : List Nat),\n  CapDAG.Registry.Install.resolve latest versions platform manifest has =\n      CapDAG.Registry.Install.Choice.otherManifests ms →\n    ms = CapDAG.Registry.Install.manifestsFor platform versions ∧ ms.Nodup ∧ ¬manifest ∈ ms",
-      "status": "proved",
-      "evidence_trust": {
-        "axioms": [
-          "Classical.choice",
-          "Quot.sound",
-          "propext"
-        ],
-        "depends_on_sorry": false
-      },
-      "assumptions": [],
-      "package": "capdagFormal",
-      "fingerprint": "3fabe03747c0296a3096b9258d4ef3aeee8f8eecf146a915fcc7f20de17f27e9",
-      "source": {
-        "package": "capdagFormal",
-        "file": "CapDAG/Registry/Laws/Install.lean",
-        "start": {
           "line": 375,
-          "column": 1
-        },
-        "end": {
-          "line": 396,
-          "column": 37
+          "column": 21
         }
       }
     },
     {
-      "name": "CapDAG.Registry.Install.resolve_outdated",
+      "name": "CapDAG.Registry.Install.resolve_nothing_why",
       "relation": "lungo.law",
       "subjects": [
         "CapDAG.Registry.Install.resolve"
       ],
       "specifications": [],
-      "statement": "∀ (latest : String) (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (v : String) (why : CapDAG.Registry.Install.Passed),\n  CapDAG.Registry.Install.resolve latest versions platform manifest has =\n      CapDAG.Registry.Install.Choice.outdated v why →\n    v ≠ latest ∧ why = CapDAG.Registry.Install.passed latest versions platform manifest has",
+      "statement": "∀ (versions : List CapDAG.Registry.Install.Listed) (platform : String) (manifest : Nat)\n  (has : Option CapDAG.Registry.Runs.Glibc) (why : CapDAG.Registry.Install.Miss),\n  CapDAG.Registry.Install.resolve versions platform manifest has = CapDAG.Registry.Install.Choice.nothing why →\n    CapDAG.Registry.Install.misfit platform manifest has (List.flatMap (fun x => x.builds) versions) = some why",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -9569,17 +9302,50 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "59c4ab0f96e3a36f4004d629ad71ed11838d52e0f2e8643fe61d01620ae1bcaa",
+      "fingerprint": "029fca1ec128299cd80f5c74ffddc89f21bf575762ba465b1282f4ddc20a39ca",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Install.lean",
         "start": {
-          "line": 225,
+          "line": 377,
           "column": 1
         },
         "end": {
-          "line": 239,
-          "column": 71
+          "line": 392,
+          "column": 17
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Install.resolve_says",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Install.resolve"
+      ],
+      "specifications": [],
+      "statement": "∀ (newest : CapDAG.Registry.Install.Listed) (older : List CapDAG.Registry.Install.Listed) (platform : String)\n  (manifest : Nat) (has : Option CapDAG.Registry.Runs.Glibc) (v : String),\n  (CapDAG.Registry.Install.resolve (newest :: older) platform manifest has = CapDAG.Registry.Install.Choice.current v →\n      v = newest.version) ∧\n    ∀ (n : String) (why : CapDAG.Registry.Install.Miss),\n      CapDAG.Registry.Install.resolve (newest :: older) platform manifest has =\n          CapDAG.Registry.Install.Choice.outdated v n why →\n        n = newest.version ∧ CapDAG.Registry.Install.misfit platform manifest has newest.builds = some why",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "2ab371900261ba772a0d1a09ba6533f353201980f2647cdfd512854328f535ec",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Install.lean",
+        "start": {
+          "line": 328,
+          "column": 1
+        },
+        "end": {
+          "line": 348,
+          "column": 13
         }
       }
     },
@@ -14701,13 +14467,10 @@ public let assuranceJSON = #"""
       },
       "claims": [
         "CapDAG.Registry.Install.resolve_admitted",
-        "CapDAG.Registry.Install.resolve_current",
-        "CapDAG.Registry.Install.resolve_needsNewer",
         "CapDAG.Registry.Install.resolve_newest",
-        "CapDAG.Registry.Install.resolve_noPlatform_iff",
         "CapDAG.Registry.Install.resolve_nothing_iff",
-        "CapDAG.Registry.Install.resolve_otherManifests",
-        "CapDAG.Registry.Install.resolve_outdated"
+        "CapDAG.Registry.Install.resolve_nothing_why",
+        "CapDAG.Registry.Install.resolve_says"
       ],
       "assumptions": [],
       "facilities": [],
@@ -14716,12 +14479,12 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Install.lean",
         "start": {
-          "line": 124,
+          "line": 103,
           "column": 1
         },
         "end": {
-          "line": 139,
-          "column": 37
+          "line": 117,
+          "column": 100
         }
       }
     },

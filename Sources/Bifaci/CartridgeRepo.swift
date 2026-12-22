@@ -330,12 +330,22 @@ public struct CartridgeCompatibilityResolution: Hashable, Sendable {
     /// That version's build for this host (`nil` when incompatible); its
     /// `primaryPackage()` is what the host installs.
     public let resolvedBuild: CartridgeBuild?
-    /// Explanation, set whenever status is not `.compatible`.
+    /// What is said of it, set whenever status is not `.compatible`: the
+    /// version installed and why it is not the newest, or why nothing is
+    /// installed.
     public let reason: String?
-    /// Why the cartridge's newest version is not the one resolved, set exactly
-    /// when an older one is (`.compatibleOutdated`): a host installing it says
-    /// so. `reason` is this and the version resolved.
-    public let passedOver: String?
+    /// The cartridge's newest version, when it is not the one resolved, and
+    /// why: set exactly when an older one is (`.compatibleOutdated`). A host
+    /// that installs the older one says so.
+    public let newest: PassedOver?
+}
+
+/// The newest version a registry lists of a cartridge, passed over for an older
+/// one.
+public struct PassedOver: Hashable, Sendable {
+    public let version: String
+    /// What its nearest build lacks, naming the version.
+    public let reason: String
 }
 
 /// The glibc release `text` names ("2.35", or "2.2.5" for the three-part names
@@ -451,24 +461,26 @@ public struct CartridgeInfo: Sendable {
     /// ordering), the newest holding a build for `hostPlatform`, recorded at
     /// the host's own fabric manifest version, that carries an installer
     /// package and asks for no newer glibc than the system has (`hostGlibc`,
-    /// "2.36"; `nil` where it has none, as on macOS). A host admits a cartridge
+    /// "2.36"; `nil` for a system that is not Linux). A host admits a cartridge
     /// only at its own fabric manifest version, and its system starts only
     /// what it has the glibc for, so it never installs a build it would refuse
     /// or could not start. The decision is the proved model's
     /// (`CapDAG.Registry.Install.resolve`):
     ///   * the version found IS the latest → `.compatible`
-    ///   * it is older than the latest → `.compatibleOutdated`, saying why the
-    ///     latest is passed over
-    ///   * none holds one → `.incompatible`, saying whether the newest build
-    ///     for the host needs a newer glibc, or the platform has no installable
-    ///     build at all, or only builds for other manifests, and naming those
+    ///   * it is older than the latest → `.compatibleOutdated`, naming the
+    ///     latest and what its nearest build lacks
+    ///   * none holds one → `.incompatible`, by what the nearest build of all
+    ///     lacks: the platform has none this host installs from, or only for
+    ///     other manifests, naming them, or each needs a newer glibc, naming the
+    ///     least
     ///
-    /// "Latest" is `self.version`, not `availableVersions.first`. A build
+    /// "Latest" is the first of `availableVersions`. A build
     /// that records no fabric manifest is read as built for 0, a version no
     /// host is built against: validation refuses such a build in a manifest,
     /// so it reaches no host.
     public func resolveForHost(_ hostPlatform: String, hostGlibc: String?, hostFabricManifestVersion: UInt32) -> CartridgeCompatibilityResolution {
-        let latest = version
+        precondition(!hostPlatform.hasPrefix("linux-") || hostGlibc != nil,
+                     "a Linux host names its glibc: whether a build runs on it is never guessed")
         let listed: [CapDAGFormal.Listed] = availableVersions.compactMap { ver in
             guard let data = versions[ver] else { return nil }
             return CapDAGFormal.Listed(version: ver, builds: data.builds.map { build in
@@ -481,13 +493,12 @@ public struct CartridgeInfo: Sendable {
         }
         let choice: CapDAGFormal.Choice
         do {
-            choice = try CapDAGFormal.resolve(latest, listed, hostPlatform, LungoNat(UInt64(hostFabricManifestVersion)),
+            choice = try CapDAGFormal.resolve(listed, hostPlatform, LungoNat(UInt64(hostFabricManifestVersion)),
                                               declaredGlibc(hostGlibc))
         } catch {
             fatalError("bifaci: the model could not decide: \(error)")
         }
-        let has = hostGlibc.map { "this system has \($0)" } ?? "this system has no glibc"
-        func resolved(_ status: CompatStatus, _ chosen: String, _ passedOver: String?) -> CartridgeCompatibilityResolution {
+        func resolved(_ status: CompatStatus, _ chosen: String, _ newest: PassedOver?) -> CartridgeCompatibilityResolution {
             guard let build = buildForHost(version: chosen, hostPlatform: hostPlatform, hostGlibc: hostGlibc,
                                            hostFabricManifestVersion: hostFabricManifestVersion) else {
                 fatalError("BUG: the install model chose \(id) v\(chosen), which holds no installable \(hostPlatform) build for fabric manifest \(hostFabricManifestVersion)")
@@ -496,30 +507,38 @@ public struct CartridgeInfo: Sendable {
                 status: status, hostPlatform: hostPlatform,
                 hostFabricManifestVersion: hostFabricManifestVersion,
                 resolvedVersion: chosen, resolvedBuild: build,
-                reason: passedOver.map { "\($0); \(chosen) is the newest that runs here" }, passedOver: passedOver)
+                reason: newest.map { "\(id) \(chosen), not the newest: \($0.reason)" }, newest: newest)
         }
-        func nothing(_ reason: String) -> CartridgeCompatibilityResolution {
-            CartridgeCompatibilityResolution(
-                status: .incompatible, hostPlatform: hostPlatform,
-                hostFabricManifestVersion: hostFabricManifestVersion,
-                resolvedVersion: nil, resolvedBuild: nil, reason: reason, passedOver: nil)
-        }
+        func names(_ manifests: [LungoNat]) -> String { manifests.map { "\($0)" }.joined(separator: ", ") }
+        let has = hostGlibc ?? ""
         switch choice {
         case .current(let chosen):
             return resolved(.compatible, chosen, nil)
-        case .outdated(let chosen, let why):
+        case .outdated(let chosen, let newest, let why):
             let reason: String
             switch why {
-            case .noBuild: reason = "has no \(hostPlatform) build for fabric manifest \(hostFabricManifestVersion)"
-            case .needs(let glibc): reason = "needs glibc \(glibcName(glibc)) and \(has)"
+            case .noBuild:
+                reason = "\(newest) has no build for \(hostPlatform) that this host installs"
+            case .otherManifests(let manifests):
+                reason = "\(newest) is for fabric manifest \(names(manifests)), and this host has \(hostFabricManifestVersion)"
+            case .needsGlibc(let least):
+                reason = "\(newest) needs glibc \(glibcName(least)) or later, and this system has \(has)"
             }
-            return resolved(.compatibleOutdated, chosen, "\(id) \(latest), the newest, \(reason)")
-        case .needsNewer(let newest, let glibc):
-            return nothing("\(id) \(newest) needs glibc \(glibcName(glibc)) and \(has), and no older version runs here")
-        case .noPlatform:
-            return nothing("No installable \(hostPlatform) build of \(id) in any version")
-        case .otherManifests(let manifests):
-            return nothing("No installable \(hostPlatform) build of \(id) for fabric manifest \(hostFabricManifestVersion); its builds are for manifest \(manifests.map { "\($0)" }.joined(separator: ", "))")
+            return resolved(.compatibleOutdated, chosen, PassedOver(version: newest, reason: reason))
+        case .nothing(let why):
+            let reason: String
+            switch why {
+            case .noBuild:
+                reason = "no version of \(id) has a build for \(hostPlatform) that this host installs"
+            case .otherManifests(let manifests):
+                reason = "no version of \(id) runs here: its builds for \(hostPlatform) are for fabric manifest \(names(manifests)), and this host has \(hostFabricManifestVersion)"
+            case .needsGlibc(let least):
+                reason = "no version of \(id) runs here: the least any needs is glibc \(glibcName(least)), and this system has \(has)"
+            }
+            return CartridgeCompatibilityResolution(
+                status: .incompatible, hostPlatform: hostPlatform,
+                hostFabricManifestVersion: hostFabricManifestVersion,
+                resolvedVersion: nil, resolvedBuild: nil, reason: reason, newest: nil)
         }
     }
 }
