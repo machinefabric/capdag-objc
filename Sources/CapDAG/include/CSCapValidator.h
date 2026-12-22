@@ -22,11 +22,9 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
     /// The value given an argument is no value of its type: no definition of
     /// a shape of the argument's media URN takes it (`refusals`).
     CSValidationErrorTypeInvalidArgumentType,
-    CSValidationErrorTypeMediaValidationFailed,
     /// The cap's output is no value of its type: no definition of a shape of
     /// the output's media URN takes it (`refusals`).
     CSValidationErrorTypeInvalidOutputType,
-    CSValidationErrorTypeOutputValidationFailed,
     CSValidationErrorTypeInvalidCapSchema,
     CSValidationErrorTypeTooManyArguments,
     CSValidationErrorTypeJSONParseError,
@@ -42,8 +40,8 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
 
 /// The URN of the definition that refused the value.
 @property (nonatomic, readonly, copy) NSString *mediaUrn;
-/// What the value does not match: the definition's JSON schema, or the type
-/// its profile and its encoding name. nil for a rule refusal.
+/// What of the definition's JSON schema the value does not match. nil for a
+/// rule refusal.
 @property (nonatomic, readonly, copy, nullable) NSArray<NSString *> *schemaErrors;
 /// The validation rule of the definition the value breaks. nil for a schema
 /// refusal.
@@ -63,7 +61,6 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
 @property (nonatomic, readonly) CSValidationErrorType validationType;
 @property (nonatomic, readonly, copy) NSString *capUrn;
 @property (nonatomic, readonly, copy, nullable) NSString *argumentName;
-@property (nonatomic, readonly, copy, nullable) NSString *validationRule;
 @property (nonatomic, readonly, strong, nullable) id actualValue;
 /// The media URN an argument or output expects, for
 /// `CSValidationErrorTypeInvalidArgumentType` and
@@ -86,10 +83,6 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
                         expectedMediaUrn:(NSString *)expectedMediaUrn
                              actualValue:(id)actualValue
                                 refusals:(NSArray<CSMediaDefRefusal *> *)refusals;
-+ (instancetype)mediaValidationFailedError:(NSString *)capUrn
-                                 argumentName:(NSString *)argumentName
-                               validationRule:(NSString *)validationRule
-                                  actualValue:(id)actualValue;
 /// The cap's output is a value of none of the definitions its media URN
 /// resolves to: "Cap '<cap>' output expects media '<media>', and the value
 /// <value> is a value of none of its definitions: <refusals joined by '; '>".
@@ -97,9 +90,6 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
                       expectedMediaUrn:(NSString *)expectedMediaUrn
                            actualValue:(id)actualValue
                               refusals:(NSArray<CSMediaDefRefusal *> *)refusals;
-+ (instancetype)outputValidationFailedError:(NSString *)capUrn
-                             validationRule:(NSString *)validationRule
-                                actualValue:(id)actualValue;
 + (instancetype)invalidCapSchemaError:(NSString *)capUrn issue:(NSString *)issue;
 + (instancetype)tooManyArgumentsError:(NSString *)capUrn 
                           maxExpected:(NSInteger)maxExpected 
@@ -120,9 +110,8 @@ typedef NS_ENUM(NSInteger, CSValidationErrorType) {
 /// referenced media URNs through the unified `CSFabricRegistry`. An
 /// argument's media URN resolves to the definition of each shape of its base
 /// (CSResolveMediaUrn), and a value is the argument's when some one of them
-/// takes it: a definition takes a value that has the type its profile and
-/// its encoding name, matches its JSON schema, and keeps its validation
-/// rules. A value none takes is refused once
+/// takes it: a definition takes a value that matches its JSON schema and
+/// keeps its validation rules. A value none takes is refused once
 /// (`CSValidationErrorTypeInvalidArgumentType`, with each definition's
 /// refusal). Every definition is judged, so a definition whose rules are
 /// malformed refuses the call (`CSValidationErrorTypeInvalidCapSchema`,
