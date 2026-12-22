@@ -143,11 +143,16 @@ public func stubEntry(_ language: StubLanguage, _ name: String) -> String {
 /// is left alone; an entry with none is a compiled binary and gains the
 /// platform's suffix.
 public func stubEntryFile(_ language: StubLanguage, _ name: String) -> String {
+    stubEntrySpelled(language, name, suffix: Launch.executableSuffix)
+}
+
+/// The same entry, where a compiled one ends in `suffix`.
+func stubEntrySpelled(_ language: StubLanguage, _ name: String, suffix: String) -> String {
     let entry = stubEntry(language, name)
     if !(entry as NSString).pathExtension.isEmpty {
         return entry
     }
-    return entry + Launch.executableSuffix
+    return entry + suffix
 }
 
 /// Whether a name is safe as a directory, a cap alias and a media-URN fragment
@@ -225,8 +230,15 @@ func projectName(_ projectDir: String) -> String {
 /// Name every entry path that WOULD have been accepted, turning "no entry found"
 /// into an instruction.
 func stubEntryCandidatesDescription(_ projectDir: String) -> String {
-    let name = projectName(projectDir)
-    return stubLanguages.map { "\(stubEntry($0, name)) (\($0.display))" }.joined(separator: ", ")
+    entryCandidates(projectName(projectDir), suffix: Launch.executableSuffix)
+}
+
+/// Each language's entry for a project named `name`, spelled as it is looked for
+/// where a compiled program ends in `suffix`.
+func entryCandidates(_ name: String, suffix: String) -> String {
+    stubLanguages
+        .map { "\(stubEntrySpelled($0, name, suffix: suffix)) (\($0.display))" }
+        .joined(separator: ", ")
 }
 
 /// The project's entry, discovered across every scaffoldable language and

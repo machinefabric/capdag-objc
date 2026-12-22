@@ -313,11 +313,24 @@ final class DevTests: XCTestCase {
             XCTAssertTrue(text.contains(project), "the project is not named: \(text)")
             for language in stubLanguageList() {
                 XCTAssertTrue(
-                    text.contains(stubEntry(language, "tagger")),
+                    text.contains("\(stubEntryFile(language, "tagger")) (\(language.display))"),
                     "\(language.display)'s entry is not named: \(text)")
             }
             XCTAssertTrue(text.contains("`capdag dev new`"), text)
         }
+    }
+
+    // TEST7456: the entries a refusal names are the files that are looked for.
+    // On Windows a compiled entry is `<name>.exe`: naming `<name>` there sent a
+    // developer to a file that was in the folder all along. A script's entry is
+    // the same everywhere.
+    func test7456_theEntriesNamedOnWindowsAreTheExeFilesLookedFor() {
+        XCTAssertEqual(
+            entryCandidates("tagger", suffix: ".exe"),
+            "cartridge.py (Python), target/release/tagger.exe (Rust), tagger.exe (Go), .build/release/tagger.exe (Swift)")
+        XCTAssertEqual(
+            entryCandidates("tagger", suffix: ""),
+            "cartridge.py (Python), target/release/tagger (Rust), tagger (Go), .build/release/tagger (Swift)")
     }
 
     // TEST7158: the fabric-conflict guard — a dev cap whose alias the fabric
