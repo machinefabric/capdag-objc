@@ -18,7 +18,6 @@ NSErrorDomain const CSValidationErrorDomain = @"CSValidationErrorDomain";
 // Error user info keys
 NSString * const CSValidationErrorCapUrnKey = @"CSValidationErrorCapUrnKey";
 NSString * const CSValidationErrorArgumentNameKey = @"CSValidationErrorArgumentNameKey";
-NSString * const CSValidationErrorValidationRuleKey = @"CSValidationErrorValidationRuleKey";
 NSString * const CSValidationErrorActualValueKey = @"CSValidationErrorActualValueKey";
 NSString * const CSValidationErrorExpectedMediaUrnKey = @"CSValidationErrorExpectedMediaUrnKey";
 NSString * const CSValidationErrorRefusalsKey = @"CSValidationErrorRefusalsKey";
@@ -83,7 +82,6 @@ static NSString *CSValueText(id value) {
 @synthesize validationType = _validationType;
 @synthesize capUrn = _capUrn;
 @synthesize argumentName = _argumentName;
-@synthesize validationRule = _validationRule;
 @synthesize actualValue = _actualValue;
 @synthesize expectedMediaUrn = _expectedMediaUrn;
 @synthesize refusals = _refusals;
@@ -97,7 +95,6 @@ static NSString *CSValueText(id value) {
         _validationType = type;
         _capUrn = [capUrn copy];
         _argumentName = [userInfo[CSValidationErrorArgumentNameKey] copy];
-        _validationRule = [userInfo[CSValidationErrorValidationRuleKey] copy];
         _actualValue = userInfo[CSValidationErrorActualValueKey];
         _expectedMediaUrn = [userInfo[CSValidationErrorExpectedMediaUrnKey] copy];
         _refusals = [userInfo[CSValidationErrorRefusalsKey] copy];
@@ -155,23 +152,6 @@ static NSString *CSValueText(id value) {
                              }];
 }
 
-+ (instancetype)mediaValidationFailedError:(NSString *)capUrn
-                                 argumentName:(NSString *)argumentName
-                               validationRule:(NSString *)validationRule
-                                  actualValue:(id)actualValue {
-    NSString *description = [NSString stringWithFormat:@"Cap '%@' argument '%@' failed validation rule '%@' with value: %@",
-                            capUrn, argumentName, validationRule, actualValue];
-    return [[self alloc] initWithType:CSValidationErrorTypeMediaValidationFailed
-                         capUrn:capUrn
-                          description:description
-                             userInfo:@{
-                                 NSLocalizedDescriptionKey: description,
-                                 CSValidationErrorArgumentNameKey: argumentName,
-                                 CSValidationErrorValidationRuleKey: validationRule,
-                                 CSValidationErrorActualValueKey: actualValue ?: [NSNull null]
-                             }];
-}
-
 + (instancetype)invalidOutputTypeError:(NSString *)capUrn
                       expectedMediaUrn:(NSString *)expectedMediaUrn
                            actualValue:(id)actualValue
@@ -187,21 +167,6 @@ static NSString *CSValueText(id value) {
                                  CSValidationErrorExpectedMediaUrnKey: expectedMediaUrn,
                                  CSValidationErrorActualValueKey: actualValue ?: [NSNull null],
                                  CSValidationErrorRefusalsKey: [refusals copy]
-                             }];
-}
-
-+ (instancetype)outputValidationFailedError:(NSString *)capUrn
-                             validationRule:(NSString *)validationRule
-                                actualValue:(id)actualValue {
-    NSString *description = [NSString stringWithFormat:@"Cap '%@' output failed validation rule '%@' with value: %@",
-                            capUrn, validationRule, actualValue];
-    return [[self alloc] initWithType:CSValidationErrorTypeOutputValidationFailed
-                         capUrn:capUrn
-                          description:description
-                             userInfo:@{
-                                 NSLocalizedDescriptionKey: description,
-                                 CSValidationErrorValidationRuleKey: validationRule,
-                                 CSValidationErrorActualValueKey: actualValue ?: [NSNull null]
                              }];
 }
 
