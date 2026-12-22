@@ -6,7 +6,7 @@ import XCTest
 //
 // Mirrors the registry build tests and the host-compatibility resolution
 // tests from `capdag/src/bifaci/cartridge_repo.rs`: TEST7400-7403, TEST7406-7408,
-// TEST1849-1853.
+// TEST7461-7462, TEST1849-1853.
 // =============================================================================
 
 final class CartridgeRepoTests: XCTestCase {
@@ -16,10 +16,11 @@ final class CartridgeRepoTests: XCTestCase {
     /// One platform build for fabric manifest `manifest` carrying a single
     /// native-format package, so a resolution test can assert exactly which
     /// package URL the host gets.
-    private func buildForPlatform(_ platform: String, _ format: String, _ pkgName: String, _ manifest: UInt32) -> CartridgeBuild {
+    private func buildForPlatform(_ platform: String, _ format: String, _ pkgName: String, _ manifest: UInt32, glibc: String? = nil) -> CartridgeBuild {
         CartridgeBuild(
             platform: platform,
             fabricManifestVersion: manifest,
+            glibc: glibc ?? (platform.hasPrefix("linux-") ? "2.34" : nil),
             packages: [
                 CartridgeDistributionInfo(
                     name: pkgName,
@@ -90,7 +91,7 @@ final class CartridgeRepoTests: XCTestCase {
     // TEST7400: a build that declares no `packages[]` is refused, naming the cartridge, version, build and platform, whatever singular `package` it carries: nothing is installed from `package`.
     func test7400_aBuildWithoutPackagesIsRefusedWhateverPackageItCarries() throws {
         let onlyPackage = try versionWithBuild(#"""
-            {"platform": "linux-x86_64", "fabricManifestVersion": 23,
+            {"platform": "linux-x86_64", "fabricManifestVersion": 23, "glibc": "2.34",
              "package": {"name": "c-1.2.3.deb", "url": "https://x/c-1.2.3.deb", "sha256": "aa", "size": 1}}
             """#)
         XCTAssertNil(onlyPackage.builds[0].packages, "an absent packages[] is read as absent")
@@ -111,7 +112,7 @@ final class CartridgeRepoTests: XCTestCase {
     // TEST7402: a build carrying both `packages[]` and the singular `package` is installed from `packages[]`, the host's native format first; the singular `package` is not read.
     func test7402_aBuildWithPackagesAndPackageUsesPackages() throws {
         let both = try versionWithBuild(#"""
-            {"platform": "linux-x86_64", "fabricManifestVersion": 23,
+            {"platform": "linux-x86_64", "fabricManifestVersion": 23, "glibc": "2.34",
              "package": {"name": "legacy.deb", "url": "https://x/legacy.deb", "sha256": "dead", "size": 1},
              "packages": [
                  {"name": "c.rpm", "url": "https://x/c.rpm", "sha256": "a", "size": 2, "format": "rpm"},
@@ -125,7 +126,7 @@ final class CartridgeRepoTests: XCTestCase {
     // TEST7403: a package that declares no `format` is refused, naming the cartridge, version, build, platform and package, rather than read as a format that is empty.
     func test7403_aPackageWithoutFormatIsRefused() throws {
         let noFormat = try versionWithBuild(#"""
-            {"platform": "linux-x86_64", "fabricManifestVersion": 23,
+            {"platform": "linux-x86_64", "fabricManifestVersion": 23, "glibc": "2.34",
              "packages": [{"name": "c.deb", "url": "https://x/c.deb", "sha256": "a", "size": 1}]}
             """#)
         XCTAssertNil(try XCTUnwrap(noFormat.builds[0].packages?.first).format, "an absent format is read as absent")
@@ -144,7 +145,7 @@ final class CartridgeRepoTests: XCTestCase {
             ("1.1.0", [("darwin-arm64", "pkg", "c-1.1.0.pkg", 23)]),
         ])
 
-        let r = cartridge.resolveForHost("linux-x86_64", hostFabricManifestVersion: 23)
+        let r = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
         XCTAssertEqual(r.status, .compatible)
         XCTAssertEqual(r.resolvedVersion, "1.2.0")
         XCTAssertEqual(r.resolvedBuild?.primaryPackage()?.name, "c-1.2.0.deb")
@@ -166,7 +167,7 @@ final class CartridgeRepoTests: XCTestCase {
             ("1.1.0", [("linux-x86_64", "deb", "c-1.1.0.deb", 23)]),
         ])
 
-        let r = cartridge.resolveForHost("linux-x86_64", hostFabricManifestVersion: 23)
+        let r = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
         XCTAssertEqual(r.status, .compatibleOutdated)
         // Newest-with-host-build is 1.2.0, NOT the oldest 1.1.0 that also has it.
         XCTAssertEqual(r.resolvedVersion, "1.2.0")
@@ -183,7 +184,7 @@ final class CartridgeRepoTests: XCTestCase {
             ("1.1.0", [("darwin-arm64", "pkg", "c-1.1.0.pkg", 23)]),
         ])
 
-        let r = cartridge.resolveForHost("windows-x86_64", hostFabricManifestVersion: 23)
+        let r = cartridge.resolveForHost("windows-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
         XCTAssertEqual(r.status, .incompatible)
         XCTAssertNil(r.resolvedVersion)
         XCTAssertNil(r.resolvedBuild)
@@ -202,7 +203,7 @@ final class CartridgeRepoTests: XCTestCase {
         v2.builds[0].packages = []
         cartridge.versions["2.0.0"] = v2
 
-        let r = cartridge.resolveForHost("linux-x86_64", hostFabricManifestVersion: 23)
+        let r = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
         // 2.0.0 is skipped (no installer); newest USABLE host build is 1.0.0.
         XCTAssertEqual(r.status, .compatibleOutdated)
         XCTAssertEqual(r.resolvedVersion, "1.0.0")
@@ -224,14 +225,14 @@ final class CartridgeRepoTests: XCTestCase {
             ]),
         ])
 
-        let oldHost = cartridge.resolveForHost("linux-x86_64", hostFabricManifestVersion: 21)
+        let oldHost = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 21)
         XCTAssertEqual(oldHost.status, .compatibleOutdated)
         XCTAssertEqual(oldHost.resolvedVersion, "1.405.1007")
         XCTAssertEqual(oldHost.resolvedBuild?.fabricManifestVersion, 21)
         XCTAssertEqual(oldHost.resolvedBuild?.primaryPackage()?.name, "pdfcartridge-1.405.1007.deb")
-        XCTAssertEqual(oldHost.reason, "Latest 1.406.0 has no linux-x86_64 build for fabric manifest 21; newest for it is 1.405.1007")
+        XCTAssertEqual(oldHost.reason, "pdfcartridge 1.406.0, the newest, has no linux-x86_64 build for fabric manifest 21; 1.405.1007 is the newest that runs here")
 
-        let newHost = cartridge.resolveForHost("linux-x86_64", hostFabricManifestVersion: 23)
+        let newHost = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
         XCTAssertEqual(newHost.status, .compatible)
         XCTAssertEqual(newHost.resolvedVersion, "1.406.0")
         XCTAssertEqual(newHost.resolvedBuild?.fabricManifestVersion, 23)
@@ -245,13 +246,13 @@ final class CartridgeRepoTests: XCTestCase {
             ("1.404.1005", [("linux-x86_64", "deb", "pdfcartridge-1.404.1005.deb", 21)]),
         ])
 
-        let r = cartridge.resolveForHost("linux-x86_64", hostFabricManifestVersion: 22)
+        let r = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 22)
         XCTAssertEqual(r.status, .incompatible)
         XCTAssertNil(r.resolvedVersion)
         XCTAssertNil(r.resolvedBuild)
         XCTAssertEqual(r.reason, "No installable linux-x86_64 build of pdfcartridge for fabric manifest 22; its builds are for manifest 23, 21")
 
-        let none = cartridge.resolveForHost("windows-x86_64", hostFabricManifestVersion: 23)
+        let none = cartridge.resolveForHost("windows-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
         XCTAssertEqual(none.status, .incompatible)
         XCTAssertEqual(none.reason, "No installable windows-x86_64 build of pdfcartridge in any version")
     }
@@ -266,9 +267,60 @@ final class CartridgeRepoTests: XCTestCase {
         let zero = try versionWithBuild(#"{"platform": "linux-x86_64", "fabricManifestVersion": 0, "# + package + "}")
         XCTAssertEqual(refusal(zero), "Cartridge pdfcartridge v1.2.3: build[0] (linux-x86_64) records fabric manifest 0, which names no manifest; a build is built against manifest 1 or later")
 
-        let recorded = try versionWithBuild(#"{"platform": "linux-x86_64", "fabricManifestVersion": 23, "# + package + "}")
+        let recorded = try versionWithBuild(#"{"platform": "linux-x86_64", "fabricManifestVersion": 23, "glibc": "2.34", "# + package + "}")
         XCTAssertEqual(recorded.builds[0].fabricManifestVersion, 23)
         XCTAssertEqual(refusal(recorded), "taken")
+    }
+
+    // MARK: - glibc (TEST7461-7462)
+
+    // TEST7461: a host installs only a build its system has the glibc for. The newest version that needs a newer one is passed over for an older one that runs, saying what the newest needs and what the system has; when none runs, nothing is installed and the reason names the newest and its glibc; a system with that glibc takes the newest.
+    func test7461_resolveForHostInstallsWhatTheSystemsGlibcRuns() {
+        var cartridge = cartridgeWithVersions("pdfcartridge", [
+            ("1.409.1021", [("linux-x86_64", "deb", "pdfcartridge-1.409.1021.deb", 23)]),
+            ("1.405.1007", [("linux-x86_64", "deb", "pdfcartridge-1.405.1007.deb", 23)]),
+        ])
+        cartridge.versions["1.409.1021"] = CartridgeVersionData(
+            releaseDate: "2026-02-07", changelog: [], minAppVersion: "",
+            builds: [buildForPlatform("linux-x86_64", "deb", "pdfcartridge-1.409.1021.deb", 23, glibc: "2.43")], notesURL: nil)
+
+        let newest = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.43", hostFabricManifestVersion: 23)
+        XCTAssertEqual(newest.status, .compatible)
+        XCTAssertEqual(newest.resolvedVersion, "1.409.1021")
+        XCTAssertNil(newest.reason)
+        XCTAssertNil(newest.passedOver)
+
+        let older = cartridge.resolveForHost("linux-x86_64", hostGlibc: "2.41", hostFabricManifestVersion: 23)
+        XCTAssertEqual(older.status, .compatibleOutdated)
+        XCTAssertEqual(older.resolvedVersion, "1.405.1007")
+        XCTAssertEqual(older.resolvedBuild?.primaryPackage()?.name, "pdfcartridge-1.405.1007.deb")
+        XCTAssertEqual(older.passedOver, "pdfcartridge 1.409.1021, the newest, needs glibc 2.43 and this system has 2.41")
+        XCTAssertEqual(older.reason, "pdfcartridge 1.409.1021, the newest, needs glibc 2.43 and this system has 2.41; 1.405.1007 is the newest that runs here")
+
+        // 2.9 is older than 2.34: releases are numbers, not text.
+        for (glibc, has) in [("2.31", "this system has 2.31"), ("2.9", "this system has 2.9"), (nil, "this system has no glibc")] as [(String?, String)] {
+            let none = cartridge.resolveForHost("linux-x86_64", hostGlibc: glibc, hostFabricManifestVersion: 23)
+            XCTAssertEqual(none.status, .incompatible, has)
+            XCTAssertNil(none.resolvedVersion)
+            XCTAssertNil(none.resolvedBuild)
+            XCTAssertEqual(none.reason, "pdfcartridge 1.409.1021 needs glibc 2.43 and \(has), and no older version runs here")
+        }
+    }
+
+    // TEST7462: every Linux build declares the newest glibc it asks for, and no other build does: either is refused, naming the cartridge, the version, the build and its platform, and so is one that is no release.
+    func test7462_aLinuxBuildDeclaresItsGlibcAndNoOtherDoes() throws {
+        func refused(_ platform: String, _ glibc: String) throws -> String {
+            refusal(try versionWithBuild(#"{"platform": ""# + platform + #"", "fabricManifestVersion": 23, "# + glibc
+                + #""packages": [{"name": "c", "url": "https://x/c", "sha256": "aa", "size": 1, "format": "deb"}]}"#))
+        }
+        XCTAssertEqual(try refused("linux-x86_64", #""glibc": "2.34", "#), "taken")
+        XCTAssertEqual(try refused("darwin-arm64", ""), "taken")
+        let where_ = "Cartridge pdfcartridge v1.2.3: build[0]"
+        XCTAssertTrue(try refused("linux-x86_64", "").hasPrefix("\(where_) (linux-x86_64) declares no `glibc`"))
+        XCTAssertTrue(try refused("windows-x86_64", #""glibc": "2.34", "#).hasPrefix("\(where_) (windows-x86_64) declares `glibc` 2.34"))
+        for wrong in ["2", "2.x", "", "2.34-1", "GLIBC_2.34"] {
+            XCTAssertTrue(try refused("linux-x86_64", #""glibc": ""# + wrong + #"", "#).contains("is not a glibc release"), wrong)
+        }
     }
 
     // MARK: - TEST1853

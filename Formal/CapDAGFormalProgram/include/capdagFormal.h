@@ -611,7 +611,7 @@ lungo_value *capdagFormal_grade_possible(void);
 lungo_value *capdagFormal_grade_none(void);
 
 /* CapDAG.Registry.Install.Listed */
-#define CAPDAGFORMAL_LISTED_FINGERPRINT "a9d1504710310141186652fb4afa7ad50aee3e130a3309bff21f40f8b137981d"
+#define CAPDAGFORMAL_LISTED_FINGERPRINT "48e7c7120264c56c60edc93a737f06cfc85633ef51a393826f1a0dc512096fc4"
 lungo_type *capdagFormal_listed_type(void);
 #define CAPDAGFORMAL_LISTED_MK 0
 /* CapDAG.Registry.Install.Listed.mk; takes ownership of the fields. */
@@ -621,8 +621,21 @@ const lungo_value *capdagFormal_listed_version(const lungo_value *v);
 /* Field builds of CapDAG.Registry.Install.Listed.mk (borrowed). */
 const lungo_value *capdagFormal_listed_builds(const lungo_value *v);
 
+/* CapDAG.Registry.Runs.Glibc */
+#define CAPDAGFORMAL_GLIBC_FINGERPRINT "c0b7a32b5b899aa486c48fa272607ae91cfb32ebc48edbe495a676f9f449030d"
+lungo_type *capdagFormal_glibc_type(void);
+#define CAPDAGFORMAL_GLIBC_MK 0
+/* CapDAG.Registry.Runs.Glibc.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_glibc_mk(lungo_value *major, lungo_value *minor, lungo_value *patch);
+/* Field major of CapDAG.Registry.Runs.Glibc.mk (borrowed). */
+const lungo_value *capdagFormal_glibc_major(const lungo_value *v);
+/* Field minor of CapDAG.Registry.Runs.Glibc.mk (borrowed). */
+const lungo_value *capdagFormal_glibc_minor(const lungo_value *v);
+/* Field patch of CapDAG.Registry.Runs.Glibc.mk (borrowed). */
+const lungo_value *capdagFormal_glibc_patch(const lungo_value *v);
+
 /* CapDAG.Registry.Install.Choice */
-#define CAPDAGFORMAL_CHOICE_FINGERPRINT "efe94ecda994535082b1722d5b6752b7b7ced1becf55bd799d05b048f4ace2a2"
+#define CAPDAGFORMAL_CHOICE_FINGERPRINT "7eda9e5ace8e0ceb60fa6ac9709fcb64dbf8c4e5d7012a006128e161ff3980a3"
 lungo_type *capdagFormal_choice_type(void);
 #define CAPDAGFORMAL_CHOICE_CURRENT 0
 /* CapDAG.Registry.Install.Choice.current; takes ownership of the fields. */
@@ -631,13 +644,22 @@ lungo_value *capdagFormal_choice_current(lungo_value *version);
 const lungo_value *capdagFormal_choice_current_version(const lungo_value *v);
 #define CAPDAGFORMAL_CHOICE_OUTDATED 1
 /* CapDAG.Registry.Install.Choice.outdated; takes ownership of the fields. */
-lungo_value *capdagFormal_choice_outdated(lungo_value *version);
+lungo_value *capdagFormal_choice_outdated(lungo_value *version, lungo_value *why);
 /* Field version of CapDAG.Registry.Install.Choice.outdated (borrowed). */
 const lungo_value *capdagFormal_choice_outdated_version(const lungo_value *v);
-#define CAPDAGFORMAL_CHOICE_NO_PLATFORM 2
+/* Field why of CapDAG.Registry.Install.Choice.outdated (borrowed). */
+const lungo_value *capdagFormal_choice_outdated_why(const lungo_value *v);
+#define CAPDAGFORMAL_CHOICE_NEEDS_NEWER 2
+/* CapDAG.Registry.Install.Choice.needsNewer; takes ownership of the fields. */
+lungo_value *capdagFormal_choice_needs_newer(lungo_value *version, lungo_value *glibc);
+/* Field version of CapDAG.Registry.Install.Choice.needsNewer (borrowed). */
+const lungo_value *capdagFormal_choice_needs_newer_version(const lungo_value *v);
+/* Field glibc of CapDAG.Registry.Install.Choice.needsNewer (borrowed). */
+const lungo_value *capdagFormal_choice_needs_newer_glibc(const lungo_value *v);
+#define CAPDAGFORMAL_CHOICE_NO_PLATFORM 3
 /* CapDAG.Registry.Install.Choice.noPlatform; takes ownership of the fields. */
 lungo_value *capdagFormal_choice_no_platform(void);
-#define CAPDAGFORMAL_CHOICE_OTHER_MANIFESTS 3
+#define CAPDAGFORMAL_CHOICE_OTHER_MANIFESTS 4
 /* CapDAG.Registry.Install.Choice.otherManifests; takes ownership of the fields. */
 lungo_value *capdagFormal_choice_other_manifests(lungo_value *manifests);
 /* Field manifests of CapDAG.Registry.Install.Choice.otherManifests (borrowed). */
@@ -824,17 +846,31 @@ lungo_value *capdagFormal_wf_ask_same(lungo_value *u);
 const lungo_value *capdagFormal_wf_ask_same_u(const lungo_value *v);
 
 /* CapDAG.Registry.Install.Build */
-#define CAPDAGFORMAL_BUILD_FINGERPRINT "2ee272be940bda8cd38085fb09279af33eca7baa110bcd6e776b24cf30140fe1"
+#define CAPDAGFORMAL_BUILD_FINGERPRINT "918794805b825e2a45c79811ef445ca7b1052675d6c3ea81a793cb08a484ad37"
 lungo_type *capdagFormal_build_type(void);
 #define CAPDAGFORMAL_BUILD_MK 0
 /* CapDAG.Registry.Install.Build.mk; takes ownership of the fields. */
-lungo_value *capdagFormal_build_mk(lungo_value *platform, lungo_value *manifest, lungo_value *installable);
+lungo_value *capdagFormal_build_mk(lungo_value *platform, lungo_value *manifest, lungo_value *installable, lungo_value *needs);
 /* Field platform of CapDAG.Registry.Install.Build.mk (borrowed). */
 const lungo_value *capdagFormal_build_platform(const lungo_value *v);
 /* Field manifest of CapDAG.Registry.Install.Build.mk (borrowed). */
 const lungo_value *capdagFormal_build_manifest(const lungo_value *v);
 /* Field installable of CapDAG.Registry.Install.Build.mk (borrowed). */
 const lungo_value *capdagFormal_build_installable(const lungo_value *v);
+/* Field needs of CapDAG.Registry.Install.Build.mk (borrowed). */
+const lungo_value *capdagFormal_build_needs(const lungo_value *v);
+
+/* CapDAG.Registry.Install.Passed */
+#define CAPDAGFORMAL_PASSED_FINGERPRINT "19f9a6da6b396244bf1cd350a2f28bce5233f0ce308e523afb5127ba18482f0a"
+lungo_type *capdagFormal_passed_type(void);
+#define CAPDAGFORMAL_PASSED_NO_BUILD 0
+/* CapDAG.Registry.Install.Passed.noBuild; takes ownership of the fields. */
+lungo_value *capdagFormal_passed_no_build(void);
+#define CAPDAGFORMAL_PASSED_NEEDS 1
+/* CapDAG.Registry.Install.Passed.needs; takes ownership of the fields. */
+lungo_value *capdagFormal_passed_needs(lungo_value *glibc);
+/* Field glibc of CapDAG.Registry.Install.Passed.needs (borrowed). */
+const lungo_value *capdagFormal_passed_needs_glibc(const lungo_value *v);
 
 /* CapDAG.Run.Control.RunAct */
 #define CAPDAGFORMAL_RUN_ACT_FINGERPRINT "f48722d20571ec5842888991bdef26addc3a210e2b8eb68384575008b80b216c"
@@ -1222,9 +1258,15 @@ int32_t capdagFormal_splits(const lungo_value *u, lungo_value **result, lungo_er
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_within_complete(const lungo_value *stated, const lungo_value *output, lungo_value **result, lungo_error **error);
 
-/* CapDAG.Registry.Install.resolve : String → List CapDAG.Registry.Install.Listed → String → Nat → CapDAG.Registry.Install.Choice */
+/* CapDAG.Registry.Install.resolve : String →
+  List CapDAG.Registry.Install.Listed →
+    String → Nat → Option CapDAG.Registry.Runs.Glibc → CapDAG.Registry.Install.Choice */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
-int32_t capdagFormal_resolve(const lungo_value *latest, const lungo_value *versions, const lungo_value *platform, const lungo_value *manifest, lungo_value **result, lungo_error **error);
+int32_t capdagFormal_resolve(const lungo_value *latest, const lungo_value *versions, const lungo_value *platform, const lungo_value *manifest, const lungo_value *has, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Runs.runs : Option CapDAG.Registry.Runs.Glibc → Option CapDAG.Registry.Runs.Glibc → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_runs(const lungo_value *needs, const lungo_value *has, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Run.Control.admits : CapDAG.Run.Control.RunPhase → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
