@@ -552,11 +552,12 @@ final class LiveFeedTests: XCTestCase {
                 guard case .failure(let error) = result else {
                     return XCTFail("a cartridge never opens device '\(reference)'")
                 }
-                XCTAssertTrue(
-                    "\(error)".contains(
-                        "a device feed ('\(reference)') is opened by the host that runs the plan, never by a cartridge (13.2 §Live feeds)"
-                    ),
-                    "\(error)"
+                guard case StreamError.protocolError(let message) = error else {
+                    return XCTFail("the refusal is a protocol error: \(error)")
+                }
+                XCTAssertEqual(
+                    message,
+                    "a device feed ('\(reference)') is opened by the host that runs the plan, never by a cartridge (13.2 §Live feeds)"
                 )
                 XCTAssertEqual(handles.count, 0, "nothing was opened")
             }
@@ -568,25 +569,37 @@ final class LiveFeedTests: XCTestCase {
     // reference is refused, naming the rule that the host opens it; and a
     // reference no registered family covers is refused, naming it.
     func test7470_liveFamiliesRefuseADeviceReference() throws {
+        // The message a refusal carries: every one is a handler error.
+        func refusal(_ error: Error) -> String {
+            guard case CartridgeRuntimeError.handlerError(let message) = error else {
+                XCTFail("the refusal is a handler error: \(error)")
+                return ""
+            }
+            return message
+        }
         let providers = try testFramesProviders()
         for device in DEVICE_FAMILIES {
             XCTAssertThrowsError(try providers.register(pattern: device, provider: SyntheticFeedProvider())) { error in
-                XCTAssertTrue("\(error)".contains("built-in device family '\(device)'"), "\(error)")
+                XCTAssertEqual(
+                    refusal(error),
+                    "live family '\(device)' covers references the built-in device family '\(device)' covers, "
+                        + "which the host that runs the plan opens"
+                )
             }
             XCTAssertThrowsError(
                 try openFeed(providers: providers, referenceUrn: device, selector: try LiveFeedSelector.parse(Data()))
             ) { error in
-                XCTAssertTrue("\(error)".contains(deviceFeedRefused(device)), "\(error)")
+                XCTAssertEqual(refusal(error), deviceFeedRefused(device))
             }
             XCTAssertNil(providers.contentUrn(for: try CSMediaUrn.fromString(device)), device)
         }
         XCTAssertThrowsError(try providers.register(pattern: "media:live", provider: SyntheticFeedProvider())) { error in
-            XCTAssertTrue("\(error)".contains("built-in device family"), "\(error)")
+            XCTAssertTrue(refusal(error).contains("covers references the built-in device family"), "\(error)")
         }
         XCTAssertThrowsError(
             try openFeed(providers: providers, referenceUrn: "media:live;quotes", selector: try LiveFeedSelector.parse(Data()))
         ) { error in
-            XCTAssertTrue("\(error)".contains("'media:live;quotes' is in no live family"), "\(error)")
+            XCTAssertEqual(refusal(error), "live reference 'media:live;quotes' is in no live family this cartridge registered")
         }
     }
 
