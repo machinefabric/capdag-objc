@@ -1532,7 +1532,8 @@ final class CborRelaySwitchTests: XCTestCase {
         writeHandle: FileHandle,
         caps: [String],
         limits: Limits,
-        succeed: Bool
+        succeed: Bool,
+        starting: TimeInterval = 0
     ) {
         var reader = FrameReader(handle: readHandle)
         let writer = FrameWriter(handle: writeHandle)
@@ -1565,6 +1566,8 @@ final class CborRelaySwitchTests: XCTestCase {
                 if let p = frame.payload { nonce.append(p) }
             case .end:
                 guard let rid = probeRid, let xid = probeXid else { return }
+                // The echo comes once the cartridge has taken `starting` to start.
+                Thread.sleep(forTimeInterval: starting)
                 let streamId = "identity-echo"
                 var ss = Frame.streamStart(reqId: rid, streamId: streamId, mediaUrn: "media:")
                 ss.routingId = xid
@@ -1668,6 +1671,46 @@ final class CborRelaySwitchTests: XCTestCase {
         let health = switch_.getMasterHealth()
         XCTAssertEqual(health.first?.healthy, true, "master must be healthy after a successful runtime identity probe")
         XCTAssertNil(health.first?.lastError, "lastError must be cleared after a successful probe")
+
+        switch_.shutdown()
+    }
+
+    // TEST1715: a runtime identity probe whose answer comes after longer than
+    // the probe's answer alone is given, as when its host starts the cartridge
+    // to answer it, passes: the probe waits as long as a host gives a start,
+    // and the master's caps become routable.
+    func test1715_anIdentityProbeWaitsForItsCartridgeToStart() throws {
+        let pair1 = FileHandle.socketPair()
+        let pair2 = FileHandle.socketPair()
+        let starting: TimeInterval = 12
+
+        DispatchQueue.global().async {
+            self.slaveDeferredIdentity(
+                readHandle: pair2.read,
+                writeHandle: pair1.write,
+                caps: [CSCapIdentity, "cap:in=\"media:void\";test;out=\"media:void\""],
+                limits: Limits(),
+                succeed: true,
+                starting: starting
+            )
+        }
+
+        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-1715", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+
+        let deadline = Date().addingTimeInterval(starting + 15)
+        var routable = false
+        while Date() < deadline {
+            if try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\"") == 0 {
+                routable = true
+                break
+            }
+            if let lastError = switch_.getMasterHealth().first?.lastError, !lastError.contains("pending") {
+                XCTFail("the probe gave up on a cartridge that was starting: \(lastError)")
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        XCTAssertTrue(routable, "the master's caps become routable once its cartridge has started")
 
         switch_.shutdown()
     }

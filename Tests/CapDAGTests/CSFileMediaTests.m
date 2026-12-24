@@ -159,6 +159,31 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
 }
 @end
 
+/// Cartridges asked what a .txt is: prosecartridge claims prose, and
+/// brokencartridge fails, as a cartridge that could not be started or whose
+/// answer was an error does.
+@interface CSTxtInspectorsInvoker : NSObject <CSCartridgeAdapterInvoker>
+@end
+
+@implementation CSTxtInspectorsInvoker
+- (void)invokeAdapterSelectionForCartridge:(NSString *)cartridgeId
+                                  filePath:(NSString *)filePath
+                                completion:(void (^)(NSArray<NSString *> *, NSError *))completion {
+    if ([cartridgeId isEqualToString:@"prosecartridge"]) {
+        completion(@[@"media:enc=utf8;ext=txt;text=prose"], nil);
+        return;
+    }
+    completion(nil, [NSError errorWithDomain:CSInputResolverErrorDomain
+                                        code:CSInputResolverErrorInspectionFailed
+                                    userInfo:@{
+                                        NSLocalizedDescriptionKey: [NSString stringWithFormat:
+                                            @"Content inspection failed for %@: it ended while starting", filePath],
+                                        CSInputResolverPathKey: filePath,
+                                        CSInputResolverReasonKey: @"it ended while starting",
+                                    }]);
+}
+@end
+
 @interface CSFileMediaTests : XCTestCase
 @property (nonatomic, strong) NSMutableArray<NSString *> *scratchFolders;
 @property (nonatomic, copy) NSString *filesDir;
@@ -600,6 +625,50 @@ static BOOL CSFileMediaIsFileType(NSString *urn) {
     }
 
     XCTAssertEqual(invoker.unexpected.count, 0u, @"%@", invoker.unexpected);
+}
+
+// TEST1716: a file whose owning cartridge fails is not inspected: a .txt whose
+// lines match pip requirements' pattern, owned by a cartridge that fails, is
+// refused naming the cartridge and why, and is neither prose nor pip
+// requirements
+- (void)test1716_aFileWhoseInspectorFailsIsNotInspected {
+    CSFabricRegistry *fabric = [self warmMachineRegistry];
+    CSMediaAdapterRegistry *adapters = [[CSMediaAdapterRegistry alloc] initWithFabricRegistry:fabric];
+    NSError *error = nil;
+    XCTAssertTrue([adapters registerCapGroup:@"txt" adapterUrns:@[@"media:enc=utf8;ext=txt"]
+                                 cartridgeId:@"brokencartridge" error:&error], @"%@", error);
+    NSString *path = [self write:@"requirements.txt" content:@"numpy>=1.26\n"];
+    error = nil;
+    CSFileMedia *found = [self detect:path registry:fabric adapters:adapters
+                              invoker:[[CSTxtInspectorsInvoker alloc] init] error:&error];
+    XCTAssertNil(found, @"a file its inspector could not judge is not detected");
+    XCTAssertEqual(error.code, CSInputResolverErrorNotInspected, @"%@", error);
+    XCTAssertEqualObjects(error.userInfo[CSInputResolverFailuresKey],
+                          (@[@{CSInputResolverFailureCartridgeKey: @"brokencartridge",
+                               CSInputResolverFailureReasonKey: @"it ended while starting"}]));
+    XCTAssertEqualObjects(error.localizedDescription,
+                          ([NSString stringWithFormat:@"%@ could not be inspected: the cartridge 'brokencartridge' failed: it ended while starting", path]));
+}
+
+// TEST1717: of two cartridges owning a file's candidates, one failing leaves the
+// file not inspected, naming that one only, and the other's claim decides
+// nothing
+- (void)test1717_oneFailingOwnerOfTwoLeavesTheFileNotInspected {
+    CSFabricRegistry *fabric = [self warmMachineRegistry];
+    CSMediaAdapterRegistry *adapters = [[CSMediaAdapterRegistry alloc] initWithFabricRegistry:fabric];
+    NSError *error = nil;
+    XCTAssertTrue([adapters registerCapGroup:@"prose" adapterUrns:@[@"media:enc=utf8;ext=txt;text=prose"]
+                                 cartridgeId:@"prosecartridge" error:&error], @"%@", error);
+    XCTAssertTrue([adapters registerCapGroup:@"pip" adapterUrns:@[@"media:enc=utf8;ext=txt;text=pip-requirements"]
+                                 cartridgeId:@"brokencartridge" error:&error], @"%@", error);
+    error = nil;
+    CSFileMedia *found = [self detect:[self write:@"notes.txt" content:@"A line of text.\n"] registry:fabric
+                             adapters:adapters invoker:[[CSTxtInspectorsInvoker alloc] init] error:&error];
+    XCTAssertNil(found, @"prose's claim does not decide a file another owner could not judge");
+    XCTAssertEqual(error.code, CSInputResolverErrorNotInspected, @"%@", error);
+    NSArray *failures = error.userInfo[CSInputResolverFailuresKey];
+    XCTAssertEqualObjects([failures valueForKey:CSInputResolverFailureCartridgeKey], @[@"brokencartridge"],
+                          @"only the cartridge that failed is named");
 }
 
 // TEST7183: from its name alone, before its content is read, a file may be any

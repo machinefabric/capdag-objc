@@ -21,6 +21,10 @@ NSString * const CSInputResolverSecondKindKey = @"CSInputResolverSecondKind";
 NSString * const CSInputResolverProvenKey = @"CSInputResolverProven";
 NSString * const CSInputResolverKindsKey = @"CSInputResolverKinds";
 NSString * const CSInputResolverJoinKey = @"CSInputResolverJoin";
+NSString * const CSInputResolverReasonKey = @"CSInputResolverReason";
+NSString * const CSInputResolverFailuresKey = @"CSInputResolverFailures";
+NSString * const CSInputResolverFailureCartridgeKey = @"cartridge";
+NSString * const CSInputResolverFailureReasonKey = @"reason";
 
 #pragma mark - CSResolvedFile Implementation
 

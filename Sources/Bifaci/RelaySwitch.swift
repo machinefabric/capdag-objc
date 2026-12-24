@@ -437,6 +437,18 @@ public struct Route: Equatable, Sendable {
     public let cartridge: CartridgeAddress
 }
 
+/// How long a cartridge's answer to the identity probe is waited for once it
+/// is running.
+let IDENTITY_PROBE_ANSWER_TIMEOUT: TimeInterval = 10.0
+
+/// How long the identity probe of a master waits for its echo. The probe is
+/// addressed to a cartridge, and a host starts a cartridge that is not
+/// running to answer it, so the probe waits as long as a host gives a start
+/// (`CARTRIDGE_START_TIMEOUT`) and then for the answer. A start that fails is
+/// answered at once, with the host's reason. Mirrors the reference
+/// IDENTITY_PROBE_TIMEOUT.
+public let IDENTITY_PROBE_TIMEOUT: TimeInterval = CARTRIDGE_START_TIMEOUT + IDENTITY_PROBE_ANSWER_TIMEOUT
+
 @available(macOS 10.15.4, iOS 13.4, *)
 public final class RelaySwitch: @unchecked Sendable {
     private var masters: [MasterConnection] = []
@@ -2585,7 +2597,7 @@ public final class RelaySwitch: @unchecked Sendable {
     /// unhealthy and stamps `lastError`. Mirrors Rust's
     /// run_identity_probe_via_relay + the driver's success/failure arms.
     private func runIdentityProbeViaRelay(_ masterIdx: Int) {
-        let runtimeProbeTimeout: TimeInterval = 10.0
+        let runtimeProbeTimeout = IDENTITY_PROBE_TIMEOUT
         let channel = ResponseChannel()
 
         // Build the probe flow and register its response channel + routing

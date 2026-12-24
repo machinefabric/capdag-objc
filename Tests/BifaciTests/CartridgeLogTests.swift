@@ -228,10 +228,61 @@ final class CartridgeLogTests: XCTestCase {
         )
         let frame = try CborRuntimeTests.readProtocolFrame(engineReader)
         XCTAssertEqual(frame?.frameType, .err)
-        XCTAssertEqual(frame?.errorCode, "SPAWN_FAILED")
+        XCTAssertEqual(frame?.errorCode, "CARTRIDGE_UNAVAILABLE")
         let message = frame?.errorMessage ?? ""
         XCTAssertTrue(message.contains("HELLO failed"), message)
         XCTAssertTrue(message.contains("stderr:\nthe model file is missing"), "the failure quotes what the cartridge wrote: \(message)")
+
+        engineToHost.fileHandleForWriting.closeFile()
+        try? await hostTask.value
+    }
+
+    // TEST1714: a cartridge that ends while it starts, before it greets its
+    // host, is said to have: the request that started it is answered
+    // CARTRIDGE_UNAVAILABLE with how the process ended and what it wrote on
+    // stderr, and the failure is recorded against the cartridge and advertised.
+    func test1714_aCartridgeThatEndsWhileStartingAnswersItsRequestWithHow() async throws {
+        let fm = FileManager.default
+        let cartridgeDir = fm.temporaryDirectory.appendingPathComponent("test1714-\(UUID().uuidString)")
+        try fm.createDirectory(at: cartridgeDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: cartridgeDir) }
+        try Data(#"{"name":"ending","version":"0.0.1","channel":"release","registry_url":null,"entry":"bin","installed_at":"2026-01-01T00:00:00Z","installed_from":"dev"}"#.utf8)
+            .write(to: cartridgeDir.appendingPathComponent("cartridge.json"))
+        let entryPoint = cartridgeDir.appendingPathComponent("bin")
+        try Data("#!/bin/sh\necho 'the model file is missing' >&2\nexit 3\n".utf8).write(to: entryPoint)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entryPoint.path)
+
+        let engineToHost = Pipe()
+        let hostToEngine = Pipe()
+        let host = CartridgeHost.withFullPolicy()
+        host.registerCartridge(path: entryPoint.path, cartridgeDir: cartridgeDir.path, capGroups: capGroupsFromUrns(["cap:ending"]), bundleSHA256: nil)
+        let hostTask = Task.detached { @Sendable in
+            try host.run(
+                relayRead: engineToHost.fileHandleForReading,
+                relayWrite: hostToEngine.fileHandleForWriting
+            ) { Data() }
+        }
+        let engineWriter = FrameWriter(handle: engineToHost.fileHandleForWriting)
+        let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
+        try CborRuntimeTests.writeWithXid(
+            engineWriter,
+            CborRuntimeTests.addressed(
+                Frame.req(id: MessageId.newUUID(), capUrn: "cap:ending", payload: Data(), contentType: "text/plain"),
+                to: try host.cartridgeAddressForTest(0)
+            ),
+            xid: MessageId.newUUID()
+        )
+        let frame = try CborRuntimeTests.readProtocolFrame(engineReader)
+        XCTAssertEqual(frame?.frameType, .err)
+        XCTAssertEqual(frame?.errorCode, "CARTRIDGE_UNAVAILABLE")
+        let message = frame?.errorMessage ?? ""
+        XCTAssertTrue(message.contains("ended while starting (exit code 3)"), "how it ended is said: \(message)")
+        XCTAssertTrue(message.contains("stderr:\nthe model file is missing"), "what it wrote is quoted: \(message)")
+        let advertised = host.installedCartridgeRecordsForTest()
+        XCTAssertEqual(advertised.count, 1)
+        let error = try XCTUnwrap(advertised.first?.attachmentError, "the failure is advertised")
+        XCTAssertEqual(error.kind, .handshakeFailed)
+        XCTAssertEqual(error.message, message, "the inventory says what the request was told")
 
         engineToHost.fileHandleForWriting.closeFile()
         try? await hostTask.value
