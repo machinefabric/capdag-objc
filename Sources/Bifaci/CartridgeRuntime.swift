@@ -5331,17 +5331,18 @@ public final class CartridgeRuntime: @unchecked Sendable {
     /// expected teardown race, indicated as benign, never as drops.
     let stragglerCounters = StragglerCounters()
 
-    /// Live-capture backends this runtime can resolve live-feed references
-    /// against (13.2 §Reference Media, live family). The built-in synthetic
-    /// provider is pre-registered; capture-capable cartridges add hardware
-    /// providers via `registerLiveFeedProvider`.
+    /// The live families this cartridge resolves itself (13.2 §Reference
+    /// Media), registered via `registerLiveFeedProvider`. A device reference
+    /// is never one: the host that runs the plan opens every device feed.
     let liveFeedProviders = LiveFeedProviders()
 
-    /// Register a live-capture backend for a live reference-URN pattern
-    /// (e.g. `media:audio;live;microphone`). The pattern must carry the
-    /// `live` marker — an off-family pattern would never be resolved.
-    public func registerLiveFeedProvider(pattern: String, provider: any LiveFeedProvider) {
-        liveFeedProviders.register(pattern: pattern, provider: provider)
+    /// Register the provider of a live family this cartridge resolves itself
+    /// (e.g. `media:live;market-quotes`). Refused, naming why, when the
+    /// pattern does not carry the `live` marker, when it covers a device
+    /// family (the host opens those, never a cartridge), and when a family
+    /// or live output registered already covers a reference it covers.
+    public func registerLiveFeedProvider(pattern: String, provider: any LiveFeedProvider) throws {
+        try liveFeedProviders.register(pattern: pattern, provider: provider)
     }
 
     /// Register a live output this cartridge opens (13.2 §Live outputs):
