@@ -1752,6 +1752,13 @@ public final class BlockingQueue<T>: @unchecked Sendable {
         return queue.isEmpty
     }
 
+    /// How many items wait to be dequeued.
+    public var count: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return queue.count
+    }
+
     public func finish() {
         condition.lock()
         finished = true
@@ -6428,7 +6435,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 // A finished handler's feeds are over — close any the
                 // provider hasn't observed as ended yet, and forget them.
                 if let feeds = liveFeedHandlesByRid.removeValue(forKey: rid) {
-                    feeds.closeAll()
+                    feeds.discardAll()
                 }
                 terminalClaims.removeValue(forKey: rid)
                 if let reason = cancelledRequests.removeValue(forKey: rid) {
@@ -6776,7 +6783,7 @@ public final class CartridgeRuntime: @unchecked Sendable {
                 // does not keep producing for a request that is ending with
                 // ERR.
                 if let feeds = liveFeedHandlesByRid.removeValue(forKey: targetRid) {
-                    feeds.closeAll()
+                    feeds.discardAll()
                 }
 
                 // Case 1: Queued on its singleton pool — remove it (it

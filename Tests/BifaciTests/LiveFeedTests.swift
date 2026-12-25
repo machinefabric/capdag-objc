@@ -153,7 +153,7 @@ final class LiveFeedTests: XCTestCase {
             reorderedStream.mediaUrn, "media:feed-frames",
             "a differently-spelled cap URN finds the same declared arg"
         )
-        reordered.handles.closeAll()
+        reordered.handles.discardAll()
     }
 
     // TEST7447: a request that opened a live feed says what the feed
@@ -205,17 +205,21 @@ final class LiveFeedTests: XCTestCase {
         let (ctx, providers, _) = try makeContext()
         let package = demuxLiveReference(
             ctx: ctx,
-            selector: #"{"params":{"items":50,"interval_ms":0,"item_bytes":4,"ring":2}}"#
+            selector: #"{"params":{"items":50,"interval_ms":2,"item_bytes":4,"ring":2}}"#
         )
         let stream = try XCTUnwrap(package.nextStream()).get()
-        // Lag: let the producer flood to completion before consuming — the
-        // bounded delivery queue + tiny ring force capture-edge drops.
+        let iterator = stream.makeIterator()
+        // Start, then lag: the producer captures the rest before anything more
+        // is consumed — the bounded delivery queue + tiny ring force
+        // capture-edge drops.
+        let first = try XCTUnwrap(iterator.next(), "the first item").get()
+        XCTAssertNil(try XCTUnwrap(first.1)["gap"], "nothing was lost before the first item")
         Thread.sleep(forTimeInterval: 0.5)
 
-        var delivered: UInt64 = 0
+        var delivered: UInt64 = 1
         var droppedViaGaps: UInt64 = 0
         var lastSeq: UInt64? = nil
-        for itemResult in stream {
+        while let itemResult = iterator.next() {
             let (_, meta) = try itemResult.get()  // drop-oldest never fails the stream
             let itemMeta = try XCTUnwrap(meta)
             let seq = try XCTUnwrap(unsignedMeta(itemMeta, "seq"), "item must carry integer seq")
@@ -251,13 +255,16 @@ final class LiveFeedTests: XCTestCase {
         let (ctx, _, _) = try makeContext()
         let package = demuxLiveReference(
             ctx: ctx,
-            selector: #"{"on_overrun":"fail","params":{"items":50,"interval_ms":0,"item_bytes":4,"ring":2}}"#
+            selector: #"{"on_overrun":"fail","params":{"items":50,"interval_ms":2,"item_bytes":4,"ring":2}}"#
         )
         let stream = try XCTUnwrap(package.nextStream()).get()
+        let iterator = stream.makeIterator()
+        // Start, then lag.
+        _ = try XCTUnwrap(iterator.next(), "the first item").get()
         Thread.sleep(forTimeInterval: 0.5)
 
         var sawOverrunError = false
-        for itemResult in stream {
+        while let itemResult = iterator.next() {
             if case .failure(let error) = itemResult {
                 XCTAssertTrue(
                     "\(error)".contains("FEED_OVERRUN"),
@@ -287,77 +294,176 @@ final class LiveFeedTests: XCTestCase {
         XCTAssertEqual(delivered, 3, "the stop condition bounds the feed exactly")
     }
 
-    // TEST7432: closing a feed ends its stream at once: the items the feeder took before the close are delivered, in order, and none of those its ring still held, so every reader of the feed gets the same items.
-    func test7432_aClosedFeedDeliversNothingItsRingStillHolds() throws {
-        struct Captured: LiveFeedProvider {
-            let count: UInt64
-            let kept: KeptSink
-            var name: String { "ring-test" }
-            var contentUrn: String { MEDIA_FEED_FRAMES }
-            func open(selector: LiveFeedSelector, sink: LiveFeedSink) throws -> StreamMeta? {
-                for index in 0..<count {
-                    XCTAssertTrue(sink.push(LiveFeedItem(payload: [UInt8(index)], ptsUs: index, captureTsUs: index)))
-                }
-                // The producer goes on: its feed is ended by the close alone.
-                kept.sink = sink
-                return nil
-            }
+    /// Hands the sink of the feed it opens to the test, which captures into it.
+    private final class HandedSink: LiveFeedProvider, @unchecked Sendable {
+        var sink: LiveFeedSink?
+        var name: String { "handed" }
+        var contentUrn: String { MEDIA_FEED_FRAMES }
+        func open(selector: LiveFeedSelector, sink: LiveFeedSink) throws -> StreamMeta? {
+            self.sink = sink
+            return nil
         }
-        final class KeptSink: @unchecked Sendable { var sink: LiveFeedSink? }
-        let captured: UInt64 = 40
-        let heldBack = 8  // the feed's delivery queue
-        let providers = LiveFeedProviders()
-        let kept = KeptSink()
-        try providers.register(pattern: "media:live;ring-test", provider: Captured(count: captured, kept: kept))
-        let opened = try openFeed(providers: providers, referenceUrn: "media:live;ring-test", selector: LiveFeedSelector())
-        // The reader is held back: the feeder fills the delivery queue and
-        // waits, the rest of what was captured still in the ring.
-        Thread.sleep(forTimeInterval: 0.2)
-        opened.handle.close()
+    }
 
-        var delivered: [UInt8] = []
-        while let item = opened.items.next() {
-            let (value, _) = try item.get()
-            guard case .byteString(let bytes) = value else {
-                return XCTFail("a captured item is its bytes, got \(value)")
-            }
-            delivered.append(contentsOf: bytes)
+    /// How many items the feeder takes while nothing reads: the delivery queue
+    /// full, and one it holds.
+    private let feederTakes = 9
+
+    private func handedFeed(_ selector: String = "") throws -> (LiveFeedSink, OpenedFeed, LiveFeedProviders) {
+        let provider = HandedSink()
+        let providers = LiveFeedProviders()
+        try providers.register(pattern: "media:live;handed", provider: provider)
+        let opened = try openFeed(
+            providers: providers,
+            referenceUrn: "media:live;handed",
+            selector: try LiveFeedSelector.parse(Data(selector.utf8))
+        )
+        return (try XCTUnwrap(provider.sink), opened, providers)
+    }
+
+    private func capture(_ sink: LiveFeedSink, _ items: Range<UInt64>, payload: [UInt8] = [0]) {
+        for index in items {
+            XCTAssertTrue(sink.push(LiveFeedItem(payload: payload, ptsUs: index, captureTsUs: index)), "the feed closed at item \(index)")
         }
-        XCTAssertLessThanOrEqual(delivered.count, heldBack + 1, "only what the feeder took before the close is delivered, got \(delivered.count) of \(captured)")
-        XCTAssertEqual(delivered, (0..<UInt8(delivered.count)).map { $0 }, "in order from the first")
-        withExtendedLifetime(kept) {}
+    }
+
+    private func until(_ what: String, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() {
+            guard Date() < deadline else { return XCTFail(what) }
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+    }
+
+    /// Capture the feed's first item and read it: its reader has started.
+    private func startReading(_ sink: LiveFeedSink, _ opened: OpenedFeed) throws {
+        capture(sink, 0..<1)
+        _ = try XCTUnwrap(opened.items.next(), "the first item").get()
+        opened.handle.bind(referenceUrn: "media:live;handed", streamMeta: nil)
+        until("the feed sees that its reader took an item") { opened.handle.readerStarted }
+    }
+
+    /// The items left in the feed: each its `seq`, and what its gap says was
+    /// dropped before it.
+    private func rest(of opened: OpenedFeed) throws -> [[UInt64]] {
+        var items: [[UInt64]] = []
+        while let item = opened.items.next() {
+            let meta = try XCTUnwrap(try item.get().1, "an item carries its meta")
+            var dropped: UInt64 = 0
+            if case .map(let gap)? = meta["gap"], case .unsignedInt(let count)? = gap[.utf8String("dropped")] {
+                dropped = count
+            }
+            items.append([try XCTUnwrap(unsignedMeta(meta, "seq")), dropped])
+        }
+        return items
+    }
+
+    private func withoutAGap(_ items: Range<UInt64>) -> [[UInt64]] {
+        items.map { [$0, 0] }
+    }
+
+    // TEST7432: stopping a feed whose reader has caught up ends its stream at once: the items the feeder took before the stop are delivered, in order, and none of those its ring still held, so every reader of the feed gets the same items.
+    func test7432_aClosedFeedDeliversNothingItsRingStillHolds() throws {
+        let (sink, opened, _) = try handedFeed()
+        try startReading(sink, opened)
+        // The reader has started, and lags: the feeder fills the delivery queue
+        // and waits, the rest of what was captured still in the ring.
+        capture(sink, 1..<41)
+        until("the feeder fills the delivery queue") { opened.handle.held == 40 - feederTakes }
+        opened.handle.close()
+        XCTAssertEqual(try rest(of: opened), withoutAGap(1..<10))
+    }
+
+    // TEST7480: stopping a feed whose reader is still starting ends the capture, and everything captured until then is delivered, in order: who stops the input wants what was said before the stop. A feed discarded, as by an abort, delivers nothing its ring still held.
+    func test7480_aStopBeforeTheReaderStartsDeliversWhatWasKept() throws {
+        let (sink, opened, _) = try handedFeed()
+        capture(sink, 0..<200)
+        opened.handle.close()
+        XCTAssertFalse(sink.push(LiveFeedItem(payload: [0], ptsUs: 200, captureTsUs: 200)), "nothing is captured after the stop")
+        XCTAssertEqual(try rest(of: opened), withoutAGap(0..<200))
+
+        let (aborted, discarded, _) = try handedFeed()
+        capture(aborted, 0..<200)
+        until("the feeder fills the delivery queue") { discarded.handle.held == 200 - feederTakes }
+        discarded.handle.discard()
+        XCTAssertEqual(try rest(of: discarded), withoutAGap(0..<9))
+    }
+
+    // TEST7481: a feed keeps KEPT_FOR_A_START bytes for a reader that has not started. Past that nothing it kept is dropped: its ring goes on behind, dropping its own oldest item and counting it, so a reader that starts later is given the beginning, one gap, and the present.
+    func test7481_aFeedPastItsBoundKeepsTheBeginningAndThePresent() throws {
+        let (sink, opened, providers) = try handedFeed()
+        // What the feeder takes from the ring is not in it.
+        capture(sink, 0..<9)
+        until("the feeder fills the delivery queue") { opened.handle.held == 0 }
+        // One payload, shared by the eight items.
+        capture(sink, 9..<17, payload: [UInt8](repeating: 0, count: KEPT_FOR_A_START / 8))
+        XCTAssertEqual(providers.overrunsTotal, 0, "the bound is what it keeps")
+        let captured: UInt64 = 17 + 64 + 6
+        capture(sink, 17..<captured)
+        sink.finish()
+        XCTAssertEqual(try rest(of: opened), withoutAGap(0..<17) + [[23, 6]] + withoutAGap(24..<captured))
+        XCTAssertEqual(providers.overrunsTotal, 6)
+    }
+
+    // TEST7482: a reader that starts late and is slower than its device is given all that was kept for it, and from then on the ring alone: the items it loses are dropped oldest first and counted, none of them one that was kept.
+    func test7482_whatWasKeptIsNeverDroppedForASlowReader() throws {
+        let (sink, opened, providers) = try handedFeed()
+        capture(sink, 0..<100)
+        _ = try XCTUnwrap(opened.items.next(), "the first item").get()
+        capture(sink, 100..<500)
+        sink.finish()
+        let items = try rest(of: opened)
+        XCTAssertEqual(Array(items.prefix(99)), withoutAGap(1..<100))
+        XCTAssertEqual(items.last?[0], 499, "the present is delivered")
+        let lost = items.reduce(UInt64(0)) { $0 + $1[1] }
+        XCTAssertGreaterThan(lost, 0, "a reader slower than its device loses items")
+        XCTAssertEqual(UInt64(items.count) + 1 + lost, 500, "every item is delivered or counted")
+        XCTAssertEqual(providers.overrunsTotal, lost)
+    }
+
+    // TEST7479: a feed whose reader starts late loses nothing: everything captured before the reader took its first item is delivered, in order from the first, with no gap and no overrun counted.
+    func test7479_aFeedKeepsEverythingUntilItsReaderStarts() throws {
+        let (sink, opened, _) = try handedFeed()
+        // Items as a microphone gives them, 10 ms each: 5 s of them before the
+        // reader starts and 1 s after.
+        Thread.detachNewThread {
+            for index in UInt64(0)..<600 {
+                guard sink.push(LiveFeedItem(payload: [0], ptsUs: index * 10_000, captureTsUs: index)) else { return }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            sink.finish()
+        }
+        Thread.sleep(forTimeInterval: 5)
+        XCTAssertEqual(try rest(of: opened), withoutAGap(0..<600))
+        XCTAssertEqual(opened.handle.overruns, 0)
     }
 
     // TEST7448: under on_overrun=fail, the item a full ring refuses is lost to the overrun that ends the feed, and is counted as one: the feed's tally and the runtime-wide counter each say one item was lost, and the stream ends with the FEED_OVERRUN error naming it.
     func test7448_aFeedThatFailsOnOverrunCountsTheItemItRefused() throws {
-        struct Overrun: LiveFeedProvider {
-            var name: String { "overrun-test" }
-            var contentUrn: String { MEDIA_FEED_FRAMES }
-            func open(selector: LiveFeedSelector, sink: LiveFeedSink) throws -> StreamMeta? {
-                // The feeder starts once the device is open, so nothing drains
-                // the ring yet: two items fill it and the third is refused.
-                XCTAssertTrue(sink.push(LiveFeedItem(payload: [0], ptsUs: 0, captureTsUs: 0)))
-                XCTAssertTrue(sink.push(LiveFeedItem(payload: [1], ptsUs: 1, captureTsUs: 1)))
-                XCTAssertFalse(sink.push(LiveFeedItem(payload: [2], ptsUs: 2, captureTsUs: 2)), "a full ring under fail ends the feed")
-                return nil
-            }
+        let (sink, opened, providers) = try handedFeed(#"{"on_overrun":"fail","params":{"ring":2}}"#)
+        try startReading(sink, opened)
+        // The reader has started, and lags: what the feeder can take is taken,
+        // two items fill the ring and the next is refused.
+        for index in UInt64(1)..<10 {
+            capture(sink, index..<index + 1)
+            until("the feeder takes it") { opened.handle.held == 0 }
         }
-        let providers = LiveFeedProviders()
-        try providers.register(pattern: "media:live;overrun-test", provider: Overrun())
-        let selector = try LiveFeedSelector.parse(Data(#"{"on_overrun":"fail","params":{"ring":2}}"#.utf8))
-        let opened = try openFeed(providers: providers, referenceUrn: "media:live;overrun-test", selector: selector)
+        capture(sink, 10..<12)
+        XCTAssertFalse(sink.push(LiveFeedItem(payload: [2], ptsUs: 12, captureTsUs: 12)), "a full ring under fail ends the feed")
 
+        for _ in 1..<10 {
+            _ = try XCTUnwrap(opened.items.next(), "what the feeder took is delivered").get()
+        }
         let ended = try XCTUnwrap(opened.items.next(), "the feed ends with its error")
         guard case .failure(let error) = ended else {
             return XCTFail("the overrun ends the feed as an error, got \(ended)")
         }
         let said = "\(error)"
-        XCTAssertTrue(said.contains("FEED_OVERRUN") && said.contains("seq=2"), said)
+        XCTAssertTrue(said.contains("FEED_OVERRUN") && said.contains("seq=12"), said)
         XCTAssertNil(opened.items.next(), "nothing follows the error")
 
-        opened.handle.bind(referenceUrn: "media:live;overrun-test", streamMeta: nil)
         let tally = try XCTUnwrap(opened.handle.tally, "a bound handle tallies")
-        XCTAssertEqual([tally.items, tally.bytes, tally.overruns], [0, 0, 1], "the refused item is the one lost")
+        XCTAssertEqual([tally.items, tally.overruns], [10, 1], "the refused item is the one lost")
         XCTAssertEqual(opened.handle.overruns, 1)
         XCTAssertEqual(providers.overrunsTotal, 1, "the runtime-wide counter counts it too")
     }

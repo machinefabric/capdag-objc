@@ -26,7 +26,10 @@
 //  applies the feed's declared overrun policy. Loss can occur only at the
 //  capture edge, only under the declared policy, and always counted — with
 //  an in-band `gap` marker on the next delivered item so downstream sees
-//  the discontinuity.
+//  the discontinuity. The policy is for a reader that lags, not for one that
+//  is still starting: until its reader takes an item, a feed keeps everything
+//  it captures, up to `KEPT_FOR_A_START` bytes (12.5 §Before the reader
+//  starts).
 //
 //  `SyntheticFeedProvider` is the deterministic clock of
 //  `media:live;synthetic`: the shared test range registers it as a family
@@ -81,6 +84,12 @@ private let DEFAULT_RING_CAP: Int = 64
 /// Bounded delivery-queue capacity — the op-side half of the backpressure
 /// chain. Small on purpose: the ring is the elastic stage.
 private let DELIVERY_QUEUE_CAP: Int = 8
+
+/// How many bytes of items a feed keeps for a reader that has not started
+/// (12.5 §Before the reader starts). Past it the feed goes on with its ring
+/// and its overrun policy, behind what it kept. (matches Rust
+/// `live_feed::KEPT_FOR_A_START`)
+public let KEPT_FOR_A_START: Int = 512 * 1024 * 1024
 
 /// How long the feeder waits between re-checks while the ring is empty or
 /// the delivery queue is full — the granularity at which a close or a
@@ -253,16 +262,22 @@ private struct RingItem {
     /// Capture-order index, monotonic from 0, counting dropped items too —
     /// a gap in delivered `seq` is real (12.4 §Live Feeds).
     let seq: UInt64
+    /// Items dropped between the item before this one and this one.
+    var droppedBefore: UInt64 = 0
 }
+
+/// What the feeder hands to the consumer: an item with its meta, or the error
+/// that ends the feed.
+private typealias Delivery = BlockingQueue<Result<(CBOR, StreamMeta?), StreamError>>
 
 /// What the feeder found when it asked the ring for the next item.
 private enum FeedTake {
-    case item(LiveFeedItem, seq: UInt64, droppedSinceDelivery: UInt64)
+    case item(LiveFeedItem, seq: UInt64, droppedBefore: UInt64)
     /// `on_overrun = fail` fired: the loss IS the outcome, surface it as
     /// the stream's terminal error.
     case failed(String)
     /// Finished: the producer is done and the ring drained, or the tap was
-    /// closed, which ends the stream with what the ring still holds undelivered.
+    /// closed and nothing it still holds is to be delivered.
     case done
 }
 
@@ -292,6 +307,17 @@ public final class OverrunCounter: @unchecked Sendable {
 private final class FeedShared: @unchecked Sendable {
     private let condition = NSCondition()
     private var ring: [RingItem] = []
+    /// The payload bytes the ring holds.
+    private var ringBytes = 0
+    /// How many items at the front of the ring were captured before the reader
+    /// started. The overrun policy never drops one.
+    private var kept = 0
+    /// How many items the ring holds beyond its capacity, until the reader has
+    /// caught up with what was kept for it. Zero once it has.
+    private var catchingUp = 0
+    /// Set by a stop that came before the reader had caught up: the feeder
+    /// delivers what the ring holds, then ends the stream.
+    private var drains = false
     /// Set when the producer finished (stop condition, device closed) —
     /// the feeder drains the ring then ends the stream.
     private var producerDone = false
@@ -304,9 +330,6 @@ private final class FeedShared: @unchecked Sendable {
     /// Items captured so far (delivered + dropped) — the `seq` source and
     /// the `max_items` stop-condition counter.
     private var captured: UInt64 = 0
-    /// Items dropped at the capture edge since the last delivered item —
-    /// reset to zero when the feeder stamps a `gap` marker.
-    private var droppedSinceDelivery: UInt64 = 0
     /// This feed's total overruns.
     private var overrunCount: UInt64 = 0
     /// Items the feeder handed to the consumer, and their payload bytes.
@@ -316,8 +339,13 @@ private final class FeedShared: @unchecked Sendable {
     let ringCap: Int
     let policy: OverrunPolicy
     private let runtimeOverruns: OverrunCounter
+    /// The op took an item from the delivery queue.
+    private var read = false
+    /// The delivery queue, asked how many items wait in it.
+    private let delivery: Delivery
 
-    init(ringCap: Int, policy: OverrunPolicy, runtimeOverruns: OverrunCounter) {
+    init(ringCap: Int, policy: OverrunPolicy, runtimeOverruns: OverrunCounter, delivery: Delivery) {
+        self.delivery = delivery
         self.ringCap = ringCap
         self.policy = policy
         self.runtimeOverruns = runtimeOverruns
@@ -350,11 +378,65 @@ private final class FeedShared: @unchecked Sendable {
         condition.unlock()
     }
 
-    func close() {
+    /// End the capture (`LiveFeedHandle.close`).
+    func stop() {
+        condition.lock()
+        stopHoldingLock()
+        condition.unlock()
+    }
+
+    private func stopHoldingLock() {
+        if !closed {
+            closed = true
+            drains = catchingUp > 0
+        }
+        condition.broadcast()
+    }
+
+    /// End the feed and deliver nothing more of it: its request ended or was
+    /// cancelled, or its reader is gone.
+    func discard() {
         condition.lock()
         closed = true
+        drains = false
         condition.broadcast()
         condition.unlock()
+    }
+
+    /// Whether the op took an item from the delivery queue.
+    var readerStarted: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return readerStartedHoldingLock()
+    }
+
+    /// An item handed over is counted once it is in the queue, so this never
+    /// counts one as taken that was not. While one is being handed over it can
+    /// miss one that was: what it saw once stands.
+    private func readerStartedHoldingLock() -> Bool {
+        read = read || deliveredItems > UInt64(delivery.count)
+        return read
+    }
+
+    /// The items the ring holds.
+    var held: Int {
+        condition.lock()
+        defer { condition.unlock() }
+        return ring.count
+    }
+
+    /// Drop the oldest item that was not kept, counting it, and say so on the
+    /// item after it (on `next`, when there is none).
+    private func dropOldest(before next: inout RingItem) {
+        let dropped = ring.remove(at: kept)
+        ringBytes -= dropped.item.payload.count
+        overrunCount += 1
+        runtimeOverruns.increment()
+        if kept < ring.count {
+            ring[kept].droppedBefore += dropped.droppedBefore + 1
+        } else {
+            next.droppedBefore += dropped.droppedBefore + 1
+        }
     }
 
     func finishProducer() {
@@ -374,13 +456,25 @@ private final class FeedShared: @unchecked Sendable {
         }
         let seq = captured
         captured += 1
-        if ring.count >= ringCap {
+        var entry = RingItem(item: item, seq: seq)
+        let bytes = item.payload.count
+        // An item captured before the reader started is kept (12.5 §Before the
+        // reader starts); after that a full ring applies the overrun policy
+        // (12.5 §Overrun). The reader has started once it took an item from the
+        // delivery queue.
+        let keeps = !readerStartedHoldingLock() && ringBytes + bytes <= KEPT_FOR_A_START
+        if !keeps && ring.count >= ringCap + catchingUp {
             switch policy {
             case .dropOldest:
-                ring.removeFirst()
-                overrunCount += 1
-                droppedSinceDelivery += 1
-                runtimeOverruns.increment()
+                if kept == 0 {
+                    // The reader took all that was kept for it and still lags:
+                    // it is slower than the source, and has the ring alone from
+                    // here.
+                    catchingUp = 0
+                }
+                while ring.count >= ringCap + catchingUp {
+                    dropOldest(before: &entry)
+                }
             case .fail:
                 // The item the full ring refuses is lost to the overrun
                 // that ends the feed: it is counted like any other.
@@ -394,7 +488,12 @@ private final class FeedShared: @unchecked Sendable {
                 return nil
             }
         }
-        ring.append(RingItem(item: item, seq: seq))
+        ringBytes += bytes
+        ring.append(entry)
+        if keeps {
+            kept = ring.count
+            catchingUp = kept
+        }
         condition.broadcast()
         let stillOpen = !closed
         condition.unlock()
@@ -412,23 +511,25 @@ private final class FeedShared: @unchecked Sendable {
                 failure = nil
                 return .failed(message)
             }
-            if let deadline = deadline, Date() >= deadline, !closed {
-                closed = true
-                condition.broadcast()
+            if let deadline = deadline, Date() >= deadline {
+                stopHoldingLock()
             }
-            // Closed: no item more is taken; what the ring still holds is
-            // not delivered, and the stream ends.
-            if closed {
+            // Closed: no item more is taken, and the stream ends, unless its
+            // reader had not caught up: what the ring holds is delivered first.
+            if closed && !drains {
                 return .done
             }
             if !ring.isEmpty {
                 let entry = ring.removeFirst()
-                let dropped = droppedSinceDelivery
-                droppedSinceDelivery = 0
+                ringBytes -= entry.item.payload.count
+                kept = max(kept - 1, 0)
+                if kept == 0 && ring.count <= ringCap {
+                    catchingUp = 0
+                }
                 condition.broadcast()
-                return .item(entry.item, seq: entry.seq, droppedSinceDelivery: dropped)
+                return .item(entry.item, seq: entry.seq, droppedBefore: entry.droppedBefore)
             }
-            if producerDone {
+            if closed || producerDone {
                 return .done
             }
             condition.wait(until: Date().addingTimeInterval(FEEDER_POLL_INTERVAL))
@@ -450,9 +551,10 @@ public final class LiveFeedSink: @unchecked Sendable {
     }
 
     /// Push one captured item. Returns `false` when the feed is closed —
-    /// the provider must stop capturing and release the device. A full
-    /// ring applies the feed's overrun policy (12.5 §Overrun); under
-    /// `fail` the feed ends and this returns `false`.
+    /// the provider must stop capturing and release the device. Until the
+    /// feed's reader starts the item is kept (12.5 §Before the reader starts);
+    /// after that a full ring applies the feed's overrun policy (12.5
+    /// §Overrun); under `fail` the feed ends and this returns `false`.
     @discardableResult
     public func push(_ item: LiveFeedItem) -> Bool {
         guard let seq = shared.push(item) else {
@@ -525,13 +627,31 @@ public final class LiveFeedHandle: @unchecked Sendable {
         )
     }
 
-    /// Close the tap: the provider's next `push` returns false, the feeder
-    /// takes no item more from the ring, and the stream ends at once — what
-    /// the ring still holds is not delivered, so every reader of the feed
-    /// gets the same items. An overrun failure recorded before the close
-    /// still ends the stream as its error.
+    /// Close the tap, as a stop does: the provider's next `push` returns false
+    /// and nothing more is captured. A feed whose reader has caught up ends at
+    /// once: the feeder takes no item more, and what the ring still holds is
+    /// not delivered. One whose reader is starting, or has yet to catch up with
+    /// what was kept for it, delivers what it holds first: who stops the input
+    /// wants what was captured until then. An overrun failure recorded before
+    /// the close still ends the stream as its error.
     public func close() {
-        shared.close()
+        shared.stop()
+    }
+
+    /// Close the tap and deliver nothing the feed still holds: its request
+    /// ended or was cancelled.
+    public func discard() {
+        shared.discard()
+    }
+
+    /// Whether what reads the feed has started.
+    var readerStarted: Bool {
+        shared.readerStarted
+    }
+
+    /// The items captured and not yet handed to the consumer.
+    var held: Int {
+        shared.held
     }
 
     /// This feed's overrun total so far.
@@ -568,10 +688,11 @@ public final class LiveFeedHandles: @unchecked Sendable {
         return handles.count
     }
 
-    /// Close every open tap. The feeds drain and their streams end.
-    public func closeAll() {
+    /// Close every open tap and deliver nothing the feeds still hold: the
+    /// request ended or was cancelled.
+    public func discardAll() {
         for handle in all() {
-            handle.close()
+            handle.discard()
         }
     }
 
@@ -759,10 +880,10 @@ public final class LiveFeedProviders: @unchecked Sendable {
 /// handler releases the `InputStream`, the tap closes and the provider
 /// stops capturing.
 private final class FeedReceiver {
-    let delivery: BlockingQueue<Result<(CBOR, StreamMeta?), StreamError>>
+    let delivery: Delivery
     private let shared: FeedShared
 
-    init(delivery: BlockingQueue<Result<(CBOR, StreamMeta?), StreamError>>, shared: FeedShared) {
+    init(delivery: Delivery, shared: FeedShared) {
         self.delivery = delivery
         self.shared = shared
     }
@@ -771,7 +892,7 @@ private final class FeedReceiver {
         // Consumer gone: refuse further delivery and close the tap so the
         // provider stops capturing.
         delivery.finish()
-        shared.close()
+        shared.discard()
     }
 }
 
@@ -909,16 +1030,17 @@ public func openFeed(
     }
 
     let ringCap = selector.paramUInt("ring").map { Int(max($0, 1)) } ?? DEFAULT_RING_CAP
+    let delivery = Delivery(capacity: DELIVERY_QUEUE_CAP)
     let shared = FeedShared(
         ringCap: ringCap,
         policy: selector.onOverrun,
-        runtimeOverruns: providers.overrunCounter
+        runtimeOverruns: providers.overrunCounter,
+        delivery: delivery
     )
 
     let sink = LiveFeedSink(shared: shared, maxItems: selector.stop.maxItems)
     let streamMeta = try provider.open(selector: selector, sink: sink)
 
-    let delivery = BlockingQueue<Result<(CBOR, StreamMeta?), StreamError>>(capacity: DELIVERY_QUEUE_CAP)
     let receiver = FeedReceiver(delivery: delivery, shared: shared)
 
     // The feeder: ring → bounded delivery. Blocking pushes give the real
@@ -931,9 +1053,6 @@ public func openFeed(
     Thread.detachNewThread {
         var lastDeliveredPts: UInt64? = nil
         while true {
-            if let deadline = deadline, Date() >= deadline {
-                shared.close()
-            }
             switch shared.take(deadline: deadline) {
             case .done:
                 // Done, or closed → the stream ends.
@@ -963,7 +1082,7 @@ public func openFeed(
                 if !delivery.push(.success((.byteString(item.payload), meta))) {
                     // Consumer gone (the handler released the stream):
                     // close the tap so the provider stops capturing.
-                    shared.close()
+                    shared.discard()
                     return
                 }
                 shared.recordDelivered(bytes: bytes)
