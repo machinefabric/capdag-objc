@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// version: 1.813.52
+// version: 1.814.132
 import PackageDescription
 
 let package = Package(
@@ -106,6 +106,19 @@ let package = Package(
             dependencies: ["Bifaci", .product(name: "Ops", package: "ops-objc")],
             path: "Tests/DyingCartridge"
         ),
+        // A cartridge whose handlers read their input whole, and a host that
+        // starts it as every capdag host does, for the lifecycle tests
+        // (CartridgeLifecycleTests).
+        .executableTarget(
+            name: "capdag-lifecycle-cartridge",
+            dependencies: ["Bifaci", .product(name: "Ops", package: "ops-objc")],
+            path: "Tests/LifecycleCartridge"
+        ),
+        .executableTarget(
+            name: "capdag-lifecycle-host",
+            dependencies: ["Bifaci"],
+            path: "Tests/LifecycleHost"
+        ),
         .testTarget(
             name: "CapDAGTests",
             dependencies: [
@@ -130,6 +143,8 @@ let package = Package(
                 "Bifaci",
                 "CapDAG",
                 "capdag-dying-cartridge",
+                "capdag-lifecycle-cartridge",
+                "capdag-lifecycle-host",
                 .product(name: "Ops", package: "ops-objc"),
                 .product(name: "SwiftCBOR", package: "SwiftCBOR"),
             ]),

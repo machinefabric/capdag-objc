@@ -5590,7 +5590,9 @@ public final class CartridgeRuntime: @unchecked Sendable {
     /// 1. Receive HELLO from host
     /// 2. Send HELLO back with manifest (handshake)
     /// 3. Main loop reads frames, dispatches handlers
-    /// 4. Exit when stdin closes
+    /// 4. When stdin closes, or the host's process ends: discard every live
+    ///    feed, cancel every running handler, wait at most `hostGoneGrace`
+    ///    for them, and exit the process with status 0
     ///
     /// - Throws: CartridgeRuntimeError on fatal errors
     public func run() throws {
@@ -6113,6 +6115,14 @@ public final class CartridgeRuntime: @unchecked Sendable {
 
     /// Run in CBOR mode - binary protocol over stdin/stdout.
     private func runCborMode() throws {
+        // The host this cartridge was started by, when one says so: its end
+        // is this cartridge's end, as its closing stdin is (docs 13.1). Until
+        // the main loop serves (during the handshake) no handler runs, and
+        // the process exits at once.
+        let hostGone = HostGoneSignal()
+        if let hostPid = try HostWatch.hostPidFromEnvironment() {
+            HostWatch.watch(pid: hostPid) { hostGone.fire() }
+        }
         let stdinHandle = FileHandle.standardInput
 
         // Duplicate stdout so CBOR frame I/O is immune to anything that
@@ -6224,6 +6234,12 @@ public final class CartridgeRuntime: @unchecked Sendable {
             }
         }
         defer { frameReaderHandle.stop() }
+        // The host's end is taken as the end of input from here on.
+        hostGone.serve { _ = eventQueue.push(.eof) }
+
+        // Every handler thread still running, so the end of input can wait
+        // for them, a while.
+        let runningHandlers = HandlerThreads()
 
         // Helper: spawn a handler thread for a request. The handler receives
         // input INCREMENTALLY: dispatch begins at REQ and its
@@ -6252,7 +6268,9 @@ public final class CartridgeRuntime: @unchecked Sendable {
             feedHandles: LiveFeedHandles,
             terminal: TerminalClaim
         ) {
+            runningHandlers.enter()
             Thread.detachNewThread {
+                defer { runningHandlers.leave() }
                 CartridgeLog.debug("handler started: cap='\(capUrn)' rid=\(requestId)")
                 let frameIterator = AnyIterator<Frame> {
                     return frames.dequeue()
@@ -6882,8 +6900,44 @@ public final class CartridgeRuntime: @unchecked Sendable {
             }
         }
 
-        // Handlers run asynchronously via Task - they complete on their own
+        // The host has closed stdin, or its process has ended (docs 13.1,
+        // "When the host goes"): nothing more will ask this cartridge for
+        // anything, and nothing it writes will be read. Every live feed is
+        // closed and what it still holds is dropped, as an abort's is, and every
+        // running handler is cancelled as a Cancel does, writing no frame:
+        // its input ends, a writer waiting for credit is released, and its
+        // peer calls go unanswered. A handler that reads a feed whole ends
+        // with the feed; one that does not end within the grace is not
+        // waited for, and the process exits.
+        let grace = Date().addingTimeInterval(CartridgeRuntime.hostGoneGrace)
+        for feeds in liveFeedHandlesByRid.values {
+            feeds.discardAll()
+        }
+        pendingIncomingLock.lock()
+        let ending = pendingIncoming.values.map { $0.frames }
+        pendingIncoming.removeAll()
+        pendingIncomingLock.unlock()
+        for frames in ending {
+            frames.finish()
+        }
+        creditRouter.closeAll(reason: "CANCELLED")
+        pendingPeerRequestsLock.lock()
+        for value in pendingPeerRequests.allValues {
+            (value as? PendingPeerRequest)?.continuation.finish()
+        }
+        pendingPeerRequests.removeAllObjects()
+        pendingPeerRequestsLock.unlock()
+        runningHandlers.waitUntilNone(before: grace)
+        // Exits here rather than returning: a handler still running past the
+        // grace would go on running in whatever the cartridge does next.
+        exit(0)
     }
+
+    /// How long a cartridge whose host has gone (its stdin closed, or the
+    /// host's process ended) waits for its cancelled handlers to return
+    /// before it exits (docs 13.1, "When the host goes"). (matches the
+    /// reference's HOST_GONE_GRACE)
+    public static let hostGoneGrace: TimeInterval = 2
 
     // MARK: - Handshake
 
@@ -6930,5 +6984,62 @@ public final class CartridgeRuntime: @unchecked Sendable {
     /// Get the negotiated protocol limits
     public var negotiatedLimits: Limits {
         return limits
+    }
+}
+
+
+/// What the watch of the host does when the host's process ends: before the
+/// main loop serves, the process exits (no handler runs yet); once it serves,
+/// the loop takes it as the end of input.
+private final class HostGoneSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (() -> Void)?
+
+    /// The main loop serves: the host's end is `action` from now on.
+    func serve(_ action: @escaping () -> Void) {
+        lock.lock()
+        self.action = action
+        lock.unlock()
+    }
+
+    /// The host's process has ended.
+    func fire() {
+        lock.lock()
+        let action = self.action
+        lock.unlock()
+        guard let action else {
+            exit(0)
+        }
+        action()
+    }
+}
+
+/// The handler threads still running.
+private final class HandlerThreads: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var count = 0
+
+    func enter() {
+        condition.lock()
+        count += 1
+        condition.unlock()
+    }
+
+    func leave() {
+        condition.lock()
+        count -= 1
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    /// Wait until none runs, or until `deadline`.
+    func waitUntilNone(before deadline: Date) {
+        condition.lock()
+        defer { condition.unlock() }
+        while count > 0 {
+            if !condition.wait(until: deadline) {
+                return
+            }
+        }
     }
 }
