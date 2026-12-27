@@ -75,6 +75,36 @@ FOUNDATION_EXPORT NSString *CSCapKindToString(CSCapKind kind);
 static const NSUInteger CSCapUrnWeightOut = 10000;
 static const NSUInteger CSCapUrnWeightIn  = 100;
 
+@class CSCapUrn;
+
+/// What the planner makes of a step of a route (CapDAG.StepUse).
+typedef NS_ENUM(NSInteger, CSStepUse) {
+    /// It is no step here: it would join one value, or the route has used its cap.
+    CSStepUseRefused,
+    /// It is a step, and the route may go on from it.
+    CSStepUseGoesOn,
+    /// It is a step only where the route ends with it: it keeps what is in hand at
+    /// its type and count, and makes something else of the same form.
+    CSStepUseLast,
+};
+
+/// A step of a planned route as the proved model reads it: a cap with what it
+/// gives here, and whether it takes and gives a sequence; or a ForEach, which runs
+/// what follows once for each item.
+@interface CSRouteStep : NSObject
+/// The cap; nil for a ForEach.
+@property (nonatomic, strong, readonly, nullable) CSCapUrn *cap;
+/// What the cap gives here; nil for a ForEach.
+@property (nonatomic, strong, readonly, nullable) CSMediaUrn *gives;
+@property (nonatomic, assign, readonly) BOOL takesMany;
+@property (nonatomic, assign, readonly) BOOL givesMany;
++ (instancetype _Nonnull)stepOfCap:(CSCapUrn * _Nonnull)cap
+                             gives:(CSMediaUrn * _Nonnull)gives
+                         takesMany:(BOOL)takesMany
+                         givesMany:(BOOL)givesMany;
++ (instancetype _Nonnull)forEachStep;
+@end
+
 /**
  * A cap URN with direction (in→out), effect, and optional tags
  *
@@ -490,16 +520,43 @@ static const NSUInteger CSCapUrnWeightIn  = 100;
                                  taken:(nullable CSMediaUrn *)taken;
 
 /**
- * The order of the routes to `target`, route i being the caps `caps[i]` and
- * `answers[i]` what of it answers the target: their indices, the nearest to the target first, measured
- * as dispatch ranks caps (exactly as specific, then the nearest more specific,
- * then the nearest less specific), then fewer caps, then the more specific
- * caps. Routes equal in all three keep the order they are given in.
+ * What the planner makes of `step` after a route's `path`, which began with one
+ * value or a sequence, with `here` in hand.
+ *
+ * Decided by the proved model (CapDAG.Exec.routeStepUse).
+ */
++ (CSStepUse)useOfStep:(CSRouteStep * _Nonnull)step
+             afterPath:(NSArray<CSRouteStep *> * _Nonnull)path
+      sourceIsSequence:(BOOL)sourceIsSequence
+                  here:(CSMediaUrn * _Nonnull)here;
+
+/**
+ * Whether `step` reaches another node from `here`: it joins no value that is
+ * `alone` (no sequence, no item of a map), and does not give back the type and
+ * count in hand.
+ *
+ * Decided by the proved model (CapDAG.Exec.stepReaches).
+ */
++ (BOOL)step:(CSRouteStep * _Nonnull)step
+ reachesFrom:(CSMediaUrn * _Nonnull)here
+  isSequence:(BOOL)isSequence
+       alone:(BOOL)alone;
+
+/**
+ * The order of the routes to `target` from one value or a sequence, route i being
+ * the steps `routes[i]` and `answers[i]` what of it answers the target: their
+ * indices, the nearest to the target first, measured as dispatch ranks caps
+ * (exactly as specific, then the nearest more specific, then the nearest less
+ * specific); then fewer caps, the joins of a route that gives one result for the
+ * whole not counted; then one result for the whole before one for each part; then
+ * the more specific caps. Routes equal in all of these keep the order they are
+ * given in.
  *
  * Decided by the proved model (CapDAG.Exec.routesInOrder).
  */
 + (NSArray<NSNumber *> * _Nonnull)routesInOrderTo:(CSMediaUrn * _Nonnull)target
-                                             caps:(NSArray<NSArray<CSCapUrn *> *> * _Nonnull)caps
+                                 sourceIsSequence:(BOOL)sourceIsSequence
+                                           routes:(NSArray<NSArray<CSRouteStep *> *> * _Nonnull)routes
                                           answers:(NSArray<CSMediaUrn *> * _Nonnull)answers;
 
 /**

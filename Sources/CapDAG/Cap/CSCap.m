@@ -1085,6 +1085,10 @@ NSString * const CSOutputCarriesInput = @"input";
 
 @implementation CSCap
 
+- (BOOL)takesInstruction {
+    return [self.metadata[@"main_input"] isEqualToString:@"instruction"];
+}
+
 + (instancetype)capWithDictionary:(NSDictionary *)dictionary error:(NSError **)error {
     // Required fields
     id urnField = dictionary[@"urn"];

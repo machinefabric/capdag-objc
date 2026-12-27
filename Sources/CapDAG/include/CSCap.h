@@ -517,6 +517,12 @@ FOUNDATION_EXPORT NSString * const CSOutputCarriesInput;
 /// wire form means NO.
 @property (nonatomic, readonly) BOOL isAbstract;
 
+/// Whether the cap's main input is an instruction and not a text to work on
+/// (metadata main_input, whose one value is "instruction"): text generated from a
+/// prompt. The planner takes no such cap as a step by itself; a machine that names
+/// it runs it. A cap that says nothing works on what it is given.
+- (BOOL)takesInstruction;
+
 /// Cap arguments (new unified args array)
 @property (nonatomic, readonly) NSArray<CSCapArg *> *args;
 
