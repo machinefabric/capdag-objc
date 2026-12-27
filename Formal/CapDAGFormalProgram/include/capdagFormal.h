@@ -643,6 +643,22 @@ lungo_value *capdagFormal_choice_other_manifests(lungo_value *manifests);
 /* Field manifests of CapDAG.Registry.Install.Choice.otherManifests (borrowed). */
 const lungo_value *capdagFormal_choice_other_manifests_manifests(const lungo_value *v);
 
+/* CapDAG.Registry.Serve.Source */
+#define CAPDAGFORMAL_SOURCE_FINGERPRINT "6a1d25e4517f7620f465f0c121f054695ef37b72a665058ddb3d1a670eb8d3f4"
+lungo_type *capdagFormal_source_type(void);
+#define CAPDAGFORMAL_SOURCE_DEV 0
+/* CapDAG.Registry.Serve.Source.dev; takes ownership of the fields. */
+lungo_value *capdagFormal_source_dev(void);
+#define CAPDAGFORMAL_SOURCE_BUNDLE 1
+/* CapDAG.Registry.Serve.Source.bundle; takes ownership of the fields. */
+lungo_value *capdagFormal_source_bundle(void);
+#define CAPDAGFORMAL_SOURCE_REGISTRY 2
+/* CapDAG.Registry.Serve.Source.registry; takes ownership of the fields. */
+lungo_value *capdagFormal_source_registry(void);
+#define CAPDAGFORMAL_SOURCE_OTHER_REGISTRY 3
+/* CapDAG.Registry.Serve.Source.otherRegistry; takes ownership of the fields. */
+lungo_value *capdagFormal_source_other_registry(void);
+
 /* CapDAG.Run.Control.RunPhase */
 #define CAPDAGFORMAL_RUN_PHASE_FINGERPRINT "9b90c7742e44d84be0eb1459ef38080f0c1d2ed5bcf1860d0c34e71a535db4f1"
 lungo_type *capdagFormal_run_phase_type(void);
@@ -1225,6 +1241,14 @@ int32_t capdagFormal_within_complete(const lungo_value *stated, const lungo_valu
 /* CapDAG.Registry.Install.resolve : String → List CapDAG.Registry.Install.Listed → String → Nat → CapDAG.Registry.Install.Choice */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_resolve(const lungo_value *latest, const lungo_value *versions, const lungo_value *platform, const lungo_value *manifest, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Serve.order : List CapDAG.Registry.Serve.Source → List Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_order(const lungo_value *copies, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Serve.serves : List CapDAG.Registry.Serve.Source → Option Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_serves(const lungo_value *copies, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Run.Control.admits : CapDAG.Run.Control.RunPhase → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
