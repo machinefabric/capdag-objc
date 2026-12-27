@@ -550,11 +550,11 @@ lungo_value *capdagFormal_reading_each(void);
 lungo_value *capdagFormal_reading_neither(void);
 
 /* CapDAG.PlanCost */
-#define CAPDAGFORMAL_PLAN_COST_FINGERPRINT "ca6757c75af4dab3f6efdad87914f9524260a9b042a627ece95c037f1b70d50e"
+#define CAPDAGFORMAL_PLAN_COST_FINGERPRINT "541137f10e14d9b9978530b880bd9a9d01d14b33983e06b821447621b7da3ec2"
 lungo_type *capdagFormal_plan_cost_type(void);
 #define CAPDAGFORMAL_PLAN_COST_MK 0
 /* CapDAG.PlanCost.mk; takes ownership of the fields. */
-lungo_value *capdagFormal_plan_cost_mk(lungo_value *cap_steps, lungo_value *total_steps, lungo_value *max_leg_depth, lungo_value *near, lungo_value *reach, lungo_value *combined);
+lungo_value *capdagFormal_plan_cost_mk(lungo_value *cap_steps, lungo_value *total_steps, lungo_value *max_leg_depth, lungo_value *near, lungo_value *reach, lungo_value *place, lungo_value *combined);
 /* Field capSteps of CapDAG.PlanCost.mk (borrowed). */
 const lungo_value *capdagFormal_plan_cost_cap_steps(const lungo_value *v);
 /* Field totalSteps of CapDAG.PlanCost.mk (borrowed). */
@@ -565,6 +565,8 @@ const lungo_value *capdagFormal_plan_cost_max_leg_depth(const lungo_value *v);
 const lungo_value *capdagFormal_plan_cost_near(const lungo_value *v);
 /* Field reach of CapDAG.PlanCost.mk (borrowed). */
 const lungo_value *capdagFormal_plan_cost_reach(const lungo_value *v);
+/* Field place of CapDAG.PlanCost.mk (borrowed). */
+const lungo_value *capdagFormal_plan_cost_place(const lungo_value *v);
 /* Field combined of CapDAG.PlanCost.mk (borrowed). */
 const lungo_value *capdagFormal_plan_cost_combined(const lungo_value *v);
 
@@ -609,6 +611,37 @@ lungo_value *capdagFormal_grade_possible(void);
 #define CAPDAGFORMAL_GRADE_NONE 3
 /* CapDAG.Grade.none; takes ownership of the fields. */
 lungo_value *capdagFormal_grade_none(void);
+
+/* CapDAG.Exec.RouteStep */
+#define CAPDAGFORMAL_ROUTE_STEP_FINGERPRINT "81cfd8916b53fdfd23d8c16b7859994f906ee90255b12c96d77e477279bac79a"
+lungo_type *capdagFormal_route_step_type(void);
+#define CAPDAGFORMAL_ROUTE_STEP_CAP 0
+/* CapDAG.Exec.RouteStep.cap; takes ownership of the fields. */
+lungo_value *capdagFormal_route_step_cap(lungo_value *c, lungo_value *gives, lungo_value *takes_many, lungo_value *gives_many);
+/* Field c of CapDAG.Exec.RouteStep.cap (borrowed). */
+const lungo_value *capdagFormal_route_step_cap_c(const lungo_value *v);
+/* Field gives of CapDAG.Exec.RouteStep.cap (borrowed). */
+const lungo_value *capdagFormal_route_step_cap_gives(const lungo_value *v);
+/* Field takesMany of CapDAG.Exec.RouteStep.cap (borrowed). */
+const lungo_value *capdagFormal_route_step_cap_takes_many(const lungo_value *v);
+/* Field givesMany of CapDAG.Exec.RouteStep.cap (borrowed). */
+const lungo_value *capdagFormal_route_step_cap_gives_many(const lungo_value *v);
+#define CAPDAGFORMAL_ROUTE_STEP_FOR_EACH 1
+/* CapDAG.Exec.RouteStep.forEach; takes ownership of the fields. */
+lungo_value *capdagFormal_route_step_for_each(void);
+
+/* CapDAG.StepUse */
+#define CAPDAGFORMAL_STEP_USE_FINGERPRINT "8a68a2c560218f45a335e539572153db66b2deb4602c6d5ace84bc88d2037d25"
+lungo_type *capdagFormal_step_use_type(void);
+#define CAPDAGFORMAL_STEP_USE_REFUSED 0
+/* CapDAG.StepUse.refused; takes ownership of the fields. */
+lungo_value *capdagFormal_step_use_refused(void);
+#define CAPDAGFORMAL_STEP_USE_GOES_ON 1
+/* CapDAG.StepUse.goesOn; takes ownership of the fields. */
+lungo_value *capdagFormal_step_use_goes_on(void);
+#define CAPDAGFORMAL_STEP_USE_LAST 2
+/* CapDAG.StepUse.last; takes ownership of the fields. */
+lungo_value *capdagFormal_step_use_last(void);
 
 /* CapDAG.Registry.Install.Listed */
 #define CAPDAGFORMAL_LISTED_FINGERPRINT "a9d1504710310141186652fb4afa7ad50aee3e130a3309bff21f40f8b137981d"
@@ -1202,9 +1235,17 @@ int32_t capdagFormal_route_answer(const lungo_value *holds_file, const lungo_val
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_route_nearness(const lungo_value *given, const lungo_value *target, lungo_value **result, lungo_error **error);
 
-/* CapDAG.Exec.routesInOrder : TaggedUrn.Exec.Wf → List (List CapDAG.Exec.WfCap × TaggedUrn.Exec.Wf) → List Nat */
+/* CapDAG.Exec.routeStepUse : Bool → List CapDAG.Exec.RouteStep → TaggedUrn.Exec.Wf → CapDAG.Exec.RouteStep → CapDAG.StepUse */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
-int32_t capdagFormal_routes_in_order(const lungo_value *target, const lungo_value *routes, lungo_value **result, lungo_error **error);
+int32_t capdagFormal_route_step_use(const lungo_value *many, const lungo_value *path, const lungo_value *here, const lungo_value *s, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Exec.routeWork : Bool → List CapDAG.Exec.RouteStep → Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_route_work(const lungo_value *many, const lungo_value *steps, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Exec.routesInOrder : Bool → TaggedUrn.Exec.Wf → List (List CapDAG.Exec.RouteStep × TaggedUrn.Exec.Wf) → List Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_routes_in_order(const lungo_value *many, const lungo_value *target, const lungo_value *routes, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Exec.select : List CapDAG.Exec.WfCap → CapDAG.Exec.WfCap → Option CapDAG.Exec.WfCap */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
@@ -1225,6 +1266,10 @@ int32_t capdagFormal_specificity(const lungo_value *c, lungo_value **result, lun
 /* CapDAG.Exec.splits : TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_splits(const lungo_value *u, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Exec.stepReaches : Bool → Bool → TaggedUrn.Exec.Wf → CapDAG.Exec.RouteStep → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_step_reaches(const lungo_value *many, const lungo_value *alone, const lungo_value *here, const lungo_value *s, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Exec.targetHoldsFile : List TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
