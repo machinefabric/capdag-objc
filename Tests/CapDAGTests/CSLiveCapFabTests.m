@@ -1216,6 +1216,77 @@ static NSArray<NSString *> *routeTexts(NSArray<CSStrand *> *routes) {
     }
 }
 
+static NSString *const kTranscript = @"media:enc=utf8;fmt=json;record;transcript";
+
+// A graph where a WAV file becomes a transcript, a named record no file type is, given as a
+// sequence of one per window when `windows`; a JSON record and any JSON are saved as `.json` files.
+static CSLiveCapFab *transcriptGraph(BOOL windows) {
+    CSCap *transcribe = makeTestCap(@"media:audio;ext=wav", kTranscript, @"transcribe", @"Transcribe");
+    CSCapOutput *output = [CSCapOutput outputWithMediaUrn:kTranscript name:@"output" outputDescription:@"o"];
+    [transcribe addOutput:[output outputAsSequence:windows]];
+    NSArray<CSCap *> *caps = @[
+        makeTestCap(@"media:audio;ext=mp3", @"media:audio;ext=wav", @"decode", @"Decode"),
+        transcribe,
+        capOfUrn(kSaveAsJson, @"Save as JSON", NO),
+        capOfUrn(kSaveAsJsonRecord, @"Save as JSON Record", NO),
+        makeTestCap(@"media:enc=utf8;fmt=json;record", @"media:enc=utf8;fmt=json;note;record", @"annotate", @"Annotate"),
+    ];
+    NSMutableArray<CSMediaUrn *> *bookends = [NSMutableArray array];
+    for (NSString *text in @[@"media:audio;ext=mp3",
+                             @"media:audio;ext=wav",
+                             @"media:enc=utf8;ext=json;fmt=json",
+                             @"media:enc=utf8;ext=json;fmt=json;list",
+                             @"media:enc=utf8;ext=json;fmt=json;record",
+                             @"media:enc=utf8;ext=json;fmt=json;list;record"]) {
+        [bookends addObject:mediaOf(text)];
+    }
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph syncFromCaps:caps bookendUrns:bookends];
+    return graph;
+}
+
+// TEST7495: A target no file type is inside, a transcript, is reached by the route that saves one: from a WAV and an MP3 file, the transcription, then the save of a JSON record first and of any JSON after, one value or each of a sequence; a cap between the transcript and its save gives another value, and is no route to the transcript
+- (void)test7495_aNamedRecordIsReachedBySavingIt {
+    CSMediaUrn *transcript = mediaOf(kTranscript);
+    for (NSNumber *windows in @[@NO, @YES]) {
+        CSLiveCapFab *graph = transcriptGraph(windows.boolValue);
+        for (NSArray *sourceAndBefore in @[@[@"media:audio;ext=wav", @[]], @[@"media:audio;ext=mp3", @[@"Decode"]]]) {
+            CSMediaUrn *source = mediaOf(sourceAndBefore[0]);
+            NSArray<CSStrand *> *routes = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:source target:transcript maxDepth:6 maxPaths:50 isSequence:NO error:e]; }];
+            NSArray<NSString *> *saves = @[kSaveAsJsonRecord, kSaveAsJson];
+            XCTAssertEqual(routes.count, saves.count, @"from %@, windows %@", source, windows);
+            NSArray<NSString *> *caps = lastCaps(routes);
+            for (NSUInteger i = 0; i < MIN(routes.count, saves.count); i++) {
+                XCTAssertEqual(indexOfCap(caps, saves[i]), i, @"%@", caps);
+                NSInteger expected = (NSInteger)[sourceAndBefore[1] count] + 2;
+                XCTAssertEqual(routes[i].capStepCount, expected, @"nothing stands between the transcript and its save");
+                XCTAssertEqual(routes[i].totalSteps, expected + (windows.boolValue ? 1 : 0), @"each window is saved as its own file");
+                XCTAssertTrue([mediaOf(routes[i].steps.lastObject.fromSpec) isEquivalentTo:transcript], @"the save takes the transcript");
+                XCTAssertTrue([graph isBookend:mediaOf(routes[i].targetMediaUrn)], @"the route gives a file");
+            }
+        }
+    }
+}
+
+// TEST7496: A target some file type is inside gains nothing from what a route saves: a record is reached by the record save and not by the generic one, whose file may be a list; and what a source can become lists files, never the transcript
+- (void)test7496_aTargetAFileTypeIsInsideIsReachedAsBefore {
+    CSLiveCapFab *graph = transcriptGraph(NO);
+    CSMediaUrn *wav = mediaOf(@"media:audio;ext=wav");
+    for (NSString *text in @[@"media:record", @"media:enc=utf8;fmt=json;record"]) {
+        CSMediaUrn *target = mediaOf(text);
+        NSArray<CSStrand *> *routes = [self admitted:^NSArray *(NSError **e) { return [graph findPathsToExactTarget:wav target:target maxDepth:6 maxPaths:50 isSequence:NO error:e]; }];
+        XCTAssertGreaterThan(routes.count, 0u);
+        for (CSStrand *route in routes) {
+            XCTAssertTrue([mediaOf(route.targetMediaUrn) satisfies:target], @"%@ gives %@", route.pathDescription, route.targetMediaUrn);
+        }
+    }
+    NSArray<CSReachableTargetInfo *> *targets = [self admitted:^NSArray *(NSError **e) { return [graph getReachableTargetsFromSource:wav maxDepth:6 isSequence:NO error:e]; }];
+    XCTAssertGreaterThan(targets.count, 0u);
+    for (CSReachableTargetInfo *target in targets) {
+        XCTAssertGreaterThan(target.bookends.count, 0u, @"only files are listed");
+    }
+}
+
 // TEST7276: A route whose output may fall outside the target does not reach it: none from a YAML record reaches a JSON file that is neither a list nor a record, and the generic save does not reach a JSON record file, which the record save does
 - (void)test7276_aRouteThatMayGiveMoreThanWasAskedDoesNotReachIt {
     CSLiveCapFab *graph = jsonSavesGraph();

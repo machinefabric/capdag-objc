@@ -252,6 +252,50 @@ static BOOL CSNodeReaches(CSMediaUrn *node, CSMediaUrn *target) {
     return CSNodeReaches(node, target) && ([self isBookend:node] || (isSequence && [self outputFed:node] != nil));
 }
 
+/// What of a route that ends at `node`, holding a sequence when `isSequence`,
+/// answers `target`; nil when it does not end there. It is what the route gives
+/// where it arrives (arrivesAt:isSequence:target:); and when no file type is
+/// inside the target (`holdsFile`), a route whose last step is a save cap, read
+/// from its declaration, is answered by the value that cap takes: the transcript
+/// a `.json` file is saved from. The proved model decides both
+/// (+[CSCapUrn routeAnswerTo:holdsFile:given:lastCap:taken:]). `last` is that
+/// step's edge, nil when there is none to ask of.
+/// Mirrors Rust: LiveCapFab::answer
+- (nullable CSMediaUrn *)answerAt:(CSMediaUrn *)node
+                       isSequence:(BOOL)isSequence
+                             last:(nullable CSLiveMachinePlanEdge *)last
+                           target:(CSMediaUrn *)target
+                        holdsFile:(BOOL)holdsFile {
+    for (NSArray<CSMediaUrn *> *output in self.liveOutputs) {
+        if ([output[0] isEquivalentTo:target]) {
+            return [self arrivesAt:node isSequence:isSequence target:target] ? node : nil;
+        }
+    }
+    if (![self isBookend:node] && !(isSequence && [self outputFed:node] != nil)) return nil;
+    BOOL saves = !holdsFile && last != nil && last.edgeType == CSLiveMachinePlanEdgeTypeCap && last.outputUrn == nil;
+    return [CSCapUrn routeAnswerTo:target
+                         holdsFile:holdsFile
+                             given:node
+                           lastCap:saves ? last.capUrn : nil
+                             taken:saves ? last.fromSpec : nil];
+}
+
+/// Whether one save of `node` answers `target`.
+/// Mirrors Rust: LiveCapFab::a_save_answers
+- (BOOL)aSaveOf:(CSMediaUrn *)node answers:(CSMediaUrn *)target holdsFile:(BOOL)holdsFile {
+    if (holdsFile || !CSNodeReaches(node, target)) return NO;
+    for (NSDictionary *edgeDict in [self getOutgoingEdges:node isSequence:NO]) {
+        CSLiveMachinePlanEdge *edge = edgeDict[@"edge"];
+        CSMediaUrn *answer = [self answerAt:edge.toSpec
+                                 isSequence:[edgeDict[@"isSequence"] boolValue]
+                                       last:edge
+                                     target:target
+                                  holdsFile:holdsFile];
+        if (answer != nil && ![answer isEquivalentTo:edge.toSpec]) return YES;
+    }
+    return NO;
+}
+
 - (nullable CSMediaUrn *)outputFed:(CSMediaUrn *)node {
     CSMediaUrn *fed = nil;
     for (NSArray<CSMediaUrn *> *output in self.liveOutputs) {
@@ -839,14 +883,17 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 /// for the states the target is reachable from within maxDepth of the source; nil when no step
 /// reaches the target at all. The states are found forward from the source over the edges
 /// getOutgoingEdges:isSequence: gives, and the distances backward over those same steps from the
-/// states that are the target. A state missing from the result cannot reach the target; one at
-/// distance d cannot reach it in fewer than d steps.
+/// states that arrive at the target, and from those one save of which answers it
+/// (aSaveOf:answers:holdsFile:), one step away. A state missing from the result cannot reach the
+/// target but by the save that answers it; one at distance d cannot reach it in fewer than d steps.
 - (nullable NSDictionary<CSSearchState *, NSNumber *> *)distancesToExactTarget:(CSMediaUrn *)target
+                                                                     holdsFile:(BOOL)holdsFile
                                                                     fromSource:(CSMediaUrn *)source
                                                                       maxDepth:(NSUInteger)maxDepth
                                                                     isSequence:(BOOL)isSequence {
     NSMutableDictionary<CSSearchState *, NSMutableArray<CSSearchState *> *> *stepsInto = [NSMutableDictionary dictionary];
     NSMutableSet<CSSearchState *> *targetStates = [NSMutableSet set];
+    NSMutableSet<CSSearchState *> *savedFrom = [NSMutableSet set];
     CSSearchState *startKey = [CSSearchState media:source isSequence:isSequence pendingForEach:NO];
     NSMutableSet<CSSearchState *> *seen = [NSMutableSet setWithObject:startKey];
     // Queue entries: [CSMediaUrn, depth, isSequence, pendingForEach]
@@ -862,6 +909,9 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         if (depth >= maxDepth) continue;
 
         CSSearchState *fromKey = [CSSearchState media:current isSequence:currentIsSequence pendingForEach:pendingForEach];
+        if (!currentIsSequence && [self aSaveOf:current answers:target holdsFile:holdsFile]) {
+            [savedFrom addObject:fromKey];
+        }
         for (NSDictionary *edgeDict in [self getOutgoingEdges:current isSequence:currentIsSequence]) {
             CSLiveMachinePlanEdge *edge = edgeDict[@"edge"];
             if (pendingForEach && ![self canFollowForEach:edge]) continue;
@@ -886,11 +936,16 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         }
     }
 
-    if (targetStates.count == 0) return nil;
+    if (targetStates.count == 0 && savedFrom.count == 0) return nil;
     NSMutableDictionary<CSSearchState *, NSNumber *> *distances = [NSMutableDictionary dictionary];
     NSMutableArray<CSSearchState *> *backward = [NSMutableArray array];
     for (CSSearchState *key in targetStates) {
         distances[key] = @0;
+        [backward addObject:key];
+    }
+    for (CSSearchState *key in savedFrom) {
+        if (distances[key] != nil) continue;
+        distances[key] = @1;
         [backward addObject:key];
     }
     while (backward.count > 0) {
@@ -922,7 +977,9 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     }
 
     // The search steps only into states the target is within reach of.
+    BOOL holdsFile = [target holdsFile:self.bookends];
     NSDictionary<CSSearchState *, NSNumber *> *distances = [self distancesToExactTarget:target
+                                                                          holdsFile:holdsFile
                                                                          fromSource:source
                                                                            maxDepth:maxDepth
                                                                          isSequence:isSequence];
@@ -936,6 +993,8 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 
     [self dfsFindPaths:source
                 target:target
+             holdsFile:holdsFile
+                  last:nil
                current:source
              distances:distances
            currentPath:currentPath
@@ -948,9 +1007,38 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     return [CSLiveCapFab inRouteOrder:allPaths to:target];
 }
 
+/// A media URN a route holds as text.
+static CSMediaUrn *CSRouteMedia(NSString *text) {
+    NSError *error = nil;
+    CSMediaUrn *media = [CSMediaUrn fromString:text error:&error];
+    if (!media) {
+        @throw [NSException exceptionWithName:NSInternalInconsistencyException
+                                       reason:[NSString stringWithFormat:@"capdag: a route holds %@, which is no media URN: %@",
+                                               text, error.localizedDescription]
+                                     userInfo:nil];
+    }
+    return media;
+}
+
+/// What of `route`, found for `target`, answers it: what the route gives, or the
+/// value its last cap saves.
+/// Mirrors Rust: LiveCapFab::route_answer
++ (CSMediaUrn *)answerOf:(CSStrand *)route to:(CSMediaUrn *)target {
+    CSMediaUrn *given = CSRouteMedia(route.targetMediaUrn);
+    if (CSNodeReaches(given, target)) return given;
+    CSStrandStep *last = route.steps.lastObject;
+    if ([last isCap] && last.outputUrn == nil) {
+        CSMediaUrn *taken = CSRouteMedia(last.fromSpec);
+        if (CSNodeReaches(taken, target)) return taken;
+    }
+    // A target that names a live output is its content, which the route gives.
+    return given;
+}
+
 /// The routes to `target` in the proved model's order (routesInOrder): the nearest
-/// to what was asked first, measured as dispatch ranks caps, then fewer cap steps,
-/// then the higher total specificity. Routes equal in all three keep comparePaths'
+/// to what was asked first, measured as dispatch ranks caps by what of the route
+/// answers the target (answerOf:to:), then fewer cap steps, then the higher total
+/// specificity. Routes equal in all three keep comparePaths'
 /// structural order, which they are handed to the model in.
 /// Mirrors Rust: LiveCapFab::in_route_order
 + (NSArray<CSStrand *> *)inRouteOrder:(NSMutableArray<CSStrand *> *)routes to:(CSMediaUrn *)target {
@@ -958,7 +1046,7 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         return [CSLiveCapFab comparePaths:a with:b];
     }];
     NSMutableArray<NSArray<CSCapUrn *> *> *caps = [NSMutableArray arrayWithCapacity:routes.count];
-    NSMutableArray<CSMediaUrn *> *gives = [NSMutableArray arrayWithCapacity:routes.count];
+    NSMutableArray<CSMediaUrn *> *answers = [NSMutableArray arrayWithCapacity:routes.count];
     for (CSStrand *route in routes) {
         NSMutableArray<CSCapUrn *> *routeCaps = [NSMutableArray array];
         for (CSStrandStep *step in route.steps) {
@@ -974,18 +1062,10 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
             [routeCaps addObject:capUrn];
         }
         [caps addObject:routeCaps];
-        NSError *error = nil;
-        CSMediaUrn *given = [CSMediaUrn fromString:route.targetMediaUrn error:&error];
-        if (!given) {
-            @throw [NSException exceptionWithName:NSInternalInconsistencyException
-                                           reason:[NSString stringWithFormat:@"capdag: a route gives %@, which is no media URN: %@",
-                                                   route.targetMediaUrn, error.localizedDescription]
-                                         userInfo:nil];
-        }
-        [gives addObject:given];
+        [answers addObject:[CSLiveCapFab answerOf:route to:target]];
     }
     NSMutableArray<CSStrand *> *ordered = [NSMutableArray arrayWithCapacity:routes.count];
-    for (NSNumber *index in [CSCapUrn routesInOrderTo:target caps:caps gives:gives]) {
+    for (NSNumber *index in [CSCapUrn routesInOrderTo:target caps:caps answers:answers]) {
         [ordered addObject:routes[index.unsignedIntegerValue]];
     }
     return ordered;
@@ -993,6 +1073,8 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 
 - (void)dfsFindPaths:(CSMediaUrn *)source
               target:(CSMediaUrn *)target
+           holdsFile:(BOOL)holdsFile
+                last:(nullable CSLiveMachinePlanEdge *)last
              current:(CSMediaUrn *)current
            distances:(NSDictionary<CSSearchState *, NSNumber *> *)distances
          currentPath:(NSMutableArray<CSStrandStep *> *)currentPath
@@ -1007,11 +1089,12 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     BOOL pendingForEach = currentPath.count > 0 &&
         currentPath.lastObject.stepType == CSStrandStepTypeForEach;
 
-    // A route arrives where its node is inside the target and ends on bookends
-    // (arrivesAt:isSequence:target:). Not at the starting node (empty path): a path takes at
-    // least one step. A ForEach boundary is incomplete until its scalar body cap
+    // A route ends where something of it answers the target
+    // (answerAt:isSequence:last:target:holdsFile:). Not at the starting node (empty path): a path
+    // takes at least one step. A ForEach boundary is incomplete until its scalar body cap
     // follows it.
-    if (currentPath.count > 0 && !pendingForEach && [self arrivesAt:current isSequence:isSequence target:target]) {
+    if (currentPath.count > 0 && !pendingForEach &&
+        [self answerAt:current isSequence:isSequence last:last target:target holdsFile:holdsFile] != nil) {
         NSMutableArray<NSString *> *titles = [NSMutableArray array];
         NSInteger capStepCount = 0;
         for (CSStrandStep *step in currentPath) {
@@ -1021,7 +1104,8 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 
         CSStrand *path = [[CSStrand alloc] init];
         path.sourceMediaUrn = [source toString];
-        // What the route gives, inside the target asked for.
+        // What the route gives: inside the target asked for, or the file a value
+        // inside it is saved as.
         path.targetMediaUrn = [current toString];
         path.steps = [currentPath copy];
         path.totalSteps = (NSInteger)currentPath.count;
@@ -1051,11 +1135,13 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
             continue;
         }
         BOOL nextIsSequence = [edgeDict[@"isSequence"] boolValue];
-        // A state the target is not within the steps left of ends nowhere: it is not entered.
+        // A state the target is not within the steps left of ends nowhere: it is not entered,
+        // but by a save that answers the target.
         NSNumber *distance = distances[[CSSearchState media:edge.toSpec
                                                  isSequence:nextIsSequence
                                              pendingForEach:edge.edgeType == CSLiveMachinePlanEdgeTypeForEach]];
-        if (distance == nil || distance.unsignedIntegerValue > stepsLeft) {
+        BOOL leadsThere = distance != nil && distance.unsignedIntegerValue <= stepsLeft;
+        if (!leadsThere && [self answerAt:edge.toSpec isSequence:nextIsSequence last:edge target:target holdsFile:holdsFile] == nil) {
             continue;
         }
         CSSearchState *nextKey = [CSSearchState media:edge.toSpec
@@ -1091,6 +1177,8 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 
             [self dfsFindPaths:source
                         target:target
+                     holdsFile:holdsFile
+                          last:edge
                        current:edge.toSpec
                      distances:distances
                    currentPath:currentPath

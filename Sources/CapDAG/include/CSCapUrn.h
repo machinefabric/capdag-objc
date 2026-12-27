@@ -474,8 +474,24 @@ static const NSUInteger CSCapUrnWeightIn  = 100;
 - (BOOL)isMoreSpecificThan:(CSCapUrn * _Nonnull)other;
 
 /**
+ * What of a route that ends a plan answers `target`: what it gives, `given`,
+ * inside the target; or, when no file type is inside the target (`holdsFile` is
+ * -[CSMediaUrn holdsFile:]'s answer), the value its last cap saves, inside the
+ * target. `lastCap` is that cap and `taken` the value it takes, both nil when
+ * the route's last step is no cap giving its main output; a save cap is read
+ * from its declaration. nil when nothing of the route answers it.
+ *
+ * Decided by the proved model (CapDAG.Exec.routeAnswer).
+ */
++ (nullable CSMediaUrn *)routeAnswerTo:(CSMediaUrn * _Nonnull)target
+                             holdsFile:(BOOL)holdsFile
+                                 given:(CSMediaUrn * _Nonnull)given
+                               lastCap:(nullable CSCapUrn *)lastCap
+                                 taken:(nullable CSMediaUrn *)taken;
+
+/**
  * The order of the routes to `target`, route i being the caps `caps[i]` and
- * giving `gives[i]`: their indices, the nearest to the target first, measured
+ * `answers[i]` what of it answers the target: their indices, the nearest to the target first, measured
  * as dispatch ranks caps (exactly as specific, then the nearest more specific,
  * then the nearest less specific), then fewer caps, then the more specific
  * caps. Routes equal in all three keep the order they are given in.
@@ -484,7 +500,7 @@ static const NSUInteger CSCapUrnWeightIn  = 100;
  */
 + (NSArray<NSNumber *> * _Nonnull)routesInOrderTo:(CSMediaUrn * _Nonnull)target
                                              caps:(NSArray<NSArray<CSCapUrn *> *> * _Nonnull)caps
-                                            gives:(NSArray<CSMediaUrn *> * _Nonnull)gives;
+                                          answers:(NSArray<CSMediaUrn *> * _Nonnull)answers;
 
 /**
  * The same cap with `key` made unconstrained where it constrains it: `in` or
