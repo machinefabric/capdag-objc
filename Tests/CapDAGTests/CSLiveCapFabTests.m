@@ -1430,4 +1430,116 @@ static CSLiveCapFab *transcriptGraph(BOOL windows) {
     XCTAssertFalse([graph arrivesAt:media(csvText) isSequence:YES target:socket], @"a file type is no route to the output");
 }
 
+static NSString *const kPaged = @"media:document;ext=pdf";
+static NSString *const kProse = @"media:enc=utf8;text=prose";
+static NSString *const kProseFile = @"media:enc=utf8;ext=txt;text=prose";
+
+/// A cap whose main input is a sequence.
+static CSCap *takingMany(NSString *inSpec, NSString *outSpec, NSString *marker, NSString *title) {
+    return capOfUrn([NSString stringWithFormat:@"cap:%@;in=\"%@\";out=\"%@\"", marker, inSpec, outSpec], title, YES);
+}
+
+/// A document taken apart into pages of prose, prose joined, documents merged,
+/// prose summed up, and prose written from a prompt, which says so when `marked`.
+static CSLiveCapFab *pagedGraph(BOOL marked) {
+    CSCap *takePages = makeTestCap(kPaged, kProseFile, @"take-pages", @"Pages");
+    [takePages setOutputs:@[[[CSCapOutput outputWithMediaUrn:kProseFile name:@"output" outputDescription:@"o"] outputAsSequence:YES]]];
+    CSCap *write = makeTestCap(kProse, kProseFile, @"write", @"Write");
+    if (marked) [write setValue:@{@"main_input": @"instruction"} forKey:@"metadata"];
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    for (CSCap *cap in @[takePages,
+                         takingMany(kProse, kProseFile, @"join", @"Join"),
+                         takingMany(kPaged, kPaged, @"merge", @"Merge"),
+                         makeTestCap(kProse, kProseFile, @"sum-up", @"Sum Up"),
+                         write]) {
+        [graph addCap:cap];
+    }
+    [graph setBookends:@[mediaOf(kPaged), mediaOf(kProseFile)]];
+    return graph;
+}
+
+/// The steps of each route from `source` to a prose file, by title, in their order.
+- (NSArray<NSString *> *)routesToProseIn:(CSLiveCapFab *)graph from:(NSString *)source isSequence:(BOOL)isSequence {
+    NSArray<CSStrand *> *routes = [self admitted:^NSArray *(NSError **error) {
+        return [graph findPathsToExactTarget:mediaOf(source) target:mediaOf(kProseFile) maxDepth:6 maxPaths:50 isSequence:isSequence error:error];
+    }];
+    NSDictionary<NSString *, NSString *> *names = @{@"take-pages": @"Pages", @"sum-up": @"Sum Up", @"write": @"Write", @"join-any": @"Join Any",
+                                                    @"join": @"Join", @"merge": @"Merge"};
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    for (CSStrand *route in routes) {
+        NSMutableArray<NSString *> *steps = [NSMutableArray array];
+        for (CSStrandStep *step in route.steps) {
+            if (![step isCap]) {
+                [steps addObject:@"ForEach"];
+                continue;
+            }
+            // The longest marker the URN holds names the cap: "join-any" before "join".
+            NSString *marker = nil;
+            for (NSString *candidate in names) {
+                if ([step.capUrn containsString:candidate] && candidate.length > marker.length) marker = candidate;
+            }
+            [steps addObject:names[marker] ?: step.capUrn];
+        }
+        [found addObject:[steps componentsJoinedByString:@" > "]];
+    }
+    return found;
+}
+
+// TEST7497: One result for the whole of what was given comes before one for each part: a document's text, then the text of each page, then the summary of the document, then a summary of each page. Several documents are each taken whole
+- (void)test7497_theWholeComesBeforeItsParts {
+    CSLiveCapFab *graph = pagedGraph(YES);
+    XCTAssertEqualObjects([self routesToProseIn:graph from:kPaged isSequence:NO],
+                          (@[@"Pages > Join", @"Pages", @"Pages > Join > Sum Up", @"Pages > ForEach > Sum Up"]));
+    NSArray<NSString *> *each = [self routesToProseIn:graph from:kPaged isSequence:YES];
+    XCTAssertGreaterThanOrEqual(each.count, 2u);
+    XCTAssertEqualObjects([each subarrayWithRange:NSMakeRange(0, MIN(each.count, 2u))],
+                          (@[@"ForEach > Pages > Join", @"ForEach > Pages"]));
+}
+
+// TEST7498: A route may end with one step that keeps the type and count in hand, making something else of the same form: a text's summary is a text. Nothing follows it, and no route uses a cap twice
+- (void)test7498_aLastStepMayKeepTheTypeInHand {
+    CSLiveCapFab *graph = pagedGraph(YES);
+    XCTAssertEqualObjects([self routesToProseIn:graph from:kProseFile isSequence:NO], (@[@"Sum Up"]));
+    for (NSString *route in [self routesToProseIn:graph from:kPaged isSequence:YES]) {
+        XCTAssertLessThanOrEqual([route componentsSeparatedByString:@"Join"].count, 2u, @"%@", route);
+        XCTAssertLessThanOrEqual([route componentsSeparatedByString:@"Sum Up"].count, 2u, @"%@", route);
+        XCTAssertFalse([route containsString:@"Sum Up >"], @"%@", route);
+    }
+}
+
+// TEST7499: A cap that takes several values and gives one inside what it takes is no step where there is one value alone, in the routes to a target and in what a source can become; the parts a step made of it are joined, and so are the values given together
+- (void)test7499_oneValueIsNotJoined {
+    NSString *table = @"media:enc=utf8;ext=csv;fmt=csv";
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph addCap:takingMany(@"media:enc=utf8", kProseFile, @"join-any", @"Join Any")];
+    [graph setBookends:@[mediaOf(table), mediaOf(kProseFile)]];
+    XCTAssertEqualObjects([self routesToProseIn:graph from:table isSequence:NO], @[]);
+    XCTAssertEqualObjects([self routesToProseIn:graph from:table isSequence:YES], (@[@"Join Any"]));
+    for (NSNumber *several in @[@NO, @YES]) {
+        NSArray<CSReachableTargetInfo *> *targets = [self admitted:^NSArray *(NSError **error) {
+            return [graph getReachableTargetsFromSource:mediaOf(table) maxDepth:4 isSequence:several.boolValue error:error];
+        }];
+        XCTAssertEqual(targets.count, several.boolValue ? 1u : 0u);
+    }
+    XCTAssertEqualObjects([self routesToProseIn:pagedGraph(YES) from:kPaged isSequence:NO].firstObject, @"Pages > Join");
+}
+
+// TEST7500: A cap whose definition says that its main input is an instruction is in no route the planner finds; one that says nothing is
+- (void)test7500_aCapGivenAnInstructionIsNoStepOfThePlanner {
+    XCTAssertFalse([[self routesToProseIn:pagedGraph(YES) from:kProseFile isSequence:NO] containsObject:@"Write"]);
+    XCTAssertTrue([[self routesToProseIn:pagedGraph(NO) from:kProseFile isSequence:NO] containsObject:@"Write"]);
+}
+
+// TEST8062: An abstract cap is a dispatch umbrella, backed by no cartridge, and never a runnable edge of the graph; the concrete cap of the same shape is one
+- (void)test8062_abstractCapExcludedFromGraph {
+    CSCap *umbrella = makeTestCap(@"media:document", @"media:enc=utf8;page;text=prose", @"disbind", @"Disbind");
+    [umbrella setValue:@YES forKey:@"isAbstract"];
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph addCap:umbrella];
+    XCTAssertEqual([graph edgeCount], 0u);
+    XCTAssertEqual([graph nodeCount], 0u);
+    [graph addCap:makeTestCap(@"media:document;ext=pdf", @"media:enc=utf8;page;text=prose", @"disbind", @"Disbind PDF")];
+    XCTAssertEqual([graph edgeCount], 1u);
+}
+
 @end

@@ -239,6 +239,26 @@ static BOOL CSCapModelRelation(int32_t (*relation)(const lungo_value *, const lu
                         tagUrn:(CSTaggedUrn *)tagUrn NS_DESIGNATED_INITIALIZER;
 @end
 
+@implementation CSRouteStep
+
++ (instancetype)stepOfCap:(CSCapUrn *)cap
+                    gives:(CSMediaUrn *)gives
+                takesMany:(BOOL)takesMany
+                givesMany:(BOOL)givesMany {
+    CSRouteStep *step = [[CSRouteStep alloc] init];
+    step->_cap = cap;
+    step->_gives = gives;
+    step->_takesMany = takesMany;
+    step->_givesMany = givesMany;
+    return step;
+}
+
++ (instancetype)forEachStep {
+    return [[CSRouteStep alloc] init];
+}
+
+@end
+
 @implementation CSCapUrn
 
 + (CSCapUrn *)mustCreateFromInSpec:(NSString *)inSpec
@@ -931,32 +951,96 @@ static CSTaggedUrn *CSCapTagUrn(NSDictionary<NSString *, CSTagConstraint *> *tag
     return media;
 }
 
+/// The step as the model reads it, owned by the caller.
+static lungo_value *CSRouteStepFormal(CSRouteStep *step) {
+    if (step.cap == nil) return capdagFormal_route_step_for_each();
+    return capdagFormal_route_step_cap(lungo_value_clone(step.cap.formalValue),
+                                       lungo_value_clone(step.gives.inner.formalValue),
+                                       lungo_value_bool(step.takesMany),
+                                       lungo_value_bool(step.givesMany));
+}
+
+/// The steps as the model reads a route, owned by the caller; the list takes
+/// ownership of its items.
+static lungo_value *CSRouteStepsFormal(NSArray<CSRouteStep *> *steps) {
+    lungo_value **items = calloc(MAX(steps.count, (NSUInteger)1), sizeof(lungo_value *));
+    for (NSUInteger i = 0; i < steps.count; i++) {
+        items[i] = CSRouteStepFormal(steps[i]);
+    }
+    lungo_value *list = lungo_value_list(items, (size_t)steps.count);
+    free(items);
+    return list;
+}
+
++ (CSStepUse)useOfStep:(CSRouteStep *)step
+             afterPath:(NSArray<CSRouteStep *> *)path
+      sourceIsSequence:(BOOL)sourceIsSequence
+                  here:(CSMediaUrn *)here {
+    lungo_value *many = lungo_value_bool(sourceIsSequence);
+    lungo_value *taken = CSRouteStepsFormal(path);
+    lungo_value *next = CSRouteStepFormal(step);
+    lungo_value *result = NULL;
+    lungo_error *error = NULL;
+    int32_t status = capdagFormal_route_step_use(many, taken, here.inner.formalValue, next, &result, &error);
+    lungo_value_free(many);
+    lungo_value_free(taken);
+    lungo_value_free(next);
+    if (status != LUNGO_OK) CSCapModelFailed(@"say what the planner makes of a step", error);
+    // The constructors of CapDAG.StepUse, in their order: refused, goesOn, last.
+    uint32_t which = lungo_value_ctor_index(result);
+    lungo_value_free(result);
+    switch (which) {
+        case 0: return CSStepUseRefused;
+        case 1: return CSStepUseGoesOn;
+        case 2: return CSStepUseLast;
+        default:
+            @throw [NSException exceptionWithName:NSInternalInconsistencyException
+                                           reason:[NSString stringWithFormat:@"capdag: the model's step use has constructor %u", which]
+                                         userInfo:nil];
+    }
+}
+
++ (BOOL)step:(CSRouteStep *)step
+ reachesFrom:(CSMediaUrn *)here
+  isSequence:(BOOL)isSequence
+       alone:(BOOL)alone {
+    lungo_value *many = lungo_value_bool(isSequence);
+    lungo_value *single = lungo_value_bool(alone);
+    lungo_value *next = CSRouteStepFormal(step);
+    lungo_value *result = NULL;
+    lungo_error *error = NULL;
+    int32_t status = capdagFormal_step_reaches(many, single, here.inner.formalValue, next, &result, &error);
+    lungo_value_free(many);
+    lungo_value_free(single);
+    lungo_value_free(next);
+    if (status != LUNGO_OK) CSCapModelFailed(@"say what a step reaches", error);
+    BOOL reaches = lungo_value_get_bool(result);
+    lungo_value_free(result);
+    return reaches;
+}
+
 + (NSArray<NSNumber *> *)routesInOrderTo:(CSMediaUrn *)target
-                                    caps:(NSArray<NSArray<CSCapUrn *> *> *)caps
+                        sourceIsSequence:(BOOL)sourceIsSequence
+                                  routes:(NSArray<NSArray<CSRouteStep *> *> *)routes
                                  answers:(NSArray<CSMediaUrn *> *)answers {
-    if (caps.count != answers.count) {
+    if (routes.count != answers.count) {
         @throw [NSException exceptionWithName:NSInternalInconsistencyException
                                        reason:[NSString stringWithFormat:@"capdag: %lu routes and %lu answers to order",
-                                               (unsigned long)caps.count, (unsigned long)answers.count]
+                                               (unsigned long)routes.count, (unsigned long)answers.count]
                                      userInfo:nil];
     }
     // Each list takes ownership of its items, and each pair of its two values.
-    lungo_value **routes = calloc(MAX(caps.count, (NSUInteger)1), sizeof(lungo_value *));
-    for (NSUInteger i = 0; i < caps.count; i++) {
-        NSArray<CSCapUrn *> *route = caps[i];
-        lungo_value **steps = calloc(MAX(route.count, (NSUInteger)1), sizeof(lungo_value *));
-        for (NSUInteger j = 0; j < route.count; j++) {
-            steps[j] = lungo_value_clone(route[j].formalValue);
-        }
-        lungo_value *stepList = lungo_value_list(steps, (size_t)route.count);
-        free(steps);
-        routes[i] = lungo_value_prod(stepList, lungo_value_clone(answers[i].inner.formalValue));
+    lungo_value **given = calloc(MAX(routes.count, (NSUInteger)1), sizeof(lungo_value *));
+    for (NSUInteger i = 0; i < routes.count; i++) {
+        given[i] = lungo_value_prod(CSRouteStepsFormal(routes[i]), lungo_value_clone(answers[i].inner.formalValue));
     }
-    lungo_value *routeList = lungo_value_list(routes, (size_t)caps.count);
-    free(routes);
+    lungo_value *many = lungo_value_bool(sourceIsSequence);
+    lungo_value *routeList = lungo_value_list(given, (size_t)routes.count);
+    free(given);
     lungo_value *result = NULL;
     lungo_error *error = NULL;
-    int32_t status = capdagFormal_routes_in_order(target.inner.formalValue, routeList, &result, &error);
+    int32_t status = capdagFormal_routes_in_order(many, target.inner.formalValue, routeList, &result, &error);
+    lungo_value_free(many);
     lungo_value_free(routeList);
     if (status != LUNGO_OK) CSCapModelFailed(@"order the routes to a target", error);
     size_t count = lungo_value_count(result);

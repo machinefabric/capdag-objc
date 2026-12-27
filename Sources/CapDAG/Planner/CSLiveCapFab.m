@@ -137,6 +137,37 @@
 - (BOOL)canFollowForEach:(CSLiveMachinePlanEdge *)edge;
 @end
 
+/// The edge as the proved model reads a step of a route; nil for a Collect, which
+/// the model does not hold and no search synthesizes.
+static CSRouteStep *_Nullable CSEdgeRouteStep(CSLiveMachinePlanEdge *edge) {
+    switch (edge.edgeType) {
+        case CSLiveMachinePlanEdgeTypeCap:
+            return [CSRouteStep stepOfCap:edge.capUrn
+                                    gives:edge.toSpec
+                                takesMany:edge.inputIsSequence
+                                givesMany:edge.outputIsSequence];
+        case CSLiveMachinePlanEdgeTypeForEach:
+            return [CSRouteStep forEachStep];
+        case CSLiveMachinePlanEdgeTypeCollect:
+            return nil;
+    }
+}
+
+/// Whether a route arrives with a sequence after `edge`, given whether it did
+/// before: a sequence-taking cap folds what came before, and a cap that takes one
+/// value inside a ForEach runs per item.
+/// Mirrors Rust: arrives_as_sequence_after_cap
+static BOOL CSArrivesAsSequenceAfter(CSLiveMachinePlanEdge *edge, BOOL before) {
+    switch (edge.edgeType) {
+        case CSLiveMachinePlanEdgeTypeCap:
+            return (!before || edge.inputIsSequence) ? edge.outputIsSequence : YES;
+        case CSLiveMachinePlanEdgeTypeForEach:
+            return before;
+        case CSLiveMachinePlanEdgeTypeCollect:
+            return YES;
+    }
+}
+
 NSErrorDomain const CSLiveCapFabErrorDomain = @"CSLiveCapFabErrorDomain";
 
 /// A state of a search: the media reached, whether it is a sequence, and whether the step
@@ -610,6 +641,14 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
 // MARK: - Add Cap
 
 - (void)addCap:(CSCap *)cap {
+    // Abstract caps are dispatch umbrellas, backed by no cartridge and never a
+    // runnable edge. Nor is a cap whose main input is an instruction a step the
+    // planner takes by itself: nothing in a text's type tells a prompt from a
+    // report. A machine that names either runs it.
+    if (cap.isAbstract || [cap takesInstruction]) {
+        return;
+    }
+
     NSString *inSpecStr = [cap.capUrn getInSpec];
     NSString *outSpecStr = [cap.capUrn getOutSpec];
 
@@ -784,12 +823,14 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     // they may end on a live output.
     NSMutableSet<CSMediaUrn *> *reachedSequence = [NSMutableSet set];
     // Visited also tracks a synthesized ForEach awaiting its body cap.
-    NSMutableSet<CSSearchState *> *visited = [NSMutableSet set];
-    // Queue entries: [CSMediaUrn, depth, isSequence, pendingForEach]
+    NSMutableSet<NSArray *> *visited = [NSMutableSet set];
+    // Queue entries: [CSMediaUrn, depth, isSequence, pendingForEach, arrivesSequence].
+    // The last says whether the route so far arrives with a sequence: a value is
+    // alone when it is no sequence and no item of a map.
     NSMutableArray<NSArray *> *queue = [NSMutableArray array];
 
-    [queue addObject:@[source, @0, @(isSequence), @NO]];
-    [visited addObject:[CSSearchState media:source isSequence:isSequence pendingForEach:NO]];
+    [queue addObject:@[source, @0, @(isSequence), @NO, @(isSequence)]];
+    [visited addObject:@[[CSSearchState media:source isSequence:isSequence pendingForEach:NO], @(isSequence)]];
 
     while (queue.count > 0) {
         NSArray *item = queue.firstObject;
@@ -799,6 +840,7 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
         NSUInteger depth = [item[1] unsignedIntegerValue];
         BOOL currentIsSequence = [item[2] boolValue];
         BOOL pendingForEach = [item[3] boolValue];
+        BOOL arrivesSequence = [item[4] boolValue];
 
         if (depth >= maxDepth) continue;
 
@@ -808,7 +850,17 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
             if (pendingForEach && ![self canFollowForEach:edge]) {
                 continue;
             }
+            // A join of one value is no step, and a step that gives back the type and
+            // count in hand reaches nothing else.
+            CSRouteStep *routeStep = CSEdgeRouteStep(edge);
+            if (routeStep != nil && ![CSCapUrn step:routeStep
+                                        reachesFrom:current
+                                         isSequence:currentIsSequence
+                                              alone:!currentIsSequence && !arrivesSequence]) {
+                continue;
+            }
             BOOL nextIsSequence = [edgeDict[@"isSequence"] boolValue];
+            BOOL nextArrives = CSArrivesAsSequenceAfter(edge, arrivesSequence);
             NSUInteger newDepth = depth + 1;
 
             BOOL nextPendingForEach = edge.edgeType == CSLiveMachinePlanEdgeTypeForEach;
@@ -830,10 +882,10 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
                 }
             }
 
-            CSSearchState *nextKey = [CSSearchState media:edge.toSpec isSequence:nextIsSequence pendingForEach:nextPendingForEach];
+            NSArray *nextKey = @[[CSSearchState media:edge.toSpec isSequence:nextIsSequence pendingForEach:nextPendingForEach], @(nextArrives)];
             if (![visited containsObject:nextKey]) {
                 [visited addObject:nextKey];
-                [queue addObject:@[edge.toSpec, @(newDepth), @(nextIsSequence), @(nextPendingForEach)]];
+                [queue addObject:@[edge.toSpec, @(newDepth), @(nextIsSequence), @(nextPendingForEach), @(nextArrives)]];
             }
         }
     }
@@ -995,6 +1047,8 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
                 target:target
              holdsFile:holdsFile
                   last:nil
+      sourceIsSequence:isSequence
+                 taken:[NSMutableArray array]
                current:source
              distances:distances
            currentPath:currentPath
@@ -1004,7 +1058,7 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
               maxPaths:maxPaths
             isSequence:isSequence];
 
-    return [CSLiveCapFab inRouteOrder:allPaths to:target];
+    return [CSLiveCapFab inRouteOrder:allPaths to:target sourceIsSequence:isSequence];
 }
 
 /// A media URN a route holds as text.
@@ -1037,19 +1091,23 @@ static CSMediaUrn *CSRouteMedia(NSString *text) {
 
 /// The routes to `target` in the proved model's order (routesInOrder): the nearest
 /// to what was asked first, measured as dispatch ranks caps by what of the route
-/// answers the target (answerOf:to:), then fewer cap steps, then the higher total
-/// specificity. Routes equal in all three keep comparePaths'
-/// structural order, which they are handed to the model in.
+/// answers the target (answerOf:to:); then fewer cap steps, the joins of a route
+/// that gives one result for the whole not counted; then one result for the whole
+/// before one for each part; then the higher total specificity. Routes equal in all
+/// of these keep comparePaths' structural order, which they are handed to the model in.
 /// Mirrors Rust: LiveCapFab::in_route_order
-+ (NSArray<CSStrand *> *)inRouteOrder:(NSMutableArray<CSStrand *> *)routes to:(CSMediaUrn *)target {
++ (NSArray<CSStrand *> *)inRouteOrder:(NSMutableArray<CSStrand *> *)routes
+                                   to:(CSMediaUrn *)target
+                     sourceIsSequence:(BOOL)sourceIsSequence {
     [routes sortUsingComparator:^NSComparisonResult(CSStrand *a, CSStrand *b) {
         return [CSLiveCapFab comparePaths:a with:b];
     }];
-    NSMutableArray<NSArray<CSCapUrn *> *> *caps = [NSMutableArray arrayWithCapacity:routes.count];
+    NSMutableArray<NSArray<CSRouteStep *> *> *given = [NSMutableArray arrayWithCapacity:routes.count];
     NSMutableArray<CSMediaUrn *> *answers = [NSMutableArray arrayWithCapacity:routes.count];
     for (CSStrand *route in routes) {
-        NSMutableArray<CSCapUrn *> *routeCaps = [NSMutableArray array];
+        NSMutableArray<CSRouteStep *> *steps = [NSMutableArray array];
         for (CSStrandStep *step in route.steps) {
+            if (step.stepType == CSStrandStepTypeForEach) [steps addObject:[CSRouteStep forEachStep]];
             if (![step isCap]) continue;
             NSError *error = nil;
             CSCapUrn *capUrn = [CSCapUrn fromString:step.capUrn error:&error];
@@ -1059,13 +1117,16 @@ static CSMediaUrn *CSRouteMedia(NSString *text) {
                                                        step.capUrn, error.localizedDescription]
                                              userInfo:nil];
             }
-            [routeCaps addObject:capUrn];
+            [steps addObject:[CSRouteStep stepOfCap:capUrn
+                                              gives:CSRouteMedia(step.toSpec)
+                                          takesMany:step.inputIsSequence
+                                          givesMany:step.outputIsSequence]];
         }
-        [caps addObject:routeCaps];
+        [given addObject:steps];
         [answers addObject:[CSLiveCapFab answerOf:route to:target]];
     }
     NSMutableArray<CSStrand *> *ordered = [NSMutableArray arrayWithCapacity:routes.count];
-    for (NSNumber *index in [CSCapUrn routesInOrderTo:target caps:caps answers:answers]) {
+    for (NSNumber *index in [CSCapUrn routesInOrderTo:target sourceIsSequence:sourceIsSequence routes:given answers:answers]) {
         [ordered addObject:routes[index.unsignedIntegerValue]];
     }
     return ordered;
@@ -1075,6 +1136,8 @@ static CSMediaUrn *CSRouteMedia(NSString *text) {
               target:(CSMediaUrn *)target
            holdsFile:(BOOL)holdsFile
                 last:(nullable CSLiveMachinePlanEdge *)last
+    sourceIsSequence:(BOOL)sourceIsSequence
+               taken:(NSMutableArray<CSRouteStep *> *)taken
              current:(CSMediaUrn *)current
            distances:(NSDictionary<CSSearchState *, NSNumber *> *)distances
          currentPath:(NSMutableArray<CSStrandStep *> *)currentPath
@@ -1119,8 +1182,9 @@ static CSMediaUrn *CSRouteMedia(NSString *text) {
 
     if (currentPath.count >= maxDepth) return;
 
-    // A route is loop-free: it never steps into a state equivalent to one it has
-    // been at, its start included, so it never returns to the source's own type.
+    // A route never steps into a state equivalent to one it has been at, its start
+    // included, but for a last step that keeps the type and count in hand
+    // (CSStepUseLast, below).
     CSSearchState *currentKey = [CSSearchState media:current isSequence:isSequence pendingForEach:pendingForEach];
     [visited addObject:currentKey];
 
@@ -1148,7 +1212,16 @@ static CSMediaUrn *CSRouteMedia(NSString *text) {
                                            isSequence:nextIsSequence
                                        pendingForEach:edge.edgeType == CSLiveMachinePlanEdgeTypeForEach];
 
-        if (![visited containsObject:nextKey]) {
+        // What the planner makes of the step: none where it would join one value or
+        // use a cap again; where it keeps the type and count in hand, the last of the
+        // route.
+        CSRouteStep *routeStep = CSEdgeRouteStep(edge);
+        CSStepUse use = routeStep == nil ? CSStepUseGoesOn : [CSCapUrn useOfStep:routeStep
+                                                                      afterPath:taken
+                                                               sourceIsSequence:sourceIsSequence
+                                                                           here:current];
+
+        if (use == CSStepUseLast || (use == CSStepUseGoesOn && ![visited containsObject:nextKey])) {
             // Convert edge type to step info
             CSStrandStep *step = [[CSStrandStep alloc] init];
             step.fromSpec = [edge.fromSpec toString];
@@ -1174,21 +1247,26 @@ static CSMediaUrn *CSRouteMedia(NSString *text) {
             }
 
             [currentPath addObject:step];
+            if (routeStep != nil) [taken addObject:routeStep];
 
             [self dfsFindPaths:source
                         target:target
                      holdsFile:holdsFile
                           last:edge
+              sourceIsSequence:sourceIsSequence
+                         taken:taken
                        current:edge.toSpec
                      distances:distances
                    currentPath:currentPath
                        visited:visited
                       allPaths:allPaths
-                      maxDepth:maxDepth
+                      // Nothing follows a last step.
+                      maxDepth:use == CSStepUseLast ? currentPath.count : maxDepth
                       maxPaths:maxPaths
                     isSequence:nextIsSequence];
 
             [currentPath removeLastObject];
+            if (routeStep != nil) [taken removeLastObject];
         }
     }
 
