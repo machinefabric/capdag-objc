@@ -415,4 +415,24 @@ static NSArray<CSMediaUrn *> *CSMediaUrnsOfModel(const lungo_value *list) {
     return answer;
 }
 
+- (BOOL)holdsFile:(NSArray<CSMediaUrn *> *)bookends {
+    // The list takes ownership of each item.
+    lungo_value **items = calloc(MAX(bookends.count, (NSUInteger)1), sizeof(lungo_value *));
+    for (NSUInteger i = 0; i < bookends.count; i++) {
+        items[i] = lungo_value_clone(bookends[i].inner.formalValue);
+    }
+    lungo_value *list = lungo_value_list(items, (size_t)bookends.count);
+    free(items);
+    lungo_value *result = NULL;
+    lungo_error *error = NULL;
+    int32_t status = capdagFormal_target_holds_file(list, self.inner.formalValue, &result, &error);
+    lungo_value_free(list);
+    if (status != LUNGO_OK) {
+        CSMediaUrnModelFailed(@"say whether a file type is inside a media type", error);
+    }
+    BOOL holds = lungo_value_get_bool(result);
+    lungo_value_free(result);
+    return holds;
+}
+
 @end

@@ -201,6 +201,11 @@ FOUNDATION_EXPORT NSComparisonResult CSCompareCodePoints(NSString *a, NSString *
 /// Mirrors Rust: pub fn ends_on(&self, bookends: &[MediaUrn]) -> Option<Vec<MediaUrn>>
 - (nullable NSArray<CSMediaUrn *> *)endsOn:(NSArray<CSMediaUrn *> * _Nonnull)bookends;
 
+/// Whether some file type of `bookends`, read complete, is inside this type, read open: a
+/// target one is inside is reached only by what a route gives.
+/// Decided by the proved model (CapDAG.Exec.targetHoldsFile).
+- (BOOL)holdsFile:(NSArray<CSMediaUrn *> * _Nonnull)bookends;
+
 // MARK: - Predicates (mirror Rust MediaUrn predicates)
 
 // MARK: - Cardinality (list marker)

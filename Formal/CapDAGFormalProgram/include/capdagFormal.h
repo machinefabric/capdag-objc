@@ -1106,6 +1106,10 @@ int32_t capdagFormal_cap_illegal(const lungo_value *c, lungo_value **result, lun
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_cap_requires(const lungo_value *c, const lungo_value *r, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Exec.capSaves : CapDAG.Exec.WfCap → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_cap_saves(const lungo_value *c, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Exec.comparable : CapDAG.Exec.WfCap → CapDAG.Exec.WfCap → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_comparable(const lungo_value *a, const lungo_value *b, lungo_value **result, lungo_error **error);
@@ -1190,6 +1194,10 @@ int32_t capdagFormal_query_producing(const lungo_value *output, const lungo_valu
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_ranking_key(const lungo_value *candidate, const lungo_value *request, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Exec.routeAnswer : Bool → TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Option (CapDAG.Exec.WfCap × TaggedUrn.Exec.Wf) → Option TaggedUrn.Exec.Wf */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_route_answer(const lungo_value *holds_file, const lungo_value *target, const lungo_value *given, const lungo_value *last, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Exec.routeNearness : TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Nat × Nat */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_route_nearness(const lungo_value *given, const lungo_value *target, lungo_value **result, lungo_error **error);
@@ -1217,6 +1225,10 @@ int32_t capdagFormal_specificity(const lungo_value *c, lungo_value **result, lun
 /* CapDAG.Exec.splits : TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_splits(const lungo_value *u, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Exec.targetHoldsFile : List TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_target_holds_file(const lungo_value *bookends, const lungo_value *target, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Exec.withinComplete : TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

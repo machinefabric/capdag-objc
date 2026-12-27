@@ -894,13 +894,50 @@ static CSTaggedUrn *CSCapTagUrn(NSDictionary<NSString *, CSTagConstraint *> *tag
     return self.specificity > other.specificity;
 }
 
++ (nullable CSMediaUrn *)routeAnswerTo:(CSMediaUrn *)target
+                             holdsFile:(BOOL)holdsFile
+                                 given:(CSMediaUrn *)given
+                               lastCap:(nullable CSCapUrn *)lastCap
+                                 taken:(nullable CSMediaUrn *)taken {
+    if ((lastCap == nil) != (taken == nil)) {
+        @throw [NSException exceptionWithName:NSInternalInconsistencyException
+                                       reason:@"capdag: a route's last cap and what it takes are given together"
+                                     userInfo:nil];
+    }
+    lungo_value *holds = lungo_value_bool(holdsFile);
+    lungo_value *last = lastCap
+        ? lungo_value_some(lungo_value_prod(lungo_value_clone(lastCap->_formal), lungo_value_clone(taken.inner.formalValue)))
+        : lungo_value_none();
+    lungo_value *result = NULL;
+    lungo_error *error = NULL;
+    int32_t status = capdagFormal_route_answer(holds, target.inner.formalValue, given.inner.formalValue, last, &result, &error);
+    lungo_value_free(holds);
+    lungo_value_free(last);
+    if (status != LUNGO_OK) CSCapModelFailed(@"say what of a route answers a target", error);
+    const lungo_value *answer = lungo_value_get_option(result);
+    CSMediaUrn *media = nil;
+    if (answer) {
+        NSError *parseError = nil;
+        CSTaggedUrn *tagged = [CSTaggedUrn fromFormal:answer error:&parseError];
+        media = tagged ? [CSMediaUrn fromTaggedUrn:tagged error:&parseError] : nil;
+        if (!media) {
+            @throw [NSException exceptionWithName:NSInternalInconsistencyException
+                                           reason:[NSString stringWithFormat:@"capdag: the model gave back no media URN for media URNs: %@",
+                                                   parseError.localizedDescription]
+                                         userInfo:nil];
+        }
+    }
+    lungo_value_free(result);
+    return media;
+}
+
 + (NSArray<NSNumber *> *)routesInOrderTo:(CSMediaUrn *)target
                                     caps:(NSArray<NSArray<CSCapUrn *> *> *)caps
-                                   gives:(NSArray<CSMediaUrn *> *)gives {
-    if (caps.count != gives.count) {
+                                 answers:(NSArray<CSMediaUrn *> *)answers {
+    if (caps.count != answers.count) {
         @throw [NSException exceptionWithName:NSInternalInconsistencyException
-                                       reason:[NSString stringWithFormat:@"capdag: %lu routes and %lu outputs to order",
-                                               (unsigned long)caps.count, (unsigned long)gives.count]
+                                       reason:[NSString stringWithFormat:@"capdag: %lu routes and %lu answers to order",
+                                               (unsigned long)caps.count, (unsigned long)answers.count]
                                      userInfo:nil];
     }
     // Each list takes ownership of its items, and each pair of its two values.
@@ -913,7 +950,7 @@ static CSTaggedUrn *CSCapTagUrn(NSDictionary<NSString *, CSTagConstraint *> *tag
         }
         lungo_value *stepList = lungo_value_list(steps, (size_t)route.count);
         free(steps);
-        routes[i] = lungo_value_prod(stepList, lungo_value_clone(gives[i].inner.formalValue));
+        routes[i] = lungo_value_prod(stepList, lungo_value_clone(answers[i].inner.formalValue));
     }
     lungo_value *routeList = lungo_value_list(routes, (size_t)caps.count);
     free(routes);
