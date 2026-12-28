@@ -671,6 +671,12 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
     CSMediaUrn *toSpec = [CSMediaUrn fromString:outSpecStr error:&error];
     if (!toSpec) return;
 
+    // A sink (`out=media:void`) produces nothing, so a path cannot go on through
+    // it: it has no main output, and declares no other. An edge to `media:void`
+    // would be one to a value that never exists, and since every type conforms to
+    // `media:`, a path could continue from it into any cap that takes anything.
+    if ([toSpec isVoid]) return;
+
     // Cardinality follows the declared main input, never argument order.
     BOOL inputIsSeq = [cap primaryInputIsSequence];
     CSCapOutput *main = [cap mainOutput];
@@ -1022,10 +1028,6 @@ static NSArray<CSMediaUrn *> *CSSortedDistinctMedia(NSArray<CSMediaUrn *> *urns)
                                                     error:(NSError **)error {
     if (![self admitsSource:source isSequence:&isSequence error:error]) {
         return nil;
-    }
-    // If source already satisfies target, return empty
-    if ([source isEquivalentTo:target]) {
-        return @[];
     }
 
     // The search steps only into states the target is within reach of.

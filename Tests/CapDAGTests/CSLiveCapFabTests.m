@@ -1530,6 +1530,42 @@ static CSLiveCapFab *pagedGraph(BOOL marked) {
     XCTAssertTrue([[self routesToProseIn:pagedGraph(NO) from:kProseFile isSequence:NO] containsObject:@"Write"]);
 }
 
+// TEST12877: a sink is never a step of a path. A discard takes anything and produces nothing; with it in the graph, text reached `media:void`, which conforms to `media:`, and went on into a cap that takes anything — a path to the target through a value that never exists.
+- (void)test12877_aSinkIsNeverAStepOfAPath {
+    NSError *error = nil;
+    CSCapUrn *sink = [CSCapUrn fromString:CSCapDiscard error:&error];
+    XCTAssertNotNil(sink, @"%@", error);
+    CSCap *discard = [CSCap capWithUrn:sink title:@"Discard" aliases:@[@"discard"]];
+    [discard addArg:[CSCapArg argWithMediaUrn:@"media:"
+                                         name:@"input"
+                                     required:YES
+                                      sources:@[[CSArgSource stdinSourceWithMediaUrn:@"media:"]]]];
+    CSCap *render = makeTestCap(kProseFile, @"media:ext=png;image", @"render", @"Render");
+    CSCap *thumbnail = makeTestCap(@"media:", @"media:ext=png;image", @"thumbnail", @"Thumbnail");
+    CSLiveCapFab *graph = [CSLiveCapFab graph];
+    [graph addCap:discard];
+    [graph addCap:render];
+    [graph addCap:thumbnail];
+    [graph setBookends:allBookends(@[render, thumbnail])];
+    XCTAssertEqual([graph edgeCount], 2u, @"the sink adds no edge");
+
+    NSArray<CSStrand *> *paths = [self admitted:^NSArray *(NSError **refused) {
+        return [graph findPathsToExactTarget:mediaOf(kProseFile) target:mediaOf(@"media:ext=png;image") maxDepth:4 maxPaths:50 isSequence:NO error:refused];
+    }];
+    NSMutableArray<NSArray<NSString *> *> *routes = [NSMutableArray array];
+    for (CSStrand *path in paths) {
+        [routes addObject:[path.steps valueForKey:@"capUrn"]];
+    }
+    // Render, thumbnail on the text itself, and a thumbnail of what was rendered.
+    NSString *renders = [render.capUrn toString], *makesThumbnail = [thumbnail.capUrn toString];
+    XCTAssertEqualObjects(routes, (@[@[renders], @[makesThumbnail], @[renders, makesThumbnail]]));
+    for (CSStrand *path in paths) {
+        for (CSStrandStep *step in path.steps) {
+            XCTAssertFalse([mediaOf(step.toSpec) isVoid], @"a step to media:void: %@", routes);
+        }
+    }
+}
+
 // TEST8062: An abstract cap is a dispatch umbrella, backed by no cartridge, and never a runnable edge of the graph; the concrete cap of the same shape is one
 - (void)test8062_abstractCapExcludedFromGraph {
     CSCap *umbrella = makeTestCap(@"media:document", @"media:enc=utf8;page;text=prose", @"disbind", @"Disbind");
