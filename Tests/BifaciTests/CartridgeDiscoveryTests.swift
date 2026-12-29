@@ -396,11 +396,46 @@ final class CartridgeDiscoveryTests: XCTestCase {
         XCTAssertEqual(error.kind, .fabricManifestVersionMismatch)
     }
 
+    // MARK: - TEST7501
+
+    // TEST7501: of a registry cartridge's versions a host takes the newest built for
+    // its own fabric manifest, whatever lies beside it, so hosts of two manifests
+    // share a folder; where all are for other manifests it shows the newest, as in
+    // need of an update.
+    func test7501_aHostTakesTheNewestVersionOfItsOwnManifest() throws {
+        func shown(_ manifests: [(String, UInt32)]) throws -> (String, CartridgeAttachmentError)? {
+            let root = try makeTempRoot()
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            try storeCharter(root: root, folder: cartridgesSlug)
+            for (version, manifest) in manifests {
+                let json = registryCartridgeJSON(cartridgesAnchor, "nightly", manifest)
+                    .replacingOccurrences(of: "\"version\":\"1.0.0\"", with: "\"version\":\"\(version)\"")
+                try installFixture(root: root, slug: cartridgesSlug, channelFolder: "nightly", name: "cart",
+                                   version: version, cartridgeJSON: json, entry: "cart")
+            }
+            let out = try discoverCartridges(root, identity: nightlyDevIdentity())
+            guard out.count == 1, case let .incompatible(_, _, _, _, version, error) = out[0] else {
+                XCTFail("expected one cartridge that does not attach; got \(out)")
+                return nil
+            }
+            return (version, error)
+        }
+        // The fixture is no cartridge that answers, so one that is taken gets as
+        // far as its probe.
+        let own = try XCTUnwrap(shown([("1.98.0", 1), ("1.99.0", 1), ("1.174.414", 2)]))
+        XCTAssertEqual(own.0, "1.99.0")
+        XCTAssertEqual(own.1.kind, .handshakeFailed)
+        let other = try XCTUnwrap(shown([("1.99.0", 2), ("1.174.414", 3)]))
+        XCTAssertEqual(other.0, "1.174.414")
+        XCTAssertEqual(other.1.kind, .fabricManifestVersionMismatch)
+        XCTAssertTrue(other.1.message.hasSuffix("It needs an update from its registry."))
+    }
+
     // MARK: - TEST1908
 
     // TEST1908: a cartridge stamped for another fabric manifest is refused
     // naming it, its version, its manifest and the host's, with the remedy
-    // that fits where it came from: a registry install is installed again, a
+    // that fits where it came from: a registry install needs an update, a
     // dev cartridge rebuilt, and a bundled one means the build is wrong.
     func test1908_aManifestRefusalNamesBothManifestsAndTheRemedy() throws {
         let terms = AttachTerms(channel: .release, fabricManifestVersion: 13, bundle: .none("no bundle here"))
@@ -426,7 +461,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         XCTAssertEqual(
             installed.message,
             "imagecartridge 1.174.414 was installed for fabric manifest 12, and this host reads "
-                + "fabric manifest 13. Remove it and install it again from its registry."
+                + "fabric manifest 13. It needs an update from its registry."
         )
         // Provenance other than `bundle` carries no meaning: a registryURL is
         // what makes it a registry install.

@@ -1679,6 +1679,92 @@ extension StepUse {
     }
 }
 
+/// Lean's CapDAG.Registry.Held.InstalledVersion.
+public enum InstalledVersion {
+    /// Lean's CapDAG.Registry.Held.InstalledVersion.builtFor.
+    case builtFor(manifest: LungoNat)
+    /// Lean's CapDAG.Registry.Held.InstalledVersion.unreadable.
+    case unreadable
+}
+
+extension InstalledVersion: Equatable {}
+
+extension InstalledVersion {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Held.InstalledVersion.
+    public static var lungoFingerprint: String { "bbe859bea390aac464ba91924fc043a531cdff028c73df1ad6c9431ea442964d" }
+
+    /// Describes CapDAG.Registry.Held.InstalledVersion for polymorphic functions.
+    public static var lungoType: LungoType<InstalledVersion> {
+        LungoType<InstalledVersion>(
+            expr: Lungo.inductiveExpr(40),
+            encode: { w, v in
+                switch v {
+                case .builtFor(let manifest):
+                    w.u32(0)
+                    try Lungo.nat.encode(&w, manifest)
+                case .unreadable:
+                    w.u32(1)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .builtFor(manifest: try Lungo.nat.decode(&r))
+                case 1: return .unreadable
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Held.InstalledVersion")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Held.TakenVersion.
+public enum TakenVersion {
+    /// Lean's CapDAG.Registry.Held.TakenVersion.runs.
+    case runs(at: LungoNat)
+    /// Lean's CapDAG.Registry.Held.TakenVersion.unreadable.
+    case unreadable(at: LungoNat)
+    /// Lean's CapDAG.Registry.Held.TakenVersion.otherManifest.
+    case otherManifest(at: LungoNat)
+    /// Lean's CapDAG.Registry.Held.TakenVersion.nothing.
+    case nothing
+}
+
+extension TakenVersion: Equatable {}
+
+extension TakenVersion {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Held.TakenVersion.
+    public static var lungoFingerprint: String { "0caad42faacb882f5f21d80c62197e65ab2586e9e1c457dc08cc3e07c2f6d07f" }
+
+    /// Describes CapDAG.Registry.Held.TakenVersion for polymorphic functions.
+    public static var lungoType: LungoType<TakenVersion> {
+        LungoType<TakenVersion>(
+            expr: Lungo.inductiveExpr(41),
+            encode: { w, v in
+                switch v {
+                case .runs(let at):
+                    w.u32(0)
+                    try Lungo.nat.encode(&w, at)
+                case .unreadable(let at):
+                    w.u32(1)
+                    try Lungo.nat.encode(&w, at)
+                case .otherManifest(let at):
+                    w.u32(2)
+                    try Lungo.nat.encode(&w, at)
+                case .nothing:
+                    w.u32(3)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .runs(at: try Lungo.nat.decode(&r))
+                case 1: return .unreadable(at: try Lungo.nat.decode(&r))
+                case 2: return .otherManifest(at: try Lungo.nat.decode(&r))
+                case 3: return .nothing
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Held.TakenVersion")
+                }
+            })
+    }
+}
+
 /// Lean's CapDAG.Registry.Install.Listed.
 public struct Listed {
     public let version: String
@@ -1699,7 +1785,7 @@ extension Listed {
     /// Describes CapDAG.Registry.Install.Listed for polymorphic functions.
     public static var lungoType: LungoType<Listed> {
         LungoType<Listed>(
-            expr: Lungo.inductiveExpr(40),
+            expr: Lungo.inductiveExpr(42),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.version)
@@ -1734,7 +1820,7 @@ extension Choice {
     /// Describes CapDAG.Registry.Install.Choice for polymorphic functions.
     public static var lungoType: LungoType<Choice> {
         LungoType<Choice>(
-            expr: Lungo.inductiveExpr(41),
+            expr: Lungo.inductiveExpr(43),
             encode: { w, v in
                 switch v {
                 case .current(let version):
@@ -1783,7 +1869,7 @@ extension Source {
     /// Describes CapDAG.Registry.Serve.Source for polymorphic functions.
     public static var lungoType: LungoType<Source> {
         LungoType<Source>(
-            expr: Lungo.inductiveExpr(42),
+            expr: Lungo.inductiveExpr(44),
             encode: { w, v in
                 switch v {
                 case .dev:
@@ -1829,7 +1915,7 @@ extension RunPhase {
     /// Describes CapDAG.Run.Control.RunPhase for polymorphic functions.
     public static var lungoType: LungoType<RunPhase> {
         LungoType<RunPhase>(
-            expr: Lungo.inductiveExpr(43),
+            expr: Lungo.inductiveExpr(45),
             encode: { w, v in
                 switch v {
                 case .running:
@@ -1877,7 +1963,7 @@ extension RunOutcome {
     /// Describes CapDAG.Run.Control.RunOutcome for polymorphic functions.
     public static var lungoType: LungoType<RunOutcome> {
         LungoType<RunOutcome>(
-            expr: Lungo.inductiveExpr(44),
+            expr: Lungo.inductiveExpr(46),
             encode: { w, v in
                 switch v {
                 case .completed:
@@ -1928,7 +2014,7 @@ extension RunAsk {
     /// Describes CapDAG.Run.Control.RunAsk for polymorphic functions.
     public static var lungoType: LungoType<RunAsk> {
         LungoType<RunAsk>(
-            expr: Lungo.inductiveExpr(45),
+            expr: Lungo.inductiveExpr(47),
             encode: { w, v in
                 switch v {
                 case .interrupt:
@@ -1976,7 +2062,7 @@ extension RunNext {
     /// Describes CapDAG.Run.Control.RunNext for polymorphic functions.
     public static var lungoType: LungoType<RunNext> {
         LungoType<RunNext>(
-            expr: Lungo.inductiveExpr(46),
+            expr: Lungo.inductiveExpr(48),
             encode: { w, v in
                 w.u32(0)
                 try RunPhase.lungoType.encode(&w, v.phase)
@@ -2019,7 +2105,7 @@ extension StepState {
     /// Describes CapDAG.Run.Step.StepState for polymorphic functions.
     public static var lungoType: LungoType<StepState> {
         LungoType<StepState>(
-            expr: Lungo.inductiveExpr(47),
+            expr: Lungo.inductiveExpr(49),
             encode: { w, v in
                 switch v {
                 case .waiting:
@@ -2079,7 +2165,7 @@ extension StepReport {
     /// Describes CapDAG.Run.Step.StepReport for polymorphic functions.
     public static var lungoType: LungoType<StepReport> {
         LungoType<StepReport>(
-            expr: Lungo.inductiveExpr(48),
+            expr: Lungo.inductiveExpr(50),
             encode: { w, v in
                 switch v {
                 case .progress(let complete):
@@ -2127,7 +2213,7 @@ extension Constraint {
     /// Describes TaggedUrn.Constraint for polymorphic functions.
     public static var lungoType: LungoType<Constraint> {
         LungoType<Constraint>(
-            expr: Lungo.inductiveExpr(49),
+            expr: Lungo.inductiveExpr(51),
             encode: { w, v in
                 switch v {
                 case .missing:
@@ -2170,7 +2256,7 @@ extension Pool {
     /// Describes CapDAG.Bifaci.Pools.Pool for polymorphic functions.
     public static var lungoType: LungoType<Pool> {
         LungoType<Pool>(
-            expr: Lungo.inductiveExpr(50),
+            expr: Lungo.inductiveExpr(52),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.name)
@@ -2204,7 +2290,7 @@ extension Rules {
     /// Describes CapDAG.Detect.Rules for polymorphic functions.
     public static var lungoType: LungoType<Rules> {
         LungoType<Rules>(
-            expr: Lungo.inductiveExpr(51),
+            expr: Lungo.inductiveExpr(53),
             encode: { w, v in
                 switch v {
                 case .unruled:
@@ -2245,7 +2331,7 @@ extension WfAsk {
     /// Describes CapDAG.Exec.WfAsk for polymorphic functions.
     public static var lungoType: LungoType<WfAsk> {
         LungoType<WfAsk>(
-            expr: Lungo.inductiveExpr(52),
+            expr: Lungo.inductiveExpr(54),
             encode: { w, v in
                 switch v {
                 case .unknown:
@@ -2295,7 +2381,7 @@ extension Build {
     /// Describes CapDAG.Registry.Install.Build for polymorphic functions.
     public static var lungoType: LungoType<Build> {
         LungoType<Build>(
-            expr: Lungo.inductiveExpr(53),
+            expr: Lungo.inductiveExpr(55),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.platform)
@@ -2333,7 +2419,7 @@ extension RunAct {
     /// Describes CapDAG.Run.Control.RunAct for polymorphic functions.
     public static var lungoType: LungoType<RunAct> {
         LungoType<RunAct>(
-            expr: Lungo.inductiveExpr(54),
+            expr: Lungo.inductiveExpr(56),
             encode: { w, v in
                 switch v {
                 case .none:
@@ -2378,7 +2464,7 @@ extension Values {
     /// Describes TaggedUrn.Values for polymorphic functions.
     public static var lungoType: LungoType<Values> {
         LungoType<Values>(
-            expr: Lungo.inductiveExpr(55),
+            expr: Lungo.inductiveExpr(57),
             encode: { w, v in
                 switch v {
                 case .oneOf(let vs):
@@ -3417,6 +3503,28 @@ public func withinComplete(_ stated: TaggedUrnFormal.Wf, _ output: TaggedUrnForm
             try LungoExternWf.lungoType.encode(&w, output)
         },
         returns: .value(Lungo.bool))
+}
+
+/// Lean's CapDAG.Registry.Held.replacedVersions : List CapDAG.Registry.Held.InstalledVersion → Nat → List Nat
+public func replacedVersions(_ versions: [InstalledVersion], _ pin: LungoNat) throws -> [LungoNat] {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dRegistry_dHeld_dreplacedVersions), typeArgs: [],
+        args: { w in
+            try Lungo.list(InstalledVersion.lungoType).encode(&w, versions)
+            try Lungo.nat.encode(&w, pin)
+        },
+        returns: .value(Lungo.list(Lungo.nat)))
+}
+
+/// Lean's CapDAG.Registry.Held.takeVersion : List CapDAG.Registry.Held.InstalledVersion → Nat → CapDAG.Registry.Held.TakenVersion
+public func takeVersion(_ versions: [InstalledVersion], _ pin: LungoNat) throws -> TakenVersion {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dRegistry_dHeld_dtakeVersion), typeArgs: [],
+        args: { w in
+            try Lungo.list(InstalledVersion.lungoType).encode(&w, versions)
+            try Lungo.nat.encode(&w, pin)
+        },
+        returns: .value(TakenVersion.lungoType))
 }
 
 /// Lean's CapDAG.Registry.Install.resolve : String → List CapDAG.Registry.Install.Listed → String → Nat → CapDAG.Registry.Install.Choice
@@ -9752,6 +9860,136 @@ public let assuranceJSON = #"""
       }
     },
     {
+      "name": "CapDAG.Registry.Held.mem_replaced",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Held.replacedVersions"
+      ],
+      "specifications": [],
+      "statement": "∀ (versions : List CapDAG.Registry.Held.InstalledVersion) (pin i : Nat),\n  i ∈ CapDAG.Registry.Held.replacedVersions versions pin ↔\n    ∃ m, versions[i]? = some (CapDAG.Registry.Held.InstalledVersion.builtFor m) ∧ m < pin",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "9120d0a62ca246b65e3c382396054390a41f8e7f9284db2622d937274fb31bce",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Held.lean",
+        "start": {
+          "line": 75,
+          "column": 1
+        },
+        "end": {
+          "line": 89,
+          "column": 62
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Held.take_other",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Held.takeVersion"
+      ],
+      "specifications": [],
+      "statement": "∀ (versions : List CapDAG.Registry.Held.InstalledVersion) (pin i : Nat),\n  CapDAG.Registry.Held.takeVersion versions pin = CapDAG.Registry.Held.TakenVersion.otherManifest i →\n    i = 0 ∧\n      versions ≠ [] ∧\n        ∀ (v : CapDAG.Registry.Held.InstalledVersion),\n          v ∈ versions → ∃ m, v = CapDAG.Registry.Held.InstalledVersion.builtFor m ∧ m ≠ pin",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "19c254d90c4982cf58f3384ffdf821a6e5d3b3d6c1fda9fa7631f94d3df5e834",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Held.lean",
+        "start": {
+          "line": 36,
+          "column": 1
+        },
+        "end": {
+          "line": 54,
+          "column": 62
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Held.take_own",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Held.takeVersion"
+      ],
+      "specifications": [],
+      "statement": "∀ (versions : List CapDAG.Registry.Held.InstalledVersion) (pin : Nat),\n  CapDAG.Registry.Held.InstalledVersion.builtFor pin ∈ versions →\n    ¬CapDAG.Registry.Held.InstalledVersion.unreadable ∈ versions →\n      ∃ i, CapDAG.Registry.Held.takeVersion versions pin = CapDAG.Registry.Held.TakenVersion.runs i",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "aa41453ef1bb6cc16ef77aeacf3e3e68ecb06b17d6d645b858118ea74dfb1ae7",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Held.lean",
+        "start": {
+          "line": 56,
+          "column": 1
+        },
+        "end": {
+          "line": 73,
+          "column": 44
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Held.take_runs",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Held.takeVersion"
+      ],
+      "specifications": [],
+      "statement": "∀ (versions : List CapDAG.Registry.Held.InstalledVersion) (pin i : Nat),\n  CapDAG.Registry.Held.takeVersion versions pin = CapDAG.Registry.Held.TakenVersion.runs i →\n    versions[i]? = some (CapDAG.Registry.Held.InstalledVersion.builtFor pin) ∧\n      ∀ (j : Nat), j < i → versions[j]? ≠ some (CapDAG.Registry.Held.InstalledVersion.builtFor pin)",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "a8c9ed96952a9e227eb95a79dc064f5258f31ddd845ec6ff8b540cace79d75f7",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Held.lean",
+        "start": {
+          "line": 14,
+          "column": 1
+        },
+        "end": {
+          "line": 34,
+          "column": 27
+        }
+      }
+    },
+    {
       "name": "CapDAG.Registry.Install.manifestsFor_nodup",
       "relation": "lungo.law",
       "subjects": [
@@ -15351,6 +15589,81 @@ public let assuranceJSON = #"""
         "end": {
           "line": 217,
           "column": 49
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Held.replacedVersions",
+      "module": "CapDAG.Registry.Held",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_lt",
+          "lean_nat_sub"
+        ]
+      },
+      "claims": [
+        "CapDAG.Registry.Held.mem_replaced"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Held.lean",
+        "start": {
+          "line": 68,
+          "column": 1
+        },
+        "end": {
+          "line": 70,
+          "column": 97
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Held.takeVersion",
+      "module": "CapDAG.Registry.Held",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_sub"
+        ]
+      },
+      "claims": [
+        "CapDAG.Registry.Held.take_other",
+        "CapDAG.Registry.Held.take_own",
+        "CapDAG.Registry.Held.take_runs"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Held.lean",
+        "start": {
+          "line": 54,
+          "column": 1
+        },
+        "end": {
+          "line": 61,
+          "column": 68
         }
       }
     },

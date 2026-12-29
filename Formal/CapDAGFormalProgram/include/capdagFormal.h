@@ -643,6 +643,40 @@ lungo_value *capdagFormal_step_use_goes_on(void);
 /* CapDAG.StepUse.last; takes ownership of the fields. */
 lungo_value *capdagFormal_step_use_last(void);
 
+/* CapDAG.Registry.Held.InstalledVersion */
+#define CAPDAGFORMAL_INSTALLED_VERSION_FINGERPRINT "bbe859bea390aac464ba91924fc043a531cdff028c73df1ad6c9431ea442964d"
+lungo_type *capdagFormal_installed_version_type(void);
+#define CAPDAGFORMAL_INSTALLED_VERSION_BUILT_FOR 0
+/* CapDAG.Registry.Held.InstalledVersion.builtFor; takes ownership of the fields. */
+lungo_value *capdagFormal_installed_version_built_for(lungo_value *manifest);
+/* Field manifest of CapDAG.Registry.Held.InstalledVersion.builtFor (borrowed). */
+const lungo_value *capdagFormal_installed_version_built_for_manifest(const lungo_value *v);
+#define CAPDAGFORMAL_INSTALLED_VERSION_UNREADABLE 1
+/* CapDAG.Registry.Held.InstalledVersion.unreadable; takes ownership of the fields. */
+lungo_value *capdagFormal_installed_version_unreadable(void);
+
+/* CapDAG.Registry.Held.TakenVersion */
+#define CAPDAGFORMAL_TAKEN_VERSION_FINGERPRINT "0caad42faacb882f5f21d80c62197e65ab2586e9e1c457dc08cc3e07c2f6d07f"
+lungo_type *capdagFormal_taken_version_type(void);
+#define CAPDAGFORMAL_TAKEN_VERSION_RUNS 0
+/* CapDAG.Registry.Held.TakenVersion.runs; takes ownership of the fields. */
+lungo_value *capdagFormal_taken_version_runs(lungo_value *at);
+/* Field at_ of CapDAG.Registry.Held.TakenVersion.runs (borrowed). */
+const lungo_value *capdagFormal_taken_version_runs_at(const lungo_value *v);
+#define CAPDAGFORMAL_TAKEN_VERSION_UNREADABLE 1
+/* CapDAG.Registry.Held.TakenVersion.unreadable; takes ownership of the fields. */
+lungo_value *capdagFormal_taken_version_unreadable(lungo_value *at);
+/* Field at_ of CapDAG.Registry.Held.TakenVersion.unreadable (borrowed). */
+const lungo_value *capdagFormal_taken_version_unreadable_at(const lungo_value *v);
+#define CAPDAGFORMAL_TAKEN_VERSION_OTHER_MANIFEST 2
+/* CapDAG.Registry.Held.TakenVersion.otherManifest; takes ownership of the fields. */
+lungo_value *capdagFormal_taken_version_other_manifest(lungo_value *at);
+/* Field at_ of CapDAG.Registry.Held.TakenVersion.otherManifest (borrowed). */
+const lungo_value *capdagFormal_taken_version_other_manifest_at(const lungo_value *v);
+#define CAPDAGFORMAL_TAKEN_VERSION_NOTHING 3
+/* CapDAG.Registry.Held.TakenVersion.nothing; takes ownership of the fields. */
+lungo_value *capdagFormal_taken_version_nothing(void);
+
 /* CapDAG.Registry.Install.Listed */
 #define CAPDAGFORMAL_LISTED_FINGERPRINT "a9d1504710310141186652fb4afa7ad50aee3e130a3309bff21f40f8b137981d"
 lungo_type *capdagFormal_listed_type(void);
@@ -1294,6 +1328,14 @@ int32_t capdagFormal_target_holds_file(const lungo_value *bookends, const lungo_
 /* CapDAG.Exec.withinComplete : TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_within_complete(const lungo_value *stated, const lungo_value *output, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Held.replacedVersions : List CapDAG.Registry.Held.InstalledVersion → Nat → List Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_replaced_versions(const lungo_value *versions, const lungo_value *pin, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Held.takeVersion : List CapDAG.Registry.Held.InstalledVersion → Nat → CapDAG.Registry.Held.TakenVersion */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_take_version(const lungo_value *versions, const lungo_value *pin, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Registry.Install.resolve : String → List CapDAG.Registry.Install.Listed → String → Nat → CapDAG.Registry.Install.Choice */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

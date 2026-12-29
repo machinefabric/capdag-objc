@@ -194,7 +194,7 @@ public func admission(_ cj: CartridgeJson, terms: AttachTerms) -> Result<Admissi
         if bundled {
             remedy = "The build that bundled it is inconsistent: its bundle holds a cartridge for another fabric manifest."
         } else if cj.registryURL != nil {
-            remedy = "Remove it and install it again from its registry."
+            remedy = "It needs an update from its registry."
         } else {
             remedy = "Rebuild it with MFR_FABRIC_MANIFEST_VERSION=\(ours) and install it again."
         }
@@ -257,13 +257,33 @@ func compareCartridgeVersions(_ a: String, _ b: String) -> ComparisonResult {
 
 /// The newest of a cartridge's installed version directories, by their
 /// names, in the order the registry gives versions: dotted numbers compared
-/// as numbers, so `1.174.0` is newer than `1.99.0`. Every host attaches this
-/// one and only this one, so what a roster shows for a cartridge is what a
-/// run uses. `nil` for no directories.
+/// as numbers, so `1.174.0` is newer than `1.99.0`. A host attaches this one
+/// of a dev cartridge's versions, whatever it was built for. `nil` for no
+/// directories.
 public func newestVersionDir(_ versionDirs: [String]) -> String? {
     versionDirs.max {
         compareCartridgeVersions(($0 as NSString).lastPathComponent, ($1 as NSString).lastPathComponent) == .orderedAscending
     }
+}
+
+/// The one of a registry cartridge's version directories in `folder` that a
+/// host reading fabric manifest `pin` shows, and runs when it is admitted: the
+/// newest built for that manifest, whatever lies beside it; else a version
+/// whose record cannot be read, which is refused and never looked past; else
+/// the newest, which needs an update for this host. Which one is the proved
+/// model's to say (`CapDAG.Registry.Held`). `nil` for no directories.
+public func heldVersionDir(_ versionDirs: [String], in folder: RegistryFolder, pin: UInt32) -> String? {
+    let dirs = versionDirs.sorted {
+        compareCartridgeVersions(($0 as NSString).lastPathComponent, ($1 as NSString).lastPathComponent) == .orderedDescending
+    }
+    let builtFor = dirs.map { dir -> UInt32? in
+        // What a bundled one is held to is for `admission` to say.
+        guard let record = try? CartridgeJson.readFromDir(dir, folder: folder), record.installedFrom != .bundle else {
+            return nil
+        }
+        return record.fabricManifestVersion
+    }
+    return InstalledVersionModel.taken(builtFor, pin: pin).map { dirs[$0] }
 }
 
 // MARK: - Probe
@@ -483,7 +503,13 @@ private func scanChannelRoot(
             }
         }
 
-        guard let versionDir = newestVersionDir(versionDirs) else {
+        let shown: String?
+        if case .success(let opened) = folder, case .chartered = opened {
+            shown = heldVersionDir(versionDirs, in: opened, pin: identity.fabricManifestVersion)
+        } else {
+            shown = newestVersionDir(versionDirs)
+        }
+        guard let versionDir = shown else {
             continue
         }
 

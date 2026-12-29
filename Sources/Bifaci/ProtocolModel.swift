@@ -554,3 +554,23 @@ enum ProtocolModel {
         }
     }
 }
+
+/// Which installed version of a registry cartridge a host takes, by the model's
+/// `CapDAG.Registry.Held`.
+enum InstalledVersionModel {
+    /// The place of the version a host reading fabric manifest `pin` takes among
+    /// versions given newest first, each by the manifest it was built for, nil
+    /// for one whose record cannot be read; nil when there is none.
+    static func taken(_ builtFor: [UInt32?], pin: UInt32) -> Int? {
+        let versions = builtFor.map { manifest -> CapDAGFormal.InstalledVersion in
+            guard let manifest else { return .unreadable }
+            return .builtFor(manifest: LungoNat(UInt64(manifest)))
+        }
+        switch decided({ try CapDAGFormal.takeVersion(versions, LungoNat(UInt64(pin))) }) {
+        case .runs(let at), .unreadable(let at), .otherManifest(let at):
+            return Int(count(at))
+        case .nothing:
+            return nil
+        }
+    }
+}
