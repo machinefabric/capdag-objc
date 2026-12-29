@@ -190,7 +190,7 @@ static BOOL CSWaysCloser(CSMediaUrn *a, CSMediaUrn *b) {
 
 - (NSUInteger)numberOf:(CSCapUrn *)urn {
     for (NSUInteger i = 0; i < _caps.count; i++) {
-        if ([_caps[i] isEquivalentTo:urn]) return i;
+        if ([_caps[i] isEquivalent:urn]) return i;
     }
     [_caps addObject:urn];
     return _caps.count - 1;
