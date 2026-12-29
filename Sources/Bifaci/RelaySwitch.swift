@@ -2807,7 +2807,10 @@ public final class RelaySwitch: @unchecked Sendable {
             if a.channel != b.channel { return a.channel < b.channel }
             if a.id != b.id { return a.id < b.id }
             if a.version != b.version { return a.version < b.version }
-            return a.sha256 < b.sha256
+            if a.sha256 != b.sha256 { return a.sha256 < b.sha256 }
+            // The attached record of an identity first: it serves, and is
+            // what a lookup by id finds.
+            return a.attachmentError == nil && b.attachmentError != nil
         }
 
         // Detect changes BEFORE storing, then publish to the watches only
@@ -2849,10 +2852,12 @@ public final class RelaySwitch: @unchecked Sendable {
     /// uses for `dedup_by`. `\u{1F}` (US — Unit Separator) is the
     /// natural ASCII delimiter for combining fixed-position fields
     /// and never appears in any of the field values (URLs, IDs,
-    /// version strings, SHA hex digests).
+    /// version strings, SHA hex digests). One host may refuse a copy of a
+    /// cartridge another host serves: whether it is refused is part of the
+    /// key, so both records stay and the refusal is said.
     private static func identityKey(_ cart: InstalledCartridgeRecord) -> String {
         let registry = cart.registryURL ?? ""
-        return "\(registry)\u{1F}\(cart.channel)\u{1F}\(cart.id)\u{1F}\(cart.version)\u{1F}\(cart.sha256)"
+        return "\(registry)\u{1F}\(cart.channel)\u{1F}\(cart.id)\u{1F}\(cart.version)\u{1F}\(cart.sha256)\u{1F}\(cart.attachmentError != nil)"
     }
 
     private func rebuildLimits() {

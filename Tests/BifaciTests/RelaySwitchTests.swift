@@ -1764,6 +1764,55 @@ final class CborRelaySwitchTests: XCTestCase {
         switch_.shutdown()
     }
 
+    // TEST7502: a cartridge one host serves and another host refuses, as a copy
+    // of it, stays in the inventory both ways: the attached record first, then the
+    // refused one with its reason.
+    func test7502_aRefusedCopyOfAServedCartridgeStaysInTheInventory() throws {
+        // The host that refuses it is there first.
+        let refusing1 = FileHandle.socketPair()
+        let refusing2 = FileHandle.socketPair()
+        let serving1 = FileHandle.socketPair()
+        let serving2 = FileHandle.socketPair()
+
+        DispatchQueue.global().async {
+            let writer = FrameWriter(handle: refusing1.write)
+            let manifest = try! JSONSerialization.data(withJSONObject: [
+                "installed_cartridges": [[
+                    "registry_url": NSNull(),
+                    "channel": "release",
+                    "id": "test-cartridge",
+                    "version": "0.0.0",
+                    "sha256": String(repeating: "0", count: 64),
+                    "cap_groups": [] as [Any],
+                    "attachment_error": [
+                        "kind": "duplicate",
+                        "message": "there are two of it",
+                        "detected_at_unix_seconds": 0,
+                    ] as [String: Any],
+                ] as [String: Any]]
+            ])
+            try! writer.write(Frame.relayNotify(manifest: manifest, limits: Limits()))
+        }
+        DispatchQueue.global().async {
+            let reader = FrameReader(handle: serving2.read)
+            let writer = FrameWriter(handle: serving1.write)
+            try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
+            try! self.handleIdentityVerification(reader: reader, writer: writer)
+        }
+
+        let switch_ = try RelaySwitch(sockets: [
+            SocketPair(id: "refuses", read: refusing1.read, write: refusing2.write),
+            SocketPair(id: "serves", read: serving1.read, write: serving2.write),
+        ], policy: HostPolicy(network: .full))
+
+        let inventory = switch_.installedCartridges()
+        XCTAssertEqual(inventory.count, 2, "the refusal is not hidden behind the served one")
+        XCTAssertNil(inventory.first?.attachmentError)
+        XCTAssertEqual(inventory.last?.attachmentError?.message, "there are two of it")
+
+        switch_.shutdown()
+    }
+
     // TEST1898: the routable-capability watch (subscribeCapabilities). A
     // subscriber must receive the CURRENT routable cap set on subscribe
     // even though it was rebuilt during construction — BEFORE any receiver

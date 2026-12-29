@@ -455,6 +455,36 @@ final class CartridgeHostInstalledRecordTests: XCTestCase {
         XCTAssertEqual(records[0].id, "rejectedcart")
     }
 
+    // TEST24992: a copy of a cartridge that discovery refused, as one in a
+    // folder of another name, does not keep the original from being attached,
+    // and keeps the reason discovery gave, a `duplicate` of its own too.
+    func test24992_aCopyDiscoveryRefusedLeavesTheOriginalAttached() throws {
+        let original = try makeManagedCartridgeAnchor(name: "pdfcart", version: "1.0.0")
+        defer { try? FileManager.default.removeItem(at: slugRoot(of: original)) }
+        let again = original.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("pdfcart-again")
+        try FileManager.default.createDirectory(at: again, withIntermediateDirectories: true)
+        let copy = again.appendingPathComponent("1.0.0")
+        try FileManager.default.copyItem(at: original, to: copy)
+
+        for kind in [CartridgeAttachmentErrorKind.misplaced, .duplicate] {
+            let host = CartridgeHost.withFullPolicy()
+            host.syncDiscoveryOutcomes([
+                .discovered(
+                    path: original.appendingPathComponent("pdfcart").path,
+                    cartridgeDir: original.path, capGroups: [], bundleSHA256: nil),
+                .failed(
+                    path: copy.appendingPathComponent("pdfcart").path,
+                    cartridgeDir: copy.path, kind: kind, message: "a copy of it"),
+            ])
+            let records = host.installedCartridgeRecordsForTest()
+            XCTAssertEqual(records.count, 2)
+            XCTAssertEqual(records.filter { $0.attachmentError == nil }.count, 1, "the original is attached")
+            XCTAssertEqual(records.compactMap(\.attachmentError).map(\.message), ["a copy of it"])
+            XCTAssertEqual(records.compactMap(\.attachmentError).map(\.kind), [kind])
+        }
+    }
+
     // TEST1952: the record builder takes the directory hash from its caller
     // instead of hashing on every call — `rebuildCapabilities` runs on every
     // RelayNotify republish, under the host lock, on the host loop, and

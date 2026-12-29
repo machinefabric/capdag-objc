@@ -965,6 +965,12 @@ private class ManagedCartridge {
     /// `installedCartridgeRecord()` into RelayNotify.
     var attachmentError: CartridgeAttachmentError?
 
+    /// Whether discovery refused this install, for its `attachmentError`. It is
+    /// in the inventory only: never started, and no twin of an install the
+    /// host can attach. (the reference keeps these apart, as static inventory
+    /// records)
+    var refusedByDiscovery = false
+
     /// The install directory's content hash, computed ONCE per process
     /// lifetime (cleared on spawn so a re-spawn re-reads the install it is
     /// actually launching — the reference host hashes once at registration).
@@ -1642,7 +1648,8 @@ public final class CartridgeHost: @unchecked Sendable {
     /// error `duplicate`, naming the identity and where each is, and none of
     /// their caps is advertised. One that is running drains its calls and is
     /// shut down, as a retired cartridge is. A cartridge whose twin has gone
-    /// is attached again. Run after every change to the cartridges. Caller
+    /// is attached again. An install discovery refused keeps its own error and
+    /// is nobody's twin. Run after every change to the cartridges. Caller
     /// must hold `stateLock`. (matches Rust `refuse_duplicates`)
     private func refuseDuplicatesLocked() {
         struct Identity: Hashable {
@@ -1653,7 +1660,8 @@ public final class CartridgeHost: @unchecked Sendable {
             let sha256: String
         }
         let identities: [Identity?] = cartridges.map { cartridge in
-            guard !cartridge.isRemoved, let record = cartridge.installedCartridgeRecord() else { return nil }
+            guard !cartridge.isRemoved, !cartridge.refusedByDiscovery,
+                  let record = cartridge.installedCartridgeRecord() else { return nil }
             return Identity(
                 registryURL: record.registryURL, channel: record.channel,
                 id: record.id, version: record.version, sha256: record.sha256
@@ -1871,6 +1879,7 @@ public final class CartridgeHost: @unchecked Sendable {
             if cartridge.path.isEmpty {
                 continue
             }
+            cartridge.refusedByDiscovery = false
             if let outcomeIdx = outcomeByPath[cartridge.path] {
                 matchedOutcomeIndices.insert(outcomeIdx)
                 // A roster that flaps — retire, then restore the same path
@@ -1917,6 +1926,7 @@ public final class CartridgeHost: @unchecked Sendable {
                     // keep the safe sentinel.
                     cartridge.capGroups = []
                     cartridge.bundleSHA256 = nil
+                    cartridge.refusedByDiscovery = true
                     cartridge.recordAttachmentError(kind: kind, message: message)
                     cartridge.lifecycle = .discovered
                 }
@@ -1967,6 +1977,7 @@ public final class CartridgeHost: @unchecked Sendable {
                 let cartridge = ManagedCartridge(
                     path: path, cartridgeDir: dir, capGroups: [], bundleSHA256: nil
                 )
+                cartridge.refusedByDiscovery = true
                 cartridge.recordAttachmentError(kind: kind, message: message)
                 cartridges.append(cartridge)
             }
