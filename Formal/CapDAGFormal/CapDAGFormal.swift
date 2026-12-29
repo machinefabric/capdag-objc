@@ -1679,6 +1679,175 @@ extension StepUse {
     }
 }
 
+/// Lean's CapDAG.Offer.Way.
+public struct Way {
+    public let steps: [LungoNat]
+    public let kinds: [LungoNat]
+    public let hosted: Bool
+    public let closest: Bool
+    public let merges: Bool
+    public let joins: [LungoNat]
+    public let whole: Bool
+    public let keeps: Bool
+    public let passes: Bool
+    public let oneEnd: Bool
+
+    public init(steps: [LungoNat], kinds: [LungoNat], hosted: Bool, closest: Bool, merges: Bool, joins: [LungoNat], whole: Bool, keeps: Bool, passes: Bool, oneEnd: Bool) {
+        self.steps = steps
+        self.kinds = kinds
+        self.hosted = hosted
+        self.closest = closest
+        self.merges = merges
+        self.joins = joins
+        self.whole = whole
+        self.keeps = keeps
+        self.passes = passes
+        self.oneEnd = oneEnd
+    }
+}
+
+extension Way: Equatable {}
+
+extension Way {
+    /// The layout fingerprint of Lean's CapDAG.Offer.Way.
+    public static var lungoFingerprint: String { "ca0cc703427d860ab59d58a51b478415ce4d31482f9e3314c2f39c7e2f4395bf" }
+
+    /// Describes CapDAG.Offer.Way for polymorphic functions.
+    public static var lungoType: LungoType<Way> {
+        LungoType<Way>(
+            expr: Lungo.inductiveExpr(40),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.list(Lungo.nat).encode(&w, v.steps)
+                try Lungo.list(Lungo.nat).encode(&w, v.kinds)
+                try Lungo.bool.encode(&w, v.hosted)
+                try Lungo.bool.encode(&w, v.closest)
+                try Lungo.bool.encode(&w, v.merges)
+                try Lungo.list(Lungo.nat).encode(&w, v.joins)
+                try Lungo.bool.encode(&w, v.whole)
+                try Lungo.bool.encode(&w, v.keeps)
+                try Lungo.bool.encode(&w, v.passes)
+                try Lungo.bool.encode(&w, v.oneEnd)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Offer.Way") }
+                return Way(steps: try Lungo.list(Lungo.nat).decode(&r), kinds: try Lungo.list(Lungo.nat).decode(&r), hosted: try Lungo.bool.decode(&r), closest: try Lungo.bool.decode(&r), merges: try Lungo.bool.decode(&r), joins: try Lungo.list(Lungo.nat).decode(&r), whole: try Lungo.bool.decode(&r), keeps: try Lungo.bool.decode(&r), passes: try Lungo.bool.decode(&r), oneEnd: try Lungo.bool.decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Offer.Ways.
+public struct Ways {
+    public let first: [LungoNat]
+    public let more: [LungoNat]
+    public let leftOut: [LungoNat]
+    public let taken: LungoNat?
+
+    public init(first: [LungoNat], more: [LungoNat], leftOut: [LungoNat], taken: LungoNat?) {
+        self.first = first
+        self.more = more
+        self.leftOut = leftOut
+        self.taken = taken
+    }
+}
+
+extension Ways: Equatable {}
+
+extension Ways {
+    /// The layout fingerprint of Lean's CapDAG.Offer.Ways.
+    public static var lungoFingerprint: String { "0eeba1fc57d740ce5fae2f8b083746bcfe57b6d39912dd98c7088237d0470ed0" }
+
+    /// Describes CapDAG.Offer.Ways for polymorphic functions.
+    public static var lungoType: LungoType<Ways> {
+        LungoType<Ways>(
+            expr: Lungo.inductiveExpr(41),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.list(Lungo.nat).encode(&w, v.first)
+                try Lungo.list(Lungo.nat).encode(&w, v.more)
+                try Lungo.list(Lungo.nat).encode(&w, v.leftOut)
+                try Lungo.option(Lungo.nat).encode(&w, v.taken)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Offer.Ways") }
+                return Ways(first: try Lungo.list(Lungo.nat).decode(&r), more: try Lungo.list(Lungo.nat).decode(&r), leftOut: try Lungo.list(Lungo.nat).decode(&r), taken: try Lungo.option(Lungo.nat).decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Offer.Strand.
+public struct Strand {
+    public let steps: [Step]
+    public let ends: [LungoNat]
+
+    public init(steps: [Step], ends: [LungoNat]) {
+        self.steps = steps
+        self.ends = ends
+    }
+}
+
+extension Strand: Equatable {}
+
+extension Strand {
+    /// The layout fingerprint of Lean's CapDAG.Offer.Strand.
+    public static var lungoFingerprint: String { "0596f6dab56a71ca98ca649ed5b737cd398da6fc23018363c9cf143c6a79478b" }
+
+    /// Describes CapDAG.Offer.Strand for polymorphic functions.
+    public static var lungoType: LungoType<Strand> {
+        LungoType<Strand>(
+            expr: Lungo.inductiveExpr(42),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.list(Step.lungoType).encode(&w, v.steps)
+                try Lungo.list(Lungo.nat).encode(&w, v.ends)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Offer.Strand") }
+                return Strand(steps: try Lungo.list(Step.lungoType).decode(&r), ends: try Lungo.list(Lungo.nat).decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Offer.Stands.
+public struct Stands {
+    public let each: Bool
+    public let parts: LungoNat
+    public let joined: Bool
+
+    public init(each: Bool, parts: LungoNat, joined: Bool) {
+        self.each = each
+        self.parts = parts
+        self.joined = joined
+    }
+}
+
+extension Stands: Equatable {}
+
+extension Stands {
+    /// The layout fingerprint of Lean's CapDAG.Offer.Stands.
+    public static var lungoFingerprint: String { "0da5c328d50e679e97930b32c3013fbf1d74654631b5ea967c997bfa20a29fcc" }
+
+    /// Describes CapDAG.Offer.Stands for polymorphic functions.
+    public static var lungoType: LungoType<Stands> {
+        LungoType<Stands>(
+            expr: Lungo.inductiveExpr(43),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.bool.encode(&w, v.each)
+                try Lungo.nat.encode(&w, v.parts)
+                try Lungo.bool.encode(&w, v.joined)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Offer.Stands") }
+                return Stands(each: try Lungo.bool.decode(&r), parts: try Lungo.nat.decode(&r), joined: try Lungo.bool.decode(&r))
+            })
+    }
+}
+
 /// Lean's CapDAG.Registry.Held.InstalledVersion.
 public enum InstalledVersion {
     /// Lean's CapDAG.Registry.Held.InstalledVersion.builtFor.
@@ -1696,7 +1865,7 @@ extension InstalledVersion {
     /// Describes CapDAG.Registry.Held.InstalledVersion for polymorphic functions.
     public static var lungoType: LungoType<InstalledVersion> {
         LungoType<InstalledVersion>(
-            expr: Lungo.inductiveExpr(40),
+            expr: Lungo.inductiveExpr(44),
             encode: { w, v in
                 switch v {
                 case .builtFor(let manifest):
@@ -1737,7 +1906,7 @@ extension TakenVersion {
     /// Describes CapDAG.Registry.Held.TakenVersion for polymorphic functions.
     public static var lungoType: LungoType<TakenVersion> {
         LungoType<TakenVersion>(
-            expr: Lungo.inductiveExpr(41),
+            expr: Lungo.inductiveExpr(45),
             encode: { w, v in
                 switch v {
                 case .runs(let at):
@@ -1785,7 +1954,7 @@ extension Listed {
     /// Describes CapDAG.Registry.Install.Listed for polymorphic functions.
     public static var lungoType: LungoType<Listed> {
         LungoType<Listed>(
-            expr: Lungo.inductiveExpr(42),
+            expr: Lungo.inductiveExpr(46),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.version)
@@ -1820,7 +1989,7 @@ extension Choice {
     /// Describes CapDAG.Registry.Install.Choice for polymorphic functions.
     public static var lungoType: LungoType<Choice> {
         LungoType<Choice>(
-            expr: Lungo.inductiveExpr(43),
+            expr: Lungo.inductiveExpr(47),
             encode: { w, v in
                 switch v {
                 case .current(let version):
@@ -1869,7 +2038,7 @@ extension Source {
     /// Describes CapDAG.Registry.Serve.Source for polymorphic functions.
     public static var lungoType: LungoType<Source> {
         LungoType<Source>(
-            expr: Lungo.inductiveExpr(44),
+            expr: Lungo.inductiveExpr(48),
             encode: { w, v in
                 switch v {
                 case .dev:
@@ -1915,7 +2084,7 @@ extension RunPhase {
     /// Describes CapDAG.Run.Control.RunPhase for polymorphic functions.
     public static var lungoType: LungoType<RunPhase> {
         LungoType<RunPhase>(
-            expr: Lungo.inductiveExpr(45),
+            expr: Lungo.inductiveExpr(49),
             encode: { w, v in
                 switch v {
                 case .running:
@@ -1963,7 +2132,7 @@ extension RunOutcome {
     /// Describes CapDAG.Run.Control.RunOutcome for polymorphic functions.
     public static var lungoType: LungoType<RunOutcome> {
         LungoType<RunOutcome>(
-            expr: Lungo.inductiveExpr(46),
+            expr: Lungo.inductiveExpr(50),
             encode: { w, v in
                 switch v {
                 case .completed:
@@ -2014,7 +2183,7 @@ extension RunAsk {
     /// Describes CapDAG.Run.Control.RunAsk for polymorphic functions.
     public static var lungoType: LungoType<RunAsk> {
         LungoType<RunAsk>(
-            expr: Lungo.inductiveExpr(47),
+            expr: Lungo.inductiveExpr(51),
             encode: { w, v in
                 switch v {
                 case .interrupt:
@@ -2062,7 +2231,7 @@ extension RunNext {
     /// Describes CapDAG.Run.Control.RunNext for polymorphic functions.
     public static var lungoType: LungoType<RunNext> {
         LungoType<RunNext>(
-            expr: Lungo.inductiveExpr(48),
+            expr: Lungo.inductiveExpr(52),
             encode: { w, v in
                 w.u32(0)
                 try RunPhase.lungoType.encode(&w, v.phase)
@@ -2105,7 +2274,7 @@ extension StepState {
     /// Describes CapDAG.Run.Step.StepState for polymorphic functions.
     public static var lungoType: LungoType<StepState> {
         LungoType<StepState>(
-            expr: Lungo.inductiveExpr(49),
+            expr: Lungo.inductiveExpr(53),
             encode: { w, v in
                 switch v {
                 case .waiting:
@@ -2165,7 +2334,7 @@ extension StepReport {
     /// Describes CapDAG.Run.Step.StepReport for polymorphic functions.
     public static var lungoType: LungoType<StepReport> {
         LungoType<StepReport>(
-            expr: Lungo.inductiveExpr(50),
+            expr: Lungo.inductiveExpr(54),
             encode: { w, v in
                 switch v {
                 case .progress(let complete):
@@ -2213,7 +2382,7 @@ extension Constraint {
     /// Describes TaggedUrn.Constraint for polymorphic functions.
     public static var lungoType: LungoType<Constraint> {
         LungoType<Constraint>(
-            expr: Lungo.inductiveExpr(51),
+            expr: Lungo.inductiveExpr(55),
             encode: { w, v in
                 switch v {
                 case .missing:
@@ -2256,7 +2425,7 @@ extension Pool {
     /// Describes CapDAG.Bifaci.Pools.Pool for polymorphic functions.
     public static var lungoType: LungoType<Pool> {
         LungoType<Pool>(
-            expr: Lungo.inductiveExpr(52),
+            expr: Lungo.inductiveExpr(56),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.name)
@@ -2290,7 +2459,7 @@ extension Rules {
     /// Describes CapDAG.Detect.Rules for polymorphic functions.
     public static var lungoType: LungoType<Rules> {
         LungoType<Rules>(
-            expr: Lungo.inductiveExpr(53),
+            expr: Lungo.inductiveExpr(57),
             encode: { w, v in
                 switch v {
                 case .unruled:
@@ -2331,7 +2500,7 @@ extension WfAsk {
     /// Describes CapDAG.Exec.WfAsk for polymorphic functions.
     public static var lungoType: LungoType<WfAsk> {
         LungoType<WfAsk>(
-            expr: Lungo.inductiveExpr(54),
+            expr: Lungo.inductiveExpr(58),
             encode: { w, v in
                 switch v {
                 case .unknown:
@@ -2359,6 +2528,52 @@ extension WfAsk {
     }
 }
 
+/// Lean's CapDAG.Offer.Step.
+public struct Step {
+    public let cap: LungoNat
+    public let kind: LungoNat
+    public let passes: Bool
+    public let sameType: Bool
+    public let takes: [Taken]
+    public let gives: [Given]
+
+    public init(cap: LungoNat, kind: LungoNat, passes: Bool, sameType: Bool, takes: [Taken], gives: [Given]) {
+        self.cap = cap
+        self.kind = kind
+        self.passes = passes
+        self.sameType = sameType
+        self.takes = takes
+        self.gives = gives
+    }
+}
+
+extension Step: Equatable {}
+
+extension Step {
+    /// The layout fingerprint of Lean's CapDAG.Offer.Step.
+    public static var lungoFingerprint: String { "920ac00d1e7d9614ba930e74d1353a97747f22e36950a2d6b2a9310a73b94f45" }
+
+    /// Describes CapDAG.Offer.Step for polymorphic functions.
+    public static var lungoType: LungoType<Step> {
+        LungoType<Step>(
+            expr: Lungo.inductiveExpr(59),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.nat.encode(&w, v.cap)
+                try Lungo.nat.encode(&w, v.kind)
+                try Lungo.bool.encode(&w, v.passes)
+                try Lungo.bool.encode(&w, v.sameType)
+                try Lungo.list(Taken.lungoType).encode(&w, v.takes)
+                try Lungo.list(Given.lungoType).encode(&w, v.gives)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Offer.Step") }
+                return Step(cap: try Lungo.nat.decode(&r), kind: try Lungo.nat.decode(&r), passes: try Lungo.bool.decode(&r), sameType: try Lungo.bool.decode(&r), takes: try Lungo.list(Taken.lungoType).decode(&r), gives: try Lungo.list(Given.lungoType).decode(&r))
+            })
+    }
+}
+
 /// Lean's CapDAG.Registry.Install.Build.
 public struct Build {
     public let platform: String
@@ -2381,7 +2596,7 @@ extension Build {
     /// Describes CapDAG.Registry.Install.Build for polymorphic functions.
     public static var lungoType: LungoType<Build> {
         LungoType<Build>(
-            expr: Lungo.inductiveExpr(55),
+            expr: Lungo.inductiveExpr(60),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.platform)
@@ -2419,7 +2634,7 @@ extension RunAct {
     /// Describes CapDAG.Run.Control.RunAct for polymorphic functions.
     public static var lungoType: LungoType<RunAct> {
         LungoType<RunAct>(
-            expr: Lungo.inductiveExpr(56),
+            expr: Lungo.inductiveExpr(61),
             encode: { w, v in
                 switch v {
                 case .none:
@@ -2464,7 +2679,7 @@ extension Values {
     /// Describes TaggedUrn.Values for polymorphic functions.
     public static var lungoType: LungoType<Values> {
         LungoType<Values>(
-            expr: Lungo.inductiveExpr(57),
+            expr: Lungo.inductiveExpr(62),
             encode: { w, v in
                 switch v {
                 case .oneOf(let vs):
@@ -2481,6 +2696,77 @@ extension Values {
                 case 1: return .noneOf(vs: try Lungo.list(Lungo.string).decode(&r))
                 case let c: throw LungoMalformed("constructor index \(c) of TaggedUrn.Values")
                 }
+            })
+    }
+}
+
+/// Lean's CapDAG.Offer.Taken.
+public struct Taken {
+    public let node: LungoNat
+    public let several: Bool
+    public let inside: Bool
+
+    public init(node: LungoNat, several: Bool, inside: Bool) {
+        self.node = node
+        self.several = several
+        self.inside = inside
+    }
+}
+
+extension Taken: Equatable {}
+
+extension Taken {
+    /// The layout fingerprint of Lean's CapDAG.Offer.Taken.
+    public static var lungoFingerprint: String { "6ebc1654ec79f17148895545c01c556e5eedaecac8cda1fc76a40f132eef7a63" }
+
+    /// Describes CapDAG.Offer.Taken for polymorphic functions.
+    public static var lungoType: LungoType<Taken> {
+        LungoType<Taken>(
+            expr: Lungo.inductiveExpr(63),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.nat.encode(&w, v.node)
+                try Lungo.bool.encode(&w, v.several)
+                try Lungo.bool.encode(&w, v.inside)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Offer.Taken") }
+                return Taken(node: try Lungo.nat.decode(&r), several: try Lungo.bool.decode(&r), inside: try Lungo.bool.decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Offer.Given.
+public struct Given {
+    public let node: LungoNat
+    public let several: Bool
+
+    public init(node: LungoNat, several: Bool) {
+        self.node = node
+        self.several = several
+    }
+}
+
+extension Given: Equatable {}
+
+extension Given {
+    /// The layout fingerprint of Lean's CapDAG.Offer.Given.
+    public static var lungoFingerprint: String { "6d5bf0433e119a7a4951d23b4d48f774d8330eccfd20dcf21864eea7af28abee" }
+
+    /// Describes CapDAG.Offer.Given for polymorphic functions.
+    public static var lungoType: LungoType<Given> {
+        LungoType<Given>(
+            expr: Lungo.inductiveExpr(64),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.nat.encode(&w, v.node)
+                try Lungo.bool.encode(&w, v.several)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Offer.Given") }
+                return Given(node: try Lungo.nat.decode(&r), several: try Lungo.bool.decode(&r))
             })
     }
 }
@@ -3356,6 +3642,17 @@ public func rankingKey(_ candidate: WfCap, _ request: WfCap) throws -> (LungoNat
         returns: .value(Lungo.pair(Lungo.nat, Lungo.nat)))
 }
 
+/// Lean's CapDAG.Exec.readsCloser : List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → Bool
+public func readsCloser(_ a: [TaggedUrnFormal.Wf], _ b: [TaggedUrnFormal.Wf]) throws -> Bool {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dExec_dreadsCloser), typeArgs: [],
+        args: { w in
+            try Lungo.list(LungoExternWf.lungoType).encode(&w, a)
+            try Lungo.list(LungoExternWf.lungoType).encode(&w, b)
+        },
+        returns: .value(Lungo.bool))
+}
+
 /// Lean's CapDAG.Exec.routeAnswer : Bool → TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Option (CapDAG.Exec.WfCap × TaggedUrn.Exec.Wf) → Option TaggedUrn.Exec.Wf
 public func routeAnswer(_ holdsFile: Bool, _ target: TaggedUrnFormal.Wf, _ given: TaggedUrnFormal.Wf, _ last: (WfCap, TaggedUrnFormal.Wf)?) throws -> TaggedUrnFormal.Wf? {
     return try program.invoke(
@@ -3503,6 +3800,62 @@ public func withinComplete(_ stated: TaggedUrnFormal.Wf, _ output: TaggedUrnForm
             try LungoExternWf.lungoType.encode(&w, output)
         },
         returns: .value(Lungo.bool))
+}
+
+/// Lean's CapDAG.Offer.arrange : Bool → List CapDAG.Offer.Way → CapDAG.Offer.Ways
+public func arrange(_ one: Bool, _ ways: [Way]) throws -> Ways {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dOffer_darrange), typeArgs: [],
+        args: { w in
+            try Lungo.bool.encode(&w, one)
+            try Lungo.list(Way.lungoType).encode(&w, ways)
+        },
+        returns: .value(Ways.lungoType))
+}
+
+/// Lean's CapDAG.Offer.describe : Bool → Bool → Bool → List CapDAG.Offer.Strand → CapDAG.Offer.Way
+public func describe(_ many: Bool, _ hosted: Bool, _ closest: Bool, _ strands: [Strand]) throws -> Way {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dOffer_ddescribe), typeArgs: [],
+        args: { w in
+            try Lungo.bool.encode(&w, many)
+            try Lungo.bool.encode(&w, hosted)
+            try Lungo.bool.encode(&w, closest)
+            try Lungo.list(Strand.lungoType).encode(&w, strands)
+        },
+        returns: .value(Way.lungoType))
+}
+
+/// Lean's CapDAG.Offer.results : Bool → List CapDAG.Offer.Strand → List CapDAG.Offer.Stands
+public func results(_ many: Bool, _ strands: [Strand]) throws -> [Stands] {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dOffer_dresults), typeArgs: [],
+        args: { w in
+            try Lungo.bool.encode(&w, many)
+            try Lungo.list(Strand.lungoType).encode(&w, strands)
+        },
+        returns: .value(Lungo.list(Stands.lungoType)))
+}
+
+/// Lean's CapDAG.Offer.sharedEnd : List CapDAG.Offer.Way → Option Nat
+public func sharedEnd(_ a: [Way]) throws -> LungoNat? {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dOffer_dsharedEnd), typeArgs: [],
+        args: { w in
+            try Lungo.list(Way.lungoType).encode(&w, a)
+        },
+        returns: .value(Lungo.option(Lungo.nat)))
+}
+
+/// Lean's CapDAG.Offer.worded : Option Nat → List Nat → List Nat
+public func worded(_ shared: LungoNat?, _ steps: [LungoNat]) throws -> [LungoNat] {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dOffer_dworded), typeArgs: [],
+        args: { w in
+            try Lungo.option(Lungo.nat).encode(&w, shared)
+            try Lungo.list(Lungo.nat).encode(&w, steps)
+        },
+        returns: .value(Lungo.list(Lungo.nat)))
 }
 
 /// Lean's CapDAG.Registry.Held.replacedVersions : List CapDAG.Registry.Held.InstalledVersion → Nat → List Nat
@@ -8844,11 +9197,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 1203,
+          "line": 1228,
           "column": 1
         },
         "end": {
-          "line": 1218,
+          "line": 1243,
           "column": 54
         }
       }
@@ -9232,6 +9585,72 @@ public let assuranceJSON = #"""
         "end": {
           "line": 649,
           "column": 90
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Exec.readsCloser_iff",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Exec.readsCloser"
+      ],
+      "specifications": [],
+      "statement": "∀ (a b : List TaggedUrn.Exec.Wf),\n  CapDAG.Exec.readsCloser a b = true ↔\n    a.length = b.length ∧\n      (∀ (x : TaggedUrn.Exec.Wf), x ∈ a → ∃ y, y ∈ b ∧ TaggedUrn.refines x.urn y.urn) ∧\n        ∃ x, x ∈ a ∧ ∀ (y : TaggedUrn.Exec.Wf), y ∈ b → TaggedUrn.Exec.equivalent x y = false",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "3a9e69fde66665e2d42be8fe9f81a30d379f3d849c7dd43a876ecbe89c7d22f0",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Exec.lean",
+        "start": {
+          "line": 1205,
+          "column": 1
+        },
+        "end": {
+          "line": 1210,
+          "column": 85
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Exec.readsCloser_irrefl",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Exec.readsCloser"
+      ],
+      "specifications": [],
+      "statement": "∀ (a : List TaggedUrn.Exec.Wf), CapDAG.Exec.readsCloser a a = false",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "88ff68a5943ed77c4ed16de08ea6a3fbfaaf20adccef3fe10b5c6b2e313ed03b",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Exec.lean",
+        "start": {
+          "line": 1212,
+          "column": 1
+        },
+        "end": {
+          "line": 1221,
+          "column": 49
         }
       }
     },
@@ -9856,6 +10275,452 @@ public let assuranceJSON = #"""
         "end": {
           "line": 222,
           "column": 42
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange_first_beside_whole",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.arrange"
+      ],
+      "specifications": [],
+      "statement": "∀ (one : Bool) (ways : List CapDAG.Offer.Way) (i : Nat),\n  i ∈ (CapDAG.Offer.arrange one ways).first →\n    (∃ j,\n        j ∈ (CapDAG.Offer.arrange one ways).first ∧\n          ∀ (w : CapDAG.Offer.Way), (j, w) ∈ CapDAG.Offer.numbered 0 ways → w.whole = true) →\n      ∃ v, (i, v) ∈ CapDAG.Offer.numbered 0 ways ∧ (v.whole = true ∨ v.steps.length = 1)",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "7e8a70bf59a115052544c42af6b7db0e2668e49c5da33bea8797fcff71c63262",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 141,
+          "column": 1
+        },
+        "end": {
+          "line": 155,
+          "column": 57
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange_first_ne_nil",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.arrange"
+      ],
+      "specifications": [],
+      "statement": "∀ (one : Bool) (ways : List CapDAG.Offer.Way),\n  List.filter (fun x => x.snd.hosted) (CapDAG.Offer.numbered 0 ways) ≠ [] → (CapDAG.Offer.arrange one ways).first ≠ []",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "d8a26e159c38d0fc82e68e18b98f3ae43cbe4e697594b78fe706dea0b2009880",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 115,
+          "column": 1
+        },
+        "end": {
+          "line": 120,
+          "column": 24
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange_first_passes",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.arrange"
+      ],
+      "specifications": [],
+      "statement": "∀ (one : Bool) (ways : List CapDAG.Offer.Way) (i : Nat),\n  i ∈ (CapDAG.Offer.arrange one ways).first →\n    ∃ w,\n      (i, w) ∈ CapDAG.Offer.numbered 0 ways ∧\n        (w.passes = true →\n          ∀ (j : Nat) (u : CapDAG.Offer.Way), (j, u) ∈ CapDAG.Offer.numbered 0 ways → u.hosted = true → u.passes = true)",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "cd9143b40f184545b889d5af0840b00abddac49861ceffe2028b81cacad2b219",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 192,
+          "column": 1
+        },
+        "end": {
+          "line": 209,
+          "column": 114
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange_first_same_work",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.arrange"
+      ],
+      "specifications": [],
+      "statement": "∀ (one : Bool) (ways : List CapDAG.Offer.Way) (i j : Nat),\n  i ∈ (CapDAG.Offer.arrange one ways).first →\n    j ∈ (CapDAG.Offer.arrange one ways).first →\n      ∃ v w, (i, v) ∈ CapDAG.Offer.numbered 0 ways ∧ (j, w) ∈ CapDAG.Offer.numbered 0 ways ∧ v.work = w.work",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "7698ddd09b7489ab173f301360cbad8108947fafd96a701fa429aad965b4533a",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 130,
+          "column": 1
+        },
+        "end": {
+          "line": 139,
+          "column": 64
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange_more_not_first",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.arrange"
+      ],
+      "specifications": [],
+      "statement": "∀ (one : Bool) (ways : List CapDAG.Offer.Way) (i : Nat),\n  i ∈ (CapDAG.Offer.arrange one ways).more → ¬i ∈ (CapDAG.Offer.arrange one ways).first",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "e8a221b72cebf0dce0964e6aa335e75985fa6f8c6522ef5f536cc8617e58bda2",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 184,
+          "column": 1
+        },
+        "end": {
+          "line": 190,
+          "column": 61
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange_more_passes_last",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.arrange"
+      ],
+      "specifications": [],
+      "statement": "∀ (one : Bool) (ways : List CapDAG.Offer.Way),\n  ∃ making passing,\n    (CapDAG.Offer.arrange one ways).more = making ++ passing ∧\n      (∀ (i : Nat), i ∈ making → ∃ w, (i, w) ∈ CapDAG.Offer.numbered 0 ways ∧ w.passes = false) ∧\n        ∀ (i : Nat), i ∈ passing → ∃ w, (i, w) ∈ CapDAG.Offer.numbered 0 ways ∧ w.passes = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "cda524672dbd26ccda65b76b2d966a11ae20ebfc59cf94423cb6fefb80711353",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 211,
+          "column": 1
+        },
+        "end": {
+          "line": 221,
+          "column": 87
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange_offered_iff",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.arrange"
+      ],
+      "specifications": [],
+      "statement": "∀ (one : Bool) (ways : List CapDAG.Offer.Way) (i : Nat),\n  i ∈ (CapDAG.Offer.arrange one ways).first ∨ i ∈ (CapDAG.Offer.arrange one ways).more ↔\n    ∃ w, (i, w) ∈ CapDAG.Offer.numbered 0 ways ∧ w.hosted = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "76be06adaca9f7073086f3bc57d99dce5400c6817a339e627a7c3bdb506fcfef",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 166,
+          "column": 1
+        },
+        "end": {
+          "line": 182,
+          "column": 101
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange_taken",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.arrange"
+      ],
+      "specifications": [],
+      "statement": "∀ (one : Bool) (ways : List CapDAG.Offer.Way) (i : Nat),\n  (CapDAG.Offer.arrange one ways).taken = some i →\n    ∃ w, List.filter (fun x => x.snd.hosted) (CapDAG.Offer.numbered 0 ways) = [(i, w)] ∧ w.passes = false",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "f7fcbb6a2120a561cecbd0546f1d2464936c4c62eeaed1e0f219061514b02e26",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 223,
+          "column": 1
+        },
+        "end": {
+          "line": 238,
+          "column": 14
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.describe_steps",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.describe"
+      ],
+      "specifications": [],
+      "statement": "∀ (many hosted closest : Bool) (strands : List CapDAG.Offer.Strand),\n  (CapDAG.Offer.describe many hosted closest strands).steps =\n      List.flatMap (fun s => List.map CapDAG.Offer.Step.cap s.steps) strands ∧\n    ∀ (c : Nat),\n      c ∈ (CapDAG.Offer.describe many hosted closest strands).joins →\n        c ∈ (CapDAG.Offer.describe many hosted closest strands).steps",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "a625272f934e597396e843dd639f44d596b580f5e6337e5c380a7cdd67b47ef7",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Flow.lean",
+        "start": {
+          "line": 48,
+          "column": 1
+        },
+        "end": {
+          "line": 59,
+          "column": 12
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.describe_whole",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.describe"
+      ],
+      "specifications": [],
+      "statement": "∀ (many hosted closest : Bool) (strands : List CapDAG.Offer.Strand),\n  (CapDAG.Offer.describe many hosted closest strands).whole = true ↔\n    ∀ (s : CapDAG.Offer.Stands), s ∈ CapDAG.Offer.results many strands → s.joined = true ∧ s.each = true ∧ s.parts = 0",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "77b96da88e1986ac8a7945b0203b96e1a3eb672846f8f8bd4ac5229501339f7c",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Flow.lean",
+        "start": {
+          "line": 61,
+          "column": 1
+        },
+        "end": {
+          "line": 67,
+          "column": 63
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.results_given",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.results"
+      ],
+      "specifications": [],
+      "statement": "∀ (many : Bool) (ends : List Nat),\n  CapDAG.Offer.results many [{ steps := [], ends := ends }] = List.map (fun x => CapDAG.Offer.Stands.given) ends",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "7d8a470258ff9cdcf437206caefec021f31fe4cad7a73a8564997e2625ad4e76",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Flow.lean",
+        "start": {
+          "line": 75,
+          "column": 1
+        },
+        "end": {
+          "line": 79,
+          "column": 56
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.results_length",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.results"
+      ],
+      "specifications": [],
+      "statement": "∀ (many : Bool) (strands : List CapDAG.Offer.Strand),\n  (CapDAG.Offer.results many strands).length = (List.map (fun s => s.ends.length) strands).sum",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "11c7e9e7f391eba83381080b985679bd4392eb6515b7645c2efd5a222378cd15",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Flow.lean",
+        "start": {
+          "line": 69,
+          "column": 1
+        },
+        "end": {
+          "line": 73,
+          "column": 54
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.sharedEnd_ends",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.sharedEnd"
+      ],
+      "specifications": [],
+      "statement": "∀ {ways : List CapDAG.Offer.Way} {e : Nat},\n  CapDAG.Offer.sharedEnd ways = some e →\n    ∀ (w : CapDAG.Offer.Way), w ∈ ways → w.oneEnd = true ∧ 1 < w.steps.length ∧ w.steps.getLast? = some e",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "35889b4f399c81c74176dfa919c73c8482c905d931742f33467fd6e684838749",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 240,
+          "column": 1
+        },
+        "end": {
+          "line": 256,
+          "column": 18
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.worded_ne_nil",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Offer.worded"
+      ],
+      "specifications": [],
+      "statement": "∀ (shared : Option Nat) {steps : List Nat}, steps ≠ [] → CapDAG.Offer.worded shared steps ≠ []",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "7ea431f719e878c4ad855a817c52f572a9f6295878006f4c98035ce86cd8ce40",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Laws/Ways.lean",
+        "start": {
+          "line": 258,
+          "column": 1
+        },
+        "end": {
+          "line": 271,
+          "column": 14
         }
       }
     },
@@ -14632,11 +15497,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Exec.lean",
         "start": {
-          "line": 1198,
+          "line": 1223,
           "column": 1
         },
         "end": {
-          "line": 1201,
+          "line": 1226,
           "column": 30
         }
       }
@@ -15041,6 +15906,46 @@ public let assuranceJSON = #"""
         "end": {
           "line": 645,
           "column": 50
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Exec.readsCloser",
+      "module": "CapDAG.Exec",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_string_dec_eq",
+          "lean_string_dec_lt"
+        ]
+      },
+      "claims": [
+        "CapDAG.Exec.readsCloser_iff",
+        "CapDAG.Exec.readsCloser_irrefl"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Exec.lean",
+        "start": {
+          "line": 1198,
+          "column": 1
+        },
+        "end": {
+          "line": 1203,
+          "column": 69
         }
       }
     },
@@ -15589,6 +16494,206 @@ public let assuranceJSON = #"""
         "end": {
           "line": 217,
           "column": 49
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.arrange",
+      "module": "CapDAG.Offer.Ways",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_array_mk",
+          "lean_array_pop",
+          "lean_array_to_list",
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_le",
+          "lean_nat_dec_lt"
+        ]
+      },
+      "claims": [
+        "CapDAG.Offer.arrange_first_beside_whole",
+        "CapDAG.Offer.arrange_first_ne_nil",
+        "CapDAG.Offer.arrange_first_passes",
+        "CapDAG.Offer.arrange_first_same_work",
+        "CapDAG.Offer.arrange_more_not_first",
+        "CapDAG.Offer.arrange_more_passes_last",
+        "CapDAG.Offer.arrange_offered_iff",
+        "CapDAG.Offer.arrange_taken"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Ways.lean",
+        "start": {
+          "line": 147,
+          "column": 1
+        },
+        "end": {
+          "line": 155,
+          "column": 33
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.describe",
+      "module": "CapDAG.Offer.Flow",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_array_push",
+          "lean_array_to_list",
+          "lean_mk_empty_array_with_capacity",
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_le",
+          "lean_nat_sub"
+        ]
+      },
+      "claims": [
+        "CapDAG.Offer.describe_steps",
+        "CapDAG.Offer.describe_whole"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Flow.lean",
+        "start": {
+          "line": 187,
+          "column": 1
+        },
+        "end": {
+          "line": 199,
+          "column": 39
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.results",
+      "module": "CapDAG.Offer.Flow",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_array_push",
+          "lean_array_to_list",
+          "lean_mk_empty_array_with_capacity",
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_le",
+          "lean_nat_sub"
+        ]
+      },
+      "claims": [
+        "CapDAG.Offer.results_given",
+        "CapDAG.Offer.results_length"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Flow.lean",
+        "start": {
+          "line": 172,
+          "column": 1
+        },
+        "end": {
+          "line": 174,
+          "column": 40
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.sharedEnd",
+      "module": "CapDAG.Offer.Ways",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_lt"
+        ]
+      },
+      "claims": [
+        "CapDAG.Offer.sharedEnd_ends"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Ways.lean",
+        "start": {
+          "line": 157,
+          "column": 1
+        },
+        "end": {
+          "line": 166,
+          "column": 20
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Offer.worded",
+      "module": "CapDAG.Offer.Ways",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_array_mk",
+          "lean_array_pop",
+          "lean_array_to_list",
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_lt"
+        ]
+      },
+      "claims": [
+        "CapDAG.Offer.worded_ne_nil"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Offer/Ways.lean",
+        "start": {
+          "line": 168,
+          "column": 1
+        },
+        "end": {
+          "line": 172,
+          "column": 102
         }
       }
     },

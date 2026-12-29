@@ -643,6 +643,72 @@ lungo_value *capdagFormal_step_use_goes_on(void);
 /* CapDAG.StepUse.last; takes ownership of the fields. */
 lungo_value *capdagFormal_step_use_last(void);
 
+/* CapDAG.Offer.Way */
+#define CAPDAGFORMAL_WAY_FINGERPRINT "ca0cc703427d860ab59d58a51b478415ce4d31482f9e3314c2f39c7e2f4395bf"
+lungo_type *capdagFormal_way_type(void);
+#define CAPDAGFORMAL_WAY_MK 0
+/* CapDAG.Offer.Way.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_way_mk(lungo_value *steps, lungo_value *kinds, lungo_value *hosted, lungo_value *closest, lungo_value *merges, lungo_value *joins, lungo_value *whole, lungo_value *keeps, lungo_value *passes, lungo_value *one_end);
+/* Field steps of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_steps(const lungo_value *v);
+/* Field kinds of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_kinds(const lungo_value *v);
+/* Field hosted of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_hosted(const lungo_value *v);
+/* Field closest of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_closest(const lungo_value *v);
+/* Field merges of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_merges(const lungo_value *v);
+/* Field joins of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_joins(const lungo_value *v);
+/* Field whole of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_whole(const lungo_value *v);
+/* Field keeps of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_keeps(const lungo_value *v);
+/* Field passes of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_passes(const lungo_value *v);
+/* Field oneEnd of CapDAG.Offer.Way.mk (borrowed). */
+const lungo_value *capdagFormal_way_one_end(const lungo_value *v);
+
+/* CapDAG.Offer.Ways */
+#define CAPDAGFORMAL_WAYS_FINGERPRINT "0eeba1fc57d740ce5fae2f8b083746bcfe57b6d39912dd98c7088237d0470ed0"
+lungo_type *capdagFormal_ways_type(void);
+#define CAPDAGFORMAL_WAYS_MK 0
+/* CapDAG.Offer.Ways.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_ways_mk(lungo_value *first, lungo_value *more, lungo_value *left_out, lungo_value *taken);
+/* Field first of CapDAG.Offer.Ways.mk (borrowed). */
+const lungo_value *capdagFormal_ways_first(const lungo_value *v);
+/* Field more of CapDAG.Offer.Ways.mk (borrowed). */
+const lungo_value *capdagFormal_ways_more(const lungo_value *v);
+/* Field leftOut of CapDAG.Offer.Ways.mk (borrowed). */
+const lungo_value *capdagFormal_ways_left_out(const lungo_value *v);
+/* Field taken of CapDAG.Offer.Ways.mk (borrowed). */
+const lungo_value *capdagFormal_ways_taken(const lungo_value *v);
+
+/* CapDAG.Offer.Strand */
+#define CAPDAGFORMAL_STRAND_FINGERPRINT "0596f6dab56a71ca98ca649ed5b737cd398da6fc23018363c9cf143c6a79478b"
+lungo_type *capdagFormal_strand_type(void);
+#define CAPDAGFORMAL_STRAND_MK 0
+/* CapDAG.Offer.Strand.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_strand_mk(lungo_value *steps, lungo_value *ends);
+/* Field steps of CapDAG.Offer.Strand.mk (borrowed). */
+const lungo_value *capdagFormal_strand_steps(const lungo_value *v);
+/* Field ends of CapDAG.Offer.Strand.mk (borrowed). */
+const lungo_value *capdagFormal_strand_ends(const lungo_value *v);
+
+/* CapDAG.Offer.Stands */
+#define CAPDAGFORMAL_STANDS_FINGERPRINT "0da5c328d50e679e97930b32c3013fbf1d74654631b5ea967c997bfa20a29fcc"
+lungo_type *capdagFormal_stands_type(void);
+#define CAPDAGFORMAL_STANDS_MK 0
+/* CapDAG.Offer.Stands.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_stands_mk(lungo_value *each, lungo_value *parts, lungo_value *joined);
+/* Field each of CapDAG.Offer.Stands.mk (borrowed). */
+const lungo_value *capdagFormal_stands_each(const lungo_value *v);
+/* Field parts of CapDAG.Offer.Stands.mk (borrowed). */
+const lungo_value *capdagFormal_stands_parts(const lungo_value *v);
+/* Field joined of CapDAG.Offer.Stands.mk (borrowed). */
+const lungo_value *capdagFormal_stands_joined(const lungo_value *v);
+
 /* CapDAG.Registry.Held.InstalledVersion */
 #define CAPDAGFORMAL_INSTALLED_VERSION_FINGERPRINT "bbe859bea390aac464ba91924fc043a531cdff028c73df1ad6c9431ea442964d"
 lungo_type *capdagFormal_installed_version_type(void);
@@ -906,6 +972,25 @@ lungo_value *capdagFormal_wf_ask_same(lungo_value *u);
 /* Field u of CapDAG.Exec.WfAsk.same (borrowed). */
 const lungo_value *capdagFormal_wf_ask_same_u(const lungo_value *v);
 
+/* CapDAG.Offer.Step */
+#define CAPDAGFORMAL_STEP_FINGERPRINT "920ac00d1e7d9614ba930e74d1353a97747f22e36950a2d6b2a9310a73b94f45"
+lungo_type *capdagFormal_step_type(void);
+#define CAPDAGFORMAL_STEP_MK 0
+/* CapDAG.Offer.Step.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_step_mk(lungo_value *cap, lungo_value *kind, lungo_value *passes, lungo_value *same_type, lungo_value *takes, lungo_value *gives);
+/* Field cap of CapDAG.Offer.Step.mk (borrowed). */
+const lungo_value *capdagFormal_step_cap(const lungo_value *v);
+/* Field kind of CapDAG.Offer.Step.mk (borrowed). */
+const lungo_value *capdagFormal_step_kind(const lungo_value *v);
+/* Field passes of CapDAG.Offer.Step.mk (borrowed). */
+const lungo_value *capdagFormal_step_passes(const lungo_value *v);
+/* Field sameType of CapDAG.Offer.Step.mk (borrowed). */
+const lungo_value *capdagFormal_step_same_type(const lungo_value *v);
+/* Field takes of CapDAG.Offer.Step.mk (borrowed). */
+const lungo_value *capdagFormal_step_takes(const lungo_value *v);
+/* Field gives of CapDAG.Offer.Step.mk (borrowed). */
+const lungo_value *capdagFormal_step_gives(const lungo_value *v);
+
 /* CapDAG.Registry.Install.Build */
 #define CAPDAGFORMAL_BUILD_FINGERPRINT "2ee272be940bda8cd38085fb09279af33eca7baa110bcd6e776b24cf30140fe1"
 lungo_type *capdagFormal_build_type(void);
@@ -951,6 +1036,30 @@ const lungo_value *capdagFormal_values_one_of_vs(const lungo_value *v);
 lungo_value *capdagFormal_values_none_of(lungo_value *vs);
 /* Field vs of TaggedUrn.Values.noneOf (borrowed). */
 const lungo_value *capdagFormal_values_none_of_vs(const lungo_value *v);
+
+/* CapDAG.Offer.Taken */
+#define CAPDAGFORMAL_TAKEN_FINGERPRINT "6ebc1654ec79f17148895545c01c556e5eedaecac8cda1fc76a40f132eef7a63"
+lungo_type *capdagFormal_taken_type(void);
+#define CAPDAGFORMAL_TAKEN_MK 0
+/* CapDAG.Offer.Taken.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_taken_mk(lungo_value *node, lungo_value *several, lungo_value *inside);
+/* Field node of CapDAG.Offer.Taken.mk (borrowed). */
+const lungo_value *capdagFormal_taken_node(const lungo_value *v);
+/* Field several of CapDAG.Offer.Taken.mk (borrowed). */
+const lungo_value *capdagFormal_taken_several(const lungo_value *v);
+/* Field inside of CapDAG.Offer.Taken.mk (borrowed). */
+const lungo_value *capdagFormal_taken_inside(const lungo_value *v);
+
+/* CapDAG.Offer.Given */
+#define CAPDAGFORMAL_GIVEN_FINGERPRINT "6d5bf0433e119a7a4951d23b4d48f774d8330eccfd20dcf21864eea7af28abee"
+lungo_type *capdagFormal_given_type(void);
+#define CAPDAGFORMAL_GIVEN_MK 0
+/* CapDAG.Offer.Given.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_given_mk(lungo_value *node, lungo_value *several);
+/* Field node of CapDAG.Offer.Given.mk (borrowed). */
+const lungo_value *capdagFormal_given_node(const lungo_value *v);
+/* Field several of CapDAG.Offer.Given.mk (borrowed). */
+const lungo_value *capdagFormal_given_several(const lungo_value *v);
 
 /* CapDAG.Bifaci.Credit.Gate.acquire : CapDAG.Bifaci.Credit.Gate → Nat → CapDAG.Bifaci.Credit.Acquire */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
@@ -1277,6 +1386,10 @@ int32_t capdagFormal_query_producing(const lungo_value *output, const lungo_valu
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_ranking_key(const lungo_value *candidate, const lungo_value *request, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Exec.readsCloser : List TaggedUrn.Exec.Wf → List TaggedUrn.Exec.Wf → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_reads_closer(const lungo_value *a, const lungo_value *b, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Exec.routeAnswer : Bool → TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Option (CapDAG.Exec.WfCap × TaggedUrn.Exec.Wf) → Option TaggedUrn.Exec.Wf */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_route_answer(const lungo_value *holds_file, const lungo_value *target, const lungo_value *given, const lungo_value *last, lungo_value **result, lungo_error **error);
@@ -1328,6 +1441,26 @@ int32_t capdagFormal_target_holds_file(const lungo_value *bookends, const lungo_
 /* CapDAG.Exec.withinComplete : TaggedUrn.Exec.Wf → TaggedUrn.Exec.Wf → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_within_complete(const lungo_value *stated, const lungo_value *output, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Offer.arrange : Bool → List CapDAG.Offer.Way → CapDAG.Offer.Ways */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_arrange(const lungo_value *one, const lungo_value *ways, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Offer.describe : Bool → Bool → Bool → List CapDAG.Offer.Strand → CapDAG.Offer.Way */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_describe(const lungo_value *many, const lungo_value *hosted, const lungo_value *closest, const lungo_value *strands, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Offer.results : Bool → List CapDAG.Offer.Strand → List CapDAG.Offer.Stands */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_results(const lungo_value *many, const lungo_value *strands, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Offer.sharedEnd : List CapDAG.Offer.Way → Option Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_shared_end(const lungo_value *a, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Offer.worded : Option Nat → List Nat → List Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_worded(const lungo_value *shared, const lungo_value *steps, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Registry.Held.replacedVersions : List CapDAG.Registry.Held.InstalledVersion → Nat → List Nat */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

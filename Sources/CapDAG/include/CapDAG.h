@@ -52,6 +52,7 @@ FOUNDATION_EXPORT const unsigned char CapDAGVersionString[];
 #import "CSPlan.h"
 #import "CSPlanBuilder.h"
 #import "CSLiveCapFab.h"
+#import "CSWays.h"
 
 // Progress mapping for DAG execution
 #import "CSProgressMapper.h"
