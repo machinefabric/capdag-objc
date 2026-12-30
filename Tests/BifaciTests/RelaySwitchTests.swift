@@ -1244,14 +1244,16 @@ final class CborRelaySwitchTests: XCTestCase {
         switch_.shutdown()
     }
 
-    // TEST488: RelaySwitch construction fails when master's identity verification fails
+    // TEST488: a host whose only cartridge fails its identity check joins with
+    // nothing attached: the cartridge is listed with why, and its cap is not
+    // routed.
     func test488_relaySwitchIdentityVerificationFails() throws {
         let pair1 = FileHandle.socketPair()
         let pair2 = FileHandle.socketPair()
 
         let done = DispatchSemaphore(value: 0)
 
-        // Master that fails identity verification
+        // A host whose cartridge fails the check
         DispatchQueue.global().async {
             let reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
@@ -1271,13 +1273,13 @@ final class CborRelaySwitchTests: XCTestCase {
 
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
-        // Should fail - identity verification returns error
-        XCTAssertThrowsError(try RelaySwitch(sockets: [SocketPair(id: "test-master-18", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))) { error in
-            // Should get an error about identity verification
-            XCTAssertTrue(error is RelaySwitchError)
-        }
-
-        // Cleanup (no switch_ because construction failed)
+        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-18", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        XCTAssertEqual(switch_.getMasterHealth().first?.healthy, true)
+        let rows = switch_.installedCartridges()
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(rows.first?.attachmentError?.message.contains("Rejected") == true)
+        XCTAssertNil(try switch_.routableMaster(forCap: CSCapIdentity))
     }
 
     // TEST132: add_master dynamically connects new host to running switch
@@ -2060,10 +2062,10 @@ final class CborRelaySwitchTests: XCTestCase {
         switch_.shutdown()
     }
 
-    // TEST0143 (Swift-specific, gap 5): addMaster whose identity probe
-    // FAILS must register the master UNHEALTHY (keeping its inventory
-    // visible) rather than throwing. Caps stay held back from routing.
-    func test0143_addMasterIdentityFailureRegistersUnhealthy() throws {
+    // TEST0143 (Swift-specific): a host added while the switch runs, whose
+    // only cartridge fails its identity check, joins with nothing attached: the
+    // cartridge is listed with why, and its caps are not routed.
+    func test0143_addMasterJoinsAHostWithoutItsBrokenCartridge() throws {
         let switch_ = try RelaySwitch(sockets: [], policy: HostPolicy(network: .full))
 
         let pair1 = FileHandle.socketPair()
@@ -2088,27 +2090,24 @@ final class CborRelaySwitchTests: XCTestCase {
         }
         XCTAssertEqual(ready.wait(timeout: .now() + 2), .success)
 
-        // addMaster MUST NOT throw on identity failure — it registers the
-        // master unhealthy and returns its slot index.
+        // addMaster MUST NOT throw when a cartridge fails its check.
         let idx = try switch_.addMaster(SocketPair(id: "broken-master", read: pair1.read, write: pair2.write))
         XCTAssertEqual(idx, 0)
 
         let health = switch_.getMasterHealth()
         XCTAssertEqual(health.count, 1)
-        XCTAssertEqual(health.first?.healthy, false, "a master whose identity probe failed must be registered unhealthy")
-        XCTAssertNotNil(health.first?.lastError, "the failure reason must be recorded in lastError")
+        XCTAssertEqual(health.first?.healthy, true, "the cartridge is at fault, not its host")
+        XCTAssertNil(health.first?.lastError)
 
-        // Caps are NOT routable (cap_table skips unhealthy masters).
+        // Its caps are NOT routable.
         XCTAssertNil(
             try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
-            "an unhealthy master's caps must NOT be routable"
+            "a cartridge that failed its check must NOT be routable"
         )
 
-        // Inventory remains visible — not health-filtered.
-        XCTAssertTrue(
-            switch_.installedCartridges().contains { $0.id == "test-cartridge" },
-            "the failed master's installed cartridges must remain visible in the inventory aggregate"
-        )
+        // It remains in the inventory, with why it is not attached.
+        let failed = switch_.installedCartridges().first { $0.id == "test-cartridge" }
+        XCTAssertTrue(failed?.attachmentError?.message.contains("Rejected") == true)
 
         switch_.shutdown()
     }
