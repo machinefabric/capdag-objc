@@ -20,7 +20,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func nightlyDevIdentity() -> DiscoveryIdentity {
+    func nightlyDevIdentity() -> DiscoveryIdentity {
         // A root that ships no bundle. Every test that is not ABOUT the bundle
         // scans a tree nothing built, so a cartridge claiming to be bundled
         // there is in the wrong place — which is what this says.
@@ -46,7 +46,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
     /// where discovery scans. When `cartridgeJSON` is non-nil, also write it plus
     /// an executable `entry` binary so `readFromDir` accepts the directory and
     /// discovery reaches its own identity checks.
-    private func installFixture(
+    func installFixture(
         root: String,
         slug: String,
         channelFolder: String,
@@ -70,7 +70,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         }
     }
 
-    private func devCartridgeJSON(_ channel: String, _ fabricManifestVersion: UInt32) -> String {
+    func devCartridgeJSON(_ channel: String, _ fabricManifestVersion: UInt32) -> String {
         """
         {"name":"cart","version":"1.0.0","channel":"\(channel)","registry_url":null,"entry":"cart","installed_at":"2024-01-01T00:00:00Z","fabric_manifest_version":\(fabricManifestVersion)}
         """

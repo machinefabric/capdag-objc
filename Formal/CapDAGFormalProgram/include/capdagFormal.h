@@ -191,6 +191,62 @@ const lungo_value *capdagFormal_recovery_quarantine(const lungo_value *v);
 /* Field suspects of CapDAG.Bifaci.Greet.Recovery.mk (borrowed). */
 const lungo_value *capdagFormal_recovery_suspects(const lungo_value *v);
 
+/* CapDAG.Bifaci.Greet.Installed */
+#define CAPDAGFORMAL_INSTALLED_FINGERPRINT "7b95f65479e043bd1b7aaf997d60989e0cbfb46f495b7decaa241b9f582f79ab"
+lungo_type *capdagFormal_installed_type(void);
+#define CAPDAGFORMAL_INSTALLED_MK 0
+/* CapDAG.Bifaci.Greet.Installed.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_installed_mk(lungo_value *asked, lungo_value *count, lungo_value *answers, lungo_value *news);
+/* Field asked of CapDAG.Bifaci.Greet.Installed.mk (borrowed). */
+const lungo_value *capdagFormal_installed_asked(const lungo_value *v);
+/* Field count of CapDAG.Bifaci.Greet.Installed.mk (borrowed). */
+const lungo_value *capdagFormal_installed_count(const lungo_value *v);
+/* Field answers of CapDAG.Bifaci.Greet.Installed.mk (borrowed). */
+const lungo_value *capdagFormal_installed_answers(const lungo_value *v);
+/* Field news of CapDAG.Bifaci.Greet.Installed.mk (borrowed). */
+const lungo_value *capdagFormal_installed_news(const lungo_value *v);
+
+/* CapDAG.Bifaci.Greet.Asked */
+#define CAPDAGFORMAL_ASKED_FINGERPRINT "654bf3ab79bb9718ccfc7ea6565989ecf1faabfd1e68bc114054cc40e3abd60b"
+lungo_type *capdagFormal_asked_type(void);
+#define CAPDAGFORMAL_ASKED_MK 0
+/* CapDAG.Bifaci.Greet.Asked.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_asked_mk(lungo_value *found, lungo_value *nth, lungo_value *stage, lungo_value *owed);
+/* Field found of CapDAG.Bifaci.Greet.Asked.mk (borrowed). */
+const lungo_value *capdagFormal_asked_found(const lungo_value *v);
+/* Field nth of CapDAG.Bifaci.Greet.Asked.mk (borrowed). */
+const lungo_value *capdagFormal_asked_nth(const lungo_value *v);
+/* Field stage of CapDAG.Bifaci.Greet.Asked.mk (borrowed). */
+const lungo_value *capdagFormal_asked_stage(const lungo_value *v);
+/* Field owed of CapDAG.Bifaci.Greet.Asked.mk (borrowed). */
+const lungo_value *capdagFormal_asked_owed(const lungo_value *v);
+
+/* CapDAG.Bifaci.Greet.GoesBy */
+#define CAPDAGFORMAL_GOES_BY_FINGERPRINT "206948fa595090e7379f79a70c0a0cf444f2ed96d64c4283a72b162e1f0c376d"
+lungo_type *capdagFormal_goes_by_type(void);
+#define CAPDAGFORMAL_GOES_BY_ITS_ANSWER 0
+/* CapDAG.Bifaci.Greet.GoesBy.itsAnswer; takes ownership of the fields. */
+lungo_value *capdagFormal_goes_by_its_answer(void);
+#define CAPDAGFORMAL_GOES_BY_THE_LAST_ANSWER 1
+/* CapDAG.Bifaci.Greet.GoesBy.theLastAnswer; takes ownership of the fields. */
+lungo_value *capdagFormal_goes_by_the_last_answer(void);
+#define CAPDAGFORMAL_GOES_BY_NOTHING_YET 2
+/* CapDAG.Bifaci.Greet.GoesBy.nothingYet; takes ownership of the fields. */
+lungo_value *capdagFormal_goes_by_nothing_yet(void);
+
+/* CapDAG.Bifaci.Greet.Found */
+#define CAPDAGFORMAL_FOUND_FINGERPRINT "b249737578e97e6bd8a76f653ad942b179dc5bffb42484216759cd2190d0e3a3"
+lungo_type *capdagFormal_found_type(void);
+#define CAPDAGFORMAL_FOUND_MK 0
+/* CapDAG.Bifaci.Greet.Found.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_found_mk(lungo_value *place, lungo_value *cartridge, lungo_value *files);
+/* Field place of CapDAG.Bifaci.Greet.Found.mk (borrowed). */
+const lungo_value *capdagFormal_found_place(const lungo_value *v);
+/* Field cartridge of CapDAG.Bifaci.Greet.Found.mk (borrowed). */
+const lungo_value *capdagFormal_found_cartridge(const lungo_value *v);
+/* Field files of CapDAG.Bifaci.Greet.Found.mk (borrowed). */
+const lungo_value *capdagFormal_found_files(const lungo_value *v);
+
 /* CapDAG.Bifaci.Hold.Held */
 #define CAPDAGFORMAL_HELD_FINGERPRINT "740012ff4bb49611134fbb1709eb87edba3a63583ea4aec7393a195de8c139ef"
 lungo_type *capdagFormal_held_type(void);
@@ -988,6 +1044,22 @@ const lungo_value *capdagFormal_constraint_written_absent(const lungo_value *v);
 /* Field values of TaggedUrn.Constraint.written (borrowed). */
 const lungo_value *capdagFormal_constraint_written_values(const lungo_value *v);
 
+/* CapDAG.Bifaci.Greet.Stage */
+#define CAPDAGFORMAL_STAGE_FINGERPRINT "05862c8cd0d9ac587a0de2efa071c39d8ffcca1ff2cfa34821ae8b394037431f"
+lungo_type *capdagFormal_stage_type(void);
+#define CAPDAGFORMAL_STAGE_WAITS 0
+/* CapDAG.Bifaci.Greet.Stage.waits; takes ownership of the fields. */
+lungo_value *capdagFormal_stage_waits(void);
+#define CAPDAGFORMAL_STAGE_STARTED 1
+/* CapDAG.Bifaci.Greet.Stage.started; takes ownership of the fields. */
+lungo_value *capdagFormal_stage_started(void);
+#define CAPDAGFORMAL_STAGE_SILENT 2
+/* CapDAG.Bifaci.Greet.Stage.silent; takes ownership of the fields. */
+lungo_value *capdagFormal_stage_silent(void);
+#define CAPDAGFORMAL_STAGE_ANSWERED 3
+/* CapDAG.Bifaci.Greet.Stage.answered; takes ownership of the fields. */
+lungo_value *capdagFormal_stage_answered(void);
+
 /* CapDAG.Bifaci.Pools.Pool */
 #define CAPDAGFORMAL_POOL_FINGERPRINT "60bca9d670886c7830c76779ad692b4fbb6e4e30c0ce6b3e9d5a91a9b5b7b1e6"
 lungo_type *capdagFormal_pool_type(void);
@@ -1216,6 +1288,38 @@ int32_t capdagFormal_recover(const lungo_value *g, lungo_value **result, lungo_e
 /* CapDAG.Bifaci.Greet.Greeting.start : Nat → CapDAG.Bifaci.Greet.Greeting → CapDAG.Bifaci.Greet.Greeting */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_greeting_start(const lungo_value *limit, const lungo_value *g, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Greet.Installed.answered : Nat → Nat → CapDAG.Bifaci.Greet.Installed → CapDAG.Bifaci.Greet.Installed */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_answered(const lungo_value *together, const lungo_value *nth, const lungo_value *h, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Greet.Installed.awaited : Nat → CapDAG.Bifaci.Greet.Installed → Option CapDAG.Bifaci.Greet.Asked */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_awaited(const lungo_value *nth, const lungo_value *h, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Greet.Installed.goesBy : CapDAG.Bifaci.Greet.Installed → CapDAG.Bifaci.Greet.Asked → CapDAG.Bifaci.Greet.GoesBy */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_goes_by(const lungo_value *h, const lungo_value *a, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Greet.Installed.late : Nat → Nat → CapDAG.Bifaci.Greet.Installed → CapDAG.Bifaci.Greet.Installed */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_late(const lungo_value *together, const lungo_value *nth, const lungo_value *h, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Greet.Installed.look : Nat → Bool → List CapDAG.Bifaci.Greet.Found → CapDAG.Bifaci.Greet.Installed → CapDAG.Bifaci.Greet.Installed */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_look(const lungo_value *together, const lungo_value *anew, const lungo_value *found, const lungo_value *h, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Greet.Installed.nothing : CapDAG.Bifaci.Greet.Installed */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_nothing(lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Greet.Installed.running : CapDAG.Bifaci.Greet.Installed → List CapDAG.Bifaci.Greet.Asked */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_running(const lungo_value *h, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Greet.Installed.told : CapDAG.Bifaci.Greet.Installed → CapDAG.Bifaci.Greet.Installed */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_told(const lungo_value *h, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Bifaci.Greet.ofFound : List String → List String → CapDAG.Bifaci.Greet.Greeting */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

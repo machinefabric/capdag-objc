@@ -312,8 +312,10 @@ private final class GreetingClock: @unchecked Sendable {
 /// `cap_groups`. A binary that cannot be greeted, or returns an unparseable
 /// manifest, is an error — the caller surfaces it as `handshakeFailed`.
 @available(macOS 10.15.4, iOS 13.4, *)
-public func probeCartridgeCapGroups(path: String, limit: TimeInterval = CARTRIDGE_START_TIMEOUT) throws -> [CapGroup] {
-    let manifestData = try greetedManifest(path: path, limit: limit)
+public func probeCartridgeCapGroups(
+    path: String, limit: TimeInterval = CARTRIDGE_START_TIMEOUT, started: ((pid_t) -> Void)? = nil
+) throws -> [CapGroup] {
+    let manifestData = try greetedManifest(path: path, limit: limit, started: started)
     do {
         return try JSONDecoder().decode(Manifest.self, from: manifestData).capGroups
     } catch {
@@ -327,9 +329,12 @@ public func probeCartridgeCapGroups(path: String, limit: TimeInterval = CARTRIDG
 /// bifaci HELLO handshake, and stop the process. A binary that fails to spawn
 /// or fails HELLO is an error, which quotes what it wrote on stderr. So is one
 /// that is alive and has not greeted within `limit`, by default the time a host
-/// gives a start: it is stopped.
+/// gives a start: it is stopped. `started` is given its process id, which a
+/// caller that no longer waits for the greeting kills.
 @available(macOS 10.15.4, iOS 13.4, *)
-public func greetedManifest(path: String, limit: TimeInterval = CARTRIDGE_START_TIMEOUT) throws -> Data {
+public func greetedManifest(
+    path: String, limit: TimeInterval = CARTRIDGE_START_TIMEOUT, started: ((pid_t) -> Void)? = nil
+) throws -> Data {
     // Through the launcher, because a dev cartridge's entry may be a script.
     // See `Launch`.
     let process = Launch.process(path)
@@ -348,6 +353,7 @@ public func greetedManifest(path: String, limit: TimeInterval = CARTRIDGE_START_
     } catch {
         throw CartridgeDiscoveryError.readDirFailed(path: path, underlying: "Failed to spawn cartridge \(path): \(error)")
     }
+    started?(process.processIdentifier)
     let stderr = ProbeStderr(stderrPipe.fileHandleForReading)
 
     let reader = FrameReader(handle: stdoutPipe.fileHandleForReading)
@@ -473,7 +479,7 @@ public let greetedTogether = 8
 
 /// A cartridge the scan came to: classified by what is on disk, or one that has
 /// to be started to say what it can do.
-private enum ScannedCartridge {
+enum ScannedCartridge {
     case classified(DiscoveredCartridge)
     case toGreet(versionDir: String, CartridgeJson)
 }
@@ -501,7 +507,9 @@ private final class Roster: @unchecked Sendable {
 /// Start the cartridge in `versionDir` for what it can do, and classify it by
 /// whether it says so.
 @available(macOS 10.15.4, iOS 13.4, *)
-private func greetCartridge(versionDir: String, cj: CartridgeJson, limit: TimeInterval) -> DiscoveredCartridge {
+func greetCartridge(
+    versionDir: String, cj: CartridgeJson, limit: TimeInterval, started: ((pid_t) -> Void)? = nil
+) -> DiscoveredCartridge {
     let entryPoint = cj.resolveEntryPoint(versionDir)
     do {
         return .directory(
@@ -511,7 +519,7 @@ private func greetCartridge(versionDir: String, cj: CartridgeJson, limit: TimeIn
             channel: cj.channel,
             registryURL: cj.registryURL,
             version: cj.version,
-            capGroups: try probeCartridgeCapGroups(path: entryPoint, limit: limit),
+            capGroups: try probeCartridgeCapGroups(path: entryPoint, limit: limit, started: started),
             bundleSHA256: nil
         )
     } catch {
@@ -528,7 +536,7 @@ private func greetCartridge(versionDir: String, cj: CartridgeJson, limit: TimeIn
 
 /// Read the tree of installed cartridges, starting none.
 @available(macOS 10.15.4, iOS 13.4, *)
-private func scanCartridges(_ cartridgesRoot: String, identity: DiscoveryIdentity) throws -> [ScannedCartridge] {
+func scanCartridges(_ cartridgesRoot: String, identity: DiscoveryIdentity) throws -> [ScannedCartridge] {
     var scanned: [ScannedCartridge] = []
     let fm = FileManager.default
     var isDir: ObjCBool = false

@@ -13,7 +13,7 @@ import LungoKit
 
 /// The model's answer, or a trap: a call into the generated program fails only
 /// when its runtime does, never on a value this package built.
-private func decided<T>(_ ask: () throws -> T) -> T {
+func decided<T>(_ ask: () throws -> T) -> T {
     do {
         return try ask()
     } catch {
