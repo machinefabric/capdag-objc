@@ -308,14 +308,28 @@ private final class GreetingClock: @unchecked Sendable {
 
 /// Probe a cartridge binary for its capability surface.
 ///
-/// Spawns the binary, performs the bifaci HELLO handshake, parses the
-/// manifest, returns its full `cap_groups`, then kills the process. A binary
-/// that fails to spawn, fails HELLO, or returns an unparseable manifest is an
-/// error — the caller surfaces it as `handshakeFailed`. So is one that is alive
-/// and has not greeted within `limit`, by default the time a host gives a
-/// start: it is stopped.
+/// Greets it (`greetedManifest`), parses the manifest and returns its full
+/// `cap_groups`. A binary that cannot be greeted, or returns an unparseable
+/// manifest, is an error — the caller surfaces it as `handshakeFailed`.
 @available(macOS 10.15.4, iOS 13.4, *)
 public func probeCartridgeCapGroups(path: String, limit: TimeInterval = CARTRIDGE_START_TIMEOUT) throws -> [CapGroup] {
+    let manifestData = try greetedManifest(path: path, limit: limit)
+    do {
+        return try JSONDecoder().decode(Manifest.self, from: manifestData).capGroups
+    } catch {
+        let preview = String(data: manifestData.prefix(500), encoding: .utf8) ?? "<non-utf8>"
+        throw CartridgeDiscoveryError.readDirFailed(
+            path: path, underlying: "cartridge \(path) invalid manifest (\(error)): \(preview)")
+    }
+}
+
+/// Start a cartridge to be told its manifest: spawn the binary, perform the
+/// bifaci HELLO handshake, and stop the process. A binary that fails to spawn
+/// or fails HELLO is an error, which quotes what it wrote on stderr. So is one
+/// that is alive and has not greeted within `limit`, by default the time a host
+/// gives a start: it is stopped.
+@available(macOS 10.15.4, iOS 13.4, *)
+public func greetedManifest(path: String, limit: TimeInterval = CARTRIDGE_START_TIMEOUT) throws -> Data {
     // Through the launcher, because a dev cartridge's entry may be a script.
     // See `Launch`.
     let process = Launch.process(path)
@@ -364,25 +378,15 @@ public func probeCartridgeCapGroups(path: String, limit: TimeInterval = CARTRIDG
         kill(pid, SIGKILL)
     }
     DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: clock)
-    let result: HandshakeResult
     do {
-        result = try performHandshakeWithManifest(reader: reader, writer: writer)
+        let result = try performHandshakeWithManifest(reader: reader, writer: writer)
         clock.cancel()
+        return result.manifest
     } catch {
         clock.cancel()
         throw failed(late.rang
             ? "cartridge \(path) was started but did not greet its host within \(Int(limit)) s, so it was stopped"
             : "cartridge \(path) HELLO failed: \(error)")
-    }
-
-    let manifestData = result.manifest
-
-    do {
-        let manifest = try JSONDecoder().decode(Manifest.self, from: manifestData)
-        return manifest.capGroups
-    } catch {
-        let preview = String(data: manifestData.prefix(500), encoding: .utf8) ?? "<non-utf8>"
-        throw failed("cartridge \(path) invalid manifest (\(error)): \(preview)")
     }
 }
 
@@ -465,7 +469,7 @@ public func discoverCartridges(
 }
 
 /// How many cartridges are greeted at the same time.
-private let greetedTogether = 8
+public let greetedTogether = 8
 
 /// A cartridge the scan came to: classified by what is on disk, or one that has
 /// to be started to say what it can do.
