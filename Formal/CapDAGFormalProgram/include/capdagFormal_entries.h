@@ -43,6 +43,7 @@ int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dadvertised(const uint8_t *in
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dchain(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_deffective(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dpatience(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dReady_dnext(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dRequest_dEmission_dstart(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dRequest_dEmission_dstep(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dRequest_dPhase_dafter(const uint8_t *input, size_t len, lungo_buffer *out);

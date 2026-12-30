@@ -33,7 +33,7 @@ nonisolated(unsafe) private let bifaciTable: [String: Any] = {
     return table
 }()
 
-private func rows(_ section: String) -> [[String: Any]] {
+func rows(_ section: String) -> [[String: Any]] {
     guard let rows = bifaciTable[section] as? [[String: Any]], !rows.isEmpty else {
         fatalError("the model's table has no \(section) scripts")
     }

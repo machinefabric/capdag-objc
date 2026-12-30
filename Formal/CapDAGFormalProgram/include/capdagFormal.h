@@ -299,6 +299,46 @@ const lungo_value *capdagFormal_patience_at_most_remaining(const lungo_value *v)
 /* CapDAG.Bifaci.Pools.Patience.exhausted; takes ownership of the fields. */
 lungo_value *capdagFormal_patience_exhausted(void);
 
+/* CapDAG.Bifaci.Ready.Standing */
+#define CAPDAGFORMAL_STANDING_FINGERPRINT "13f1bbe6fda129709b80bedf5d9453f2ac526bef7469083f1c7f5f654bceff07"
+lungo_type *capdagFormal_standing_type(void);
+#define CAPDAGFORMAL_STANDING_UNASKED 0
+/* CapDAG.Bifaci.Ready.Standing.unasked; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_unasked(void);
+#define CAPDAGFORMAL_STANDING_ASKED 1
+/* CapDAG.Bifaci.Ready.Standing.asked; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_asked(void);
+#define CAPDAGFORMAL_STANDING_PASSED 2
+/* CapDAG.Bifaci.Ready.Standing.passed; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_passed(void);
+#define CAPDAGFORMAL_STANDING_FAILED 3
+/* CapDAG.Bifaci.Ready.Standing.failed; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_failed(void);
+#define CAPDAGFORMAL_STANDING_SILENT 4
+/* CapDAG.Bifaci.Ready.Standing.silent; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_silent(void);
+#define CAPDAGFORMAL_STANDING_REFUSED 5
+/* CapDAG.Bifaci.Ready.Standing.refused; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_refused(void);
+
+/* CapDAG.Bifaci.Ready.Next */
+#define CAPDAGFORMAL_NEXT_FINGERPRINT "155ab6e50a3c3eed7ca653daf8558deccf723365a8a5e18a779f7741294b7193"
+lungo_type *capdagFormal_next_type(void);
+#define CAPDAGFORMAL_NEXT_CHECK 0
+/* CapDAG.Bifaci.Ready.Next.check; takes ownership of the fields. */
+lungo_value *capdagFormal_next_check(lungo_value *places);
+/* Field places of CapDAG.Bifaci.Ready.Next.check (borrowed). */
+const lungo_value *capdagFormal_next_check_places(const lungo_value *v);
+#define CAPDAGFORMAL_NEXT_WAIT 1
+/* CapDAG.Bifaci.Ready.Next.wait; takes ownership of the fields. */
+lungo_value *capdagFormal_next_wait(void);
+#define CAPDAGFORMAL_NEXT_READY 2
+/* CapDAG.Bifaci.Ready.Next.ready; takes ownership of the fields. */
+lungo_value *capdagFormal_next_ready(void);
+#define CAPDAGFORMAL_NEXT_UNANSWERED 3
+/* CapDAG.Bifaci.Ready.Next.unanswered; takes ownership of the fields. */
+lungo_value *capdagFormal_next_unanswered(void);
+
 /* CapDAG.Bifaci.Request.Emission */
 #define CAPDAGFORMAL_EMISSION_FINGERPRINT "ed86e54f20b38d926597dacf88c3de65ae68867ee18db71faed8192cf879afca"
 lungo_type *capdagFormal_emission_type(void);
@@ -1217,6 +1257,10 @@ int32_t capdagFormal_effective(const lungo_value *configured, const lungo_value 
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_patience(const lungo_value *unavailable_for, const lungo_value *grace, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Bifaci.Ready.next : Bool → List CapDAG.Bifaci.Ready.Standing → CapDAG.Bifaci.Ready.Next */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_ready_next(const lungo_value *spent, const lungo_value *host, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Bifaci.Request.Emission.start : CapDAG.Bifaci.Request.Emission */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_emission_start(lungo_value **result, lungo_error **error);
@@ -1496,7 +1540,7 @@ int32_t capdagFormal_join_outcomes(const lungo_value *a, const lungo_value *b, l
 
 /* CapDAG.Run.Control.next : CapDAG.Run.Control.RunPhase → CapDAG.Run.Control.RunAsk → CapDAG.Run.Control.RunNext */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
-int32_t capdagFormal_next(const lungo_value *a, const lungo_value *a2, lungo_value **result, lungo_error **error);
+int32_t capdagFormal_control_next(const lungo_value *a, const lungo_value *a2, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Run.Control.outcome : CapDAG.Run.Control.RunPhase → Bool → Bool → CapDAG.Run.Control.RunOutcome */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

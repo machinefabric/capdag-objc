@@ -786,6 +786,109 @@ extension Patience {
     }
 }
 
+/// Lean's CapDAG.Bifaci.Ready.Standing.
+public enum Standing {
+    /// Lean's CapDAG.Bifaci.Ready.Standing.unasked.
+    case unasked
+    /// Lean's CapDAG.Bifaci.Ready.Standing.asked.
+    case asked
+    /// Lean's CapDAG.Bifaci.Ready.Standing.passed.
+    case passed
+    /// Lean's CapDAG.Bifaci.Ready.Standing.failed.
+    case failed
+    /// Lean's CapDAG.Bifaci.Ready.Standing.silent.
+    case silent
+    /// Lean's CapDAG.Bifaci.Ready.Standing.refused.
+    case refused
+}
+
+extension Standing: Equatable {}
+
+extension Standing {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Ready.Standing.
+    public static var lungoFingerprint: String { "13f1bbe6fda129709b80bedf5d9453f2ac526bef7469083f1c7f5f654bceff07" }
+
+    /// Describes CapDAG.Bifaci.Ready.Standing for polymorphic functions.
+    public static var lungoType: LungoType<Standing> {
+        LungoType<Standing>(
+            expr: Lungo.inductiveExpr(18),
+            encode: { w, v in
+                switch v {
+                case .unasked:
+                    w.u32(0)
+                case .asked:
+                    w.u32(1)
+                case .passed:
+                    w.u32(2)
+                case .failed:
+                    w.u32(3)
+                case .silent:
+                    w.u32(4)
+                case .refused:
+                    w.u32(5)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .unasked
+                case 1: return .asked
+                case 2: return .passed
+                case 3: return .failed
+                case 4: return .silent
+                case 5: return .refused
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Ready.Standing")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Ready.Next.
+public enum Next {
+    /// Lean's CapDAG.Bifaci.Ready.Next.check.
+    case check(places: [LungoNat])
+    /// Lean's CapDAG.Bifaci.Ready.Next.wait.
+    case wait
+    /// Lean's CapDAG.Bifaci.Ready.Next.ready.
+    case ready
+    /// Lean's CapDAG.Bifaci.Ready.Next.unanswered.
+    case unanswered
+}
+
+extension Next: Equatable {}
+
+extension Next {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Ready.Next.
+    public static var lungoFingerprint: String { "155ab6e50a3c3eed7ca653daf8558deccf723365a8a5e18a779f7741294b7193" }
+
+    /// Describes CapDAG.Bifaci.Ready.Next for polymorphic functions.
+    public static var lungoType: LungoType<Next> {
+        LungoType<Next>(
+            expr: Lungo.inductiveExpr(19),
+            encode: { w, v in
+                switch v {
+                case .check(let places):
+                    w.u32(0)
+                    try Lungo.list(Lungo.nat).encode(&w, places)
+                case .wait:
+                    w.u32(1)
+                case .ready:
+                    w.u32(2)
+                case .unanswered:
+                    w.u32(3)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .check(places: try Lungo.list(Lungo.nat).decode(&r))
+                case 1: return .wait
+                case 2: return .ready
+                case 3: return .unanswered
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Ready.Next")
+                }
+            })
+    }
+}
+
 /// Lean's CapDAG.Bifaci.Request.Emission.
 public struct Emission {
     public let streams: [(String, LungoNat)]
@@ -806,7 +909,7 @@ extension Emission {
     /// Describes CapDAG.Bifaci.Request.Emission for polymorphic functions.
     public static var lungoType: LungoType<Emission> {
         LungoType<Emission>(
-            expr: Lungo.inductiveExpr(18),
+            expr: Lungo.inductiveExpr(20),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Lungo.pair(Lungo.string, Lungo.nat)).encode(&w, v.streams)
@@ -846,7 +949,7 @@ extension Emitted {
     /// Describes CapDAG.Bifaci.Request.Emitted for polymorphic functions.
     public static var lungoType: LungoType<Emitted> {
         LungoType<Emitted>(
-            expr: Lungo.inductiveExpr(19),
+            expr: Lungo.inductiveExpr(21),
             encode: { w, v in
                 switch v {
                 case .streamStart(let stream):
@@ -907,7 +1010,7 @@ extension Violation {
     /// Describes CapDAG.Bifaci.Request.Violation for polymorphic functions.
     public static var lungoType: LungoType<Violation> {
         LungoType<Violation>(
-            expr: Lungo.inductiveExpr(20),
+            expr: Lungo.inductiveExpr(22),
             encode: { w, v in
                 switch v {
                 case .afterEnd:
@@ -964,7 +1067,7 @@ extension Phase {
     /// Describes CapDAG.Bifaci.Request.Phase for polymorphic functions.
     public static var lungoType: LungoType<Phase> {
         LungoType<Phase>(
-            expr: Lungo.inductiveExpr(21),
+            expr: Lungo.inductiveExpr(23),
             encode: { w, v in
                 switch v {
                 case .created:
@@ -1002,7 +1105,7 @@ extension Disposition {
     /// Describes CapDAG.Bifaci.Request.Disposition for polymorphic functions.
     public static var lungoType: LungoType<Disposition> {
         LungoType<Disposition>(
-            expr: Lungo.inductiveExpr(22),
+            expr: Lungo.inductiveExpr(24),
             encode: { w, v in
                 switch v {
                 case .route:
@@ -1045,7 +1148,7 @@ extension Terminal {
     /// Describes CapDAG.Bifaci.Request.Terminal for polymorphic functions.
     public static var lungoType: LungoType<Terminal> {
         LungoType<Terminal>(
-            expr: Lungo.inductiveExpr(23),
+            expr: Lungo.inductiveExpr(25),
             encode: { w, v in
                 switch v {
                 case .finished:
@@ -1087,7 +1190,7 @@ extension Write {
     /// Describes CapDAG.Bifaci.Request.Write for polymorphic functions.
     public static var lungoType: LungoType<Write> {
         LungoType<Write>(
-            expr: Lungo.inductiveExpr(24),
+            expr: Lungo.inductiveExpr(26),
             encode: { w, v in
                 switch v {
                 case .send(let ends):
@@ -1112,7 +1215,7 @@ fileprivate enum LungoExternWf {
     static var lungoType: LungoType<TaggedUrnFormal.Wf> {
         let provided = TaggedUrnFormal.Wf.lungoType
         return LungoType<TaggedUrnFormal.Wf>(
-            expr: Lungo.inductiveExpr(25),
+            expr: Lungo.inductiveExpr(27),
             encode: { w, v in try provided.encode(&w, v) },
             decode: { r in try provided.decode(&r) })
     }
@@ -1137,7 +1240,7 @@ extension AdapterChoice {
     /// Describes CapDAG.Detect.AdapterChoice for polymorphic functions.
     public static var lungoType: LungoType<AdapterChoice> {
         LungoType<AdapterChoice>(
-            expr: Lungo.inductiveExpr(26),
+            expr: Lungo.inductiveExpr(28),
             encode: { w, v in
                 switch v {
                 case .uncovered:
@@ -1181,7 +1284,7 @@ extension Ordering {
     /// Describes Ordering for polymorphic functions.
     public static var lungoType: LungoType<Ordering> {
         LungoType<Ordering>(
-            expr: Lungo.inductiveExpr(27),
+            expr: Lungo.inductiveExpr(29),
             encode: { w, v in
                 switch v {
                 case .lt:
@@ -1221,7 +1324,7 @@ extension Candidate {
     /// Describes CapDAG.Detect.Candidate for polymorphic functions.
     public static var lungoType: LungoType<Candidate> {
         LungoType<Candidate>(
-            expr: Lungo.inductiveExpr(28),
+            expr: Lungo.inductiveExpr(30),
             encode: { w, v in
                 w.u32(0)
                 try LungoExternWf.lungoType.encode(&w, v.urn)
@@ -1257,7 +1360,7 @@ extension WfCap {
     /// Describes CapDAG.Exec.WfCap for polymorphic functions.
     public static var lungoType: LungoType<WfCap> {
         LungoType<WfCap>(
-            expr: Lungo.inductiveExpr(29),
+            expr: Lungo.inductiveExpr(31),
             encode: { w, v in
                 w.u32(0)
                 try LungoExternWf.lungoType.encode(&w, v.input)
@@ -1290,7 +1393,7 @@ extension Illegal {
     /// Describes CapDAG.Illegal for polymorphic functions.
     public static var lungoType: LungoType<Illegal> {
         LungoType<Illegal>(
-            expr: Lungo.inductiveExpr(30),
+            expr: Lungo.inductiveExpr(32),
             encode: { w, v in
                 switch v {
                 case .bareTop:
@@ -1330,7 +1433,7 @@ extension Effect {
     /// Describes CapDAG.Effect for polymorphic functions.
     public static var lungoType: LungoType<Effect> {
         LungoType<Effect>(
-            expr: Lungo.inductiveExpr(31),
+            expr: Lungo.inductiveExpr(33),
             encode: { w, v in
                 switch v {
                 case .unspecified:
@@ -1374,7 +1477,7 @@ extension RankPolicy {
     /// Describes CapDAG.RankPolicy for polymorphic functions.
     public static var lungoType: LungoType<RankPolicy> {
         LungoType<RankPolicy>(
-            expr: Lungo.inductiveExpr(32),
+            expr: Lungo.inductiveExpr(34),
             encode: { w, v in
                 switch v {
                 case .intent:
@@ -1415,7 +1518,7 @@ extension Reading {
     /// Describes CapDAG.Reading for polymorphic functions.
     public static var lungoType: LungoType<Reading> {
         LungoType<Reading>(
-            expr: Lungo.inductiveExpr(33),
+            expr: Lungo.inductiveExpr(35),
             encode: { w, v in
                 switch v {
                 case .combine:
@@ -1465,7 +1568,7 @@ extension PlanCost {
     /// Describes CapDAG.PlanCost for polymorphic functions.
     public static var lungoType: LungoType<PlanCost> {
         LungoType<PlanCost>(
-            expr: Lungo.inductiveExpr(34),
+            expr: Lungo.inductiveExpr(36),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.capSteps)
@@ -1502,7 +1605,7 @@ extension RouteKey {
     /// Describes CapDAG.RouteKey for polymorphic functions.
     public static var lungoType: LungoType<RouteKey> {
         LungoType<RouteKey>(
-            expr: Lungo.inductiveExpr(35),
+            expr: Lungo.inductiveExpr(37),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.pair(Lungo.nat, Lungo.nat).encode(&w, v.near)
@@ -1538,7 +1641,7 @@ extension WfQuery {
     /// Describes CapDAG.Exec.WfQuery for polymorphic functions.
     public static var lungoType: LungoType<WfQuery> {
         LungoType<WfQuery>(
-            expr: Lungo.inductiveExpr(36),
+            expr: Lungo.inductiveExpr(38),
             encode: { w, v in
                 w.u32(0)
                 try WfAsk.lungoType.encode(&w, v.input)
@@ -1575,7 +1678,7 @@ extension Grade {
     /// Describes CapDAG.Grade for polymorphic functions.
     public static var lungoType: LungoType<Grade> {
         LungoType<Grade>(
-            expr: Lungo.inductiveExpr(37),
+            expr: Lungo.inductiveExpr(39),
             encode: { w, v in
                 switch v {
                 case .exact:
@@ -1615,7 +1718,7 @@ extension RouteStep {
     /// Describes CapDAG.Exec.RouteStep for polymorphic functions.
     public static var lungoType: LungoType<RouteStep> {
         LungoType<RouteStep>(
-            expr: Lungo.inductiveExpr(38),
+            expr: Lungo.inductiveExpr(40),
             encode: { w, v in
                 switch v {
                 case .cap(let c, let gives, let takesMany, let givesMany):
@@ -1657,7 +1760,7 @@ extension StepUse {
     /// Describes CapDAG.StepUse for polymorphic functions.
     public static var lungoType: LungoType<StepUse> {
         LungoType<StepUse>(
-            expr: Lungo.inductiveExpr(39),
+            expr: Lungo.inductiveExpr(41),
             encode: { w, v in
                 switch v {
                 case .refused:
@@ -1715,7 +1818,7 @@ extension Way {
     /// Describes CapDAG.Offer.Way for polymorphic functions.
     public static var lungoType: LungoType<Way> {
         LungoType<Way>(
-            expr: Lungo.inductiveExpr(40),
+            expr: Lungo.inductiveExpr(42),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Lungo.nat).encode(&w, v.steps)
@@ -1761,7 +1864,7 @@ extension Ways {
     /// Describes CapDAG.Offer.Ways for polymorphic functions.
     public static var lungoType: LungoType<Ways> {
         LungoType<Ways>(
-            expr: Lungo.inductiveExpr(41),
+            expr: Lungo.inductiveExpr(43),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Lungo.nat).encode(&w, v.first)
@@ -1797,7 +1900,7 @@ extension Strand {
     /// Describes CapDAG.Offer.Strand for polymorphic functions.
     public static var lungoType: LungoType<Strand> {
         LungoType<Strand>(
-            expr: Lungo.inductiveExpr(42),
+            expr: Lungo.inductiveExpr(44),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Step.lungoType).encode(&w, v.steps)
@@ -1833,7 +1936,7 @@ extension Stands {
     /// Describes CapDAG.Offer.Stands for polymorphic functions.
     public static var lungoType: LungoType<Stands> {
         LungoType<Stands>(
-            expr: Lungo.inductiveExpr(43),
+            expr: Lungo.inductiveExpr(45),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.bool.encode(&w, v.each)
@@ -1865,7 +1968,7 @@ extension InstalledVersion {
     /// Describes CapDAG.Registry.Held.InstalledVersion for polymorphic functions.
     public static var lungoType: LungoType<InstalledVersion> {
         LungoType<InstalledVersion>(
-            expr: Lungo.inductiveExpr(44),
+            expr: Lungo.inductiveExpr(46),
             encode: { w, v in
                 switch v {
                 case .builtFor(let manifest):
@@ -1906,7 +2009,7 @@ extension TakenVersion {
     /// Describes CapDAG.Registry.Held.TakenVersion for polymorphic functions.
     public static var lungoType: LungoType<TakenVersion> {
         LungoType<TakenVersion>(
-            expr: Lungo.inductiveExpr(45),
+            expr: Lungo.inductiveExpr(47),
             encode: { w, v in
                 switch v {
                 case .runs(let at):
@@ -1954,7 +2057,7 @@ extension Listed {
     /// Describes CapDAG.Registry.Install.Listed for polymorphic functions.
     public static var lungoType: LungoType<Listed> {
         LungoType<Listed>(
-            expr: Lungo.inductiveExpr(46),
+            expr: Lungo.inductiveExpr(48),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.version)
@@ -1989,7 +2092,7 @@ extension Choice {
     /// Describes CapDAG.Registry.Install.Choice for polymorphic functions.
     public static var lungoType: LungoType<Choice> {
         LungoType<Choice>(
-            expr: Lungo.inductiveExpr(47),
+            expr: Lungo.inductiveExpr(49),
             encode: { w, v in
                 switch v {
                 case .current(let version):
@@ -2038,7 +2141,7 @@ extension Source {
     /// Describes CapDAG.Registry.Serve.Source for polymorphic functions.
     public static var lungoType: LungoType<Source> {
         LungoType<Source>(
-            expr: Lungo.inductiveExpr(48),
+            expr: Lungo.inductiveExpr(50),
             encode: { w, v in
                 switch v {
                 case .dev:
@@ -2084,7 +2187,7 @@ extension RunPhase {
     /// Describes CapDAG.Run.Control.RunPhase for polymorphic functions.
     public static var lungoType: LungoType<RunPhase> {
         LungoType<RunPhase>(
-            expr: Lungo.inductiveExpr(49),
+            expr: Lungo.inductiveExpr(51),
             encode: { w, v in
                 switch v {
                 case .running:
@@ -2132,7 +2235,7 @@ extension RunOutcome {
     /// Describes CapDAG.Run.Control.RunOutcome for polymorphic functions.
     public static var lungoType: LungoType<RunOutcome> {
         LungoType<RunOutcome>(
-            expr: Lungo.inductiveExpr(50),
+            expr: Lungo.inductiveExpr(52),
             encode: { w, v in
                 switch v {
                 case .completed:
@@ -2183,7 +2286,7 @@ extension RunAsk {
     /// Describes CapDAG.Run.Control.RunAsk for polymorphic functions.
     public static var lungoType: LungoType<RunAsk> {
         LungoType<RunAsk>(
-            expr: Lungo.inductiveExpr(51),
+            expr: Lungo.inductiveExpr(53),
             encode: { w, v in
                 switch v {
                 case .interrupt:
@@ -2231,7 +2334,7 @@ extension RunNext {
     /// Describes CapDAG.Run.Control.RunNext for polymorphic functions.
     public static var lungoType: LungoType<RunNext> {
         LungoType<RunNext>(
-            expr: Lungo.inductiveExpr(52),
+            expr: Lungo.inductiveExpr(54),
             encode: { w, v in
                 w.u32(0)
                 try RunPhase.lungoType.encode(&w, v.phase)
@@ -2274,7 +2377,7 @@ extension StepState {
     /// Describes CapDAG.Run.Step.StepState for polymorphic functions.
     public static var lungoType: LungoType<StepState> {
         LungoType<StepState>(
-            expr: Lungo.inductiveExpr(53),
+            expr: Lungo.inductiveExpr(55),
             encode: { w, v in
                 switch v {
                 case .waiting:
@@ -2334,7 +2437,7 @@ extension StepReport {
     /// Describes CapDAG.Run.Step.StepReport for polymorphic functions.
     public static var lungoType: LungoType<StepReport> {
         LungoType<StepReport>(
-            expr: Lungo.inductiveExpr(54),
+            expr: Lungo.inductiveExpr(56),
             encode: { w, v in
                 switch v {
                 case .progress(let complete):
@@ -2382,7 +2485,7 @@ extension Constraint {
     /// Describes TaggedUrn.Constraint for polymorphic functions.
     public static var lungoType: LungoType<Constraint> {
         LungoType<Constraint>(
-            expr: Lungo.inductiveExpr(55),
+            expr: Lungo.inductiveExpr(57),
             encode: { w, v in
                 switch v {
                 case .missing:
@@ -2425,7 +2528,7 @@ extension Pool {
     /// Describes CapDAG.Bifaci.Pools.Pool for polymorphic functions.
     public static var lungoType: LungoType<Pool> {
         LungoType<Pool>(
-            expr: Lungo.inductiveExpr(56),
+            expr: Lungo.inductiveExpr(58),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.name)
@@ -2459,7 +2562,7 @@ extension Rules {
     /// Describes CapDAG.Detect.Rules for polymorphic functions.
     public static var lungoType: LungoType<Rules> {
         LungoType<Rules>(
-            expr: Lungo.inductiveExpr(57),
+            expr: Lungo.inductiveExpr(59),
             encode: { w, v in
                 switch v {
                 case .unruled:
@@ -2500,7 +2603,7 @@ extension WfAsk {
     /// Describes CapDAG.Exec.WfAsk for polymorphic functions.
     public static var lungoType: LungoType<WfAsk> {
         LungoType<WfAsk>(
-            expr: Lungo.inductiveExpr(58),
+            expr: Lungo.inductiveExpr(60),
             encode: { w, v in
                 switch v {
                 case .unknown:
@@ -2556,7 +2659,7 @@ extension Step {
     /// Describes CapDAG.Offer.Step for polymorphic functions.
     public static var lungoType: LungoType<Step> {
         LungoType<Step>(
-            expr: Lungo.inductiveExpr(59),
+            expr: Lungo.inductiveExpr(61),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.cap)
@@ -2596,7 +2699,7 @@ extension Build {
     /// Describes CapDAG.Registry.Install.Build for polymorphic functions.
     public static var lungoType: LungoType<Build> {
         LungoType<Build>(
-            expr: Lungo.inductiveExpr(60),
+            expr: Lungo.inductiveExpr(62),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.platform)
@@ -2634,7 +2737,7 @@ extension RunAct {
     /// Describes CapDAG.Run.Control.RunAct for polymorphic functions.
     public static var lungoType: LungoType<RunAct> {
         LungoType<RunAct>(
-            expr: Lungo.inductiveExpr(61),
+            expr: Lungo.inductiveExpr(63),
             encode: { w, v in
                 switch v {
                 case .none:
@@ -2679,7 +2782,7 @@ extension Values {
     /// Describes TaggedUrn.Values for polymorphic functions.
     public static var lungoType: LungoType<Values> {
         LungoType<Values>(
-            expr: Lungo.inductiveExpr(62),
+            expr: Lungo.inductiveExpr(64),
             encode: { w, v in
                 switch v {
                 case .oneOf(let vs):
@@ -2722,7 +2825,7 @@ extension Taken {
     /// Describes CapDAG.Offer.Taken for polymorphic functions.
     public static var lungoType: LungoType<Taken> {
         LungoType<Taken>(
-            expr: Lungo.inductiveExpr(63),
+            expr: Lungo.inductiveExpr(65),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.node)
@@ -2757,7 +2860,7 @@ extension Given {
     /// Describes CapDAG.Offer.Given for polymorphic functions.
     public static var lungoType: LungoType<Given> {
         LungoType<Given>(
-            expr: Lungo.inductiveExpr(64),
+            expr: Lungo.inductiveExpr(66),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.node)
@@ -3180,6 +3283,17 @@ public func patience(_ unavailableFor: LungoNat?, _ grace: LungoNat) throws -> P
             try Lungo.nat.encode(&w, grace)
         },
         returns: .value(Patience.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Ready.next : Bool → List CapDAG.Bifaci.Ready.Standing → CapDAG.Bifaci.Ready.Next
+public func readyNext(_ spent: Bool, _ host_: [Standing]) throws -> Next {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dReady_dnext), typeArgs: [],
+        args: { w in
+            try Lungo.bool.encode(&w, spent)
+            try Lungo.list(Standing.lungoType).encode(&w, host_)
+        },
+        returns: .value(Next.lungoType))
 }
 
 /// Lean's CapDAG.Bifaci.Request.Emission.start : CapDAG.Bifaci.Request.Emission
@@ -3945,7 +4059,7 @@ public func joinOutcomes(_ a: RunOutcome, _ b: RunOutcome) throws -> RunOutcome 
 }
 
 /// Lean's CapDAG.Run.Control.next : CapDAG.Run.Control.RunPhase → CapDAG.Run.Control.RunAsk → CapDAG.Run.Control.RunNext
-public func next(_ a: RunPhase, _ a2: RunAsk) throws -> RunNext {
+public func controlNext(_ a: RunPhase, _ a2: RunAsk) throws -> RunNext {
     return try program.invoke(
         entry(capdagFormal__call_l_CapDAG_dRun_dControl_dnext), typeArgs: [],
         args: { w in
@@ -7516,6 +7630,228 @@ public let assuranceJSON = #"""
         "end": {
           "line": 229,
           "column": 81
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Ready.next_check_unasked",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Ready.next"
+      ],
+      "specifications": [],
+      "statement": "∀ (spent : Bool) (host : List CapDAG.Bifaci.Ready.Standing) (places : List Nat),\n  CapDAG.Bifaci.Ready.next spent host = CapDAG.Bifaci.Ready.Next.check places →\n    ∀ (p : Nat), p ∈ places → host[p]? = some CapDAG.Bifaci.Ready.Standing.unasked",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "1f19d3cefdd6a29796ecb9be11090c6611aacf8b00b9417a622e1e9bd87247fe",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Ready.lean",
+        "start": {
+          "line": 39,
+          "column": 1
+        },
+        "end": {
+          "line": 60,
+          "column": 17
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Ready.next_passed",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Ready.next"
+      ],
+      "specifications": [],
+      "statement": "∀ (spent : Bool) (host : List CapDAG.Bifaci.Ready.Standing),\n  CapDAG.Bifaci.Ready.Standing.passed ∈ host → CapDAG.Bifaci.Ready.next spent host = CapDAG.Bifaci.Ready.Next.ready",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "058c029b09a6f1e4b37f24b3485a12badee07197c9416ca13f25efd561b3e85a",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Ready.lean",
+        "start": {
+          "line": 34,
+          "column": 1
+        },
+        "end": {
+          "line": 37,
+          "column": 50
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Ready.next_patient_asks_one",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Ready.next"
+      ],
+      "specifications": [],
+      "statement": "∀ (host : List CapDAG.Bifaci.Ready.Standing) (places : List Nat),\n  CapDAG.Bifaci.Ready.next false host = CapDAG.Bifaci.Ready.Next.check places →\n    places.length = 1 ∧ ¬CapDAG.Bifaci.Ready.Standing.asked ∈ host",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "08670eeb14c8e9f94356e11f2b749eb8b26b0a3cea2bd785255560115fa7d0a3",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Ready.lean",
+        "start": {
+          "line": 77,
+          "column": 1
+        },
+        "end": {
+          "line": 91,
+          "column": 31
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Ready.next_refused",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Ready.next"
+      ],
+      "specifications": [],
+      "statement": "∀ (spent : Bool) (host : List CapDAG.Bifaci.Ready.Standing),\n  (∀ (s : CapDAG.Bifaci.Ready.Standing), s ∈ host → s = CapDAG.Bifaci.Ready.Standing.refused) →\n    CapDAG.Bifaci.Ready.next spent host = CapDAG.Bifaci.Ready.Next.ready",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "7b85bf3cfbdee7e82da127d68193390c9cbad82cc653d46630a802222b6eab3c",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Ready.lean",
+        "start": {
+          "line": 142,
+          "column": 1
+        },
+        "end": {
+          "line": 152,
+          "column": 82
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Ready.next_spent_asks_all",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Ready.next"
+      ],
+      "specifications": [],
+      "statement": "∀ (host : List CapDAG.Bifaci.Ready.Standing),\n  ¬CapDAG.Bifaci.Ready.Standing.passed ∈ host →\n    ∀ (p : Nat),\n      host[p]? = some CapDAG.Bifaci.Ready.Standing.unasked →\n        ∃ places,\n          CapDAG.Bifaci.Ready.next true host = CapDAG.Bifaci.Ready.Next.check places ∧\n            ∀ (q : Nat), host[q]? = some CapDAG.Bifaci.Ready.Standing.unasked → q ∈ places",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "30ec7d54f3b61c5dd8ae55df6d1e11632e8ee6c1d728c63a14a608201fef85f4",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Ready.lean",
+        "start": {
+          "line": 62,
+          "column": 1
+        },
+        "end": {
+          "line": 75,
+          "column": 29
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Ready.next_unanswered",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Ready.next"
+      ],
+      "specifications": [],
+      "statement": "∀ (spent : Bool) (host : List CapDAG.Bifaci.Ready.Standing),\n  CapDAG.Bifaci.Ready.next spent host = CapDAG.Bifaci.Ready.Next.unanswered →\n    CapDAG.Bifaci.Ready.Standing.silent ∈ host ∧\n      ∀ (s : CapDAG.Bifaci.Ready.Standing),\n        s ∈ host → s = CapDAG.Bifaci.Ready.Standing.silent ∨ s = CapDAG.Bifaci.Ready.Standing.refused",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "e11da59470c11338076f91ad840727e35575f6f868c92748c59018aca5c1834b",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Ready.lean",
+        "start": {
+          "line": 110,
+          "column": 1
+        },
+        "end": {
+          "line": 140,
+          "column": 18
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Ready.next_wait_asked",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Ready.next"
+      ],
+      "specifications": [],
+      "statement": "∀ (spent : Bool) (host : List CapDAG.Bifaci.Ready.Standing),\n  CapDAG.Bifaci.Ready.next spent host = CapDAG.Bifaci.Ready.Next.wait → CapDAG.Bifaci.Ready.Standing.asked ∈ host",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "07d67c453a1273418503eaaf8dbb78ce16e4744d847c937754e1db9bc0efd44d",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Ready.lean",
+        "start": {
+          "line": 93,
+          "column": 1
+        },
+        "end": {
+          "line": 108,
+          "column": 31
         }
       }
     },
@@ -14314,6 +14650,47 @@ public let assuranceJSON = #"""
         "end": {
           "line": 214,
           "column": 86
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Ready.next",
+      "module": "CapDAG.Bifaci.Ready",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_eq"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Ready.next_check_unasked",
+        "CapDAG.Bifaci.Ready.next_passed",
+        "CapDAG.Bifaci.Ready.next_patient_asks_one",
+        "CapDAG.Bifaci.Ready.next_refused",
+        "CapDAG.Bifaci.Ready.next_spent_asks_all",
+        "CapDAG.Bifaci.Ready.next_unanswered",
+        "CapDAG.Bifaci.Ready.next_wait_asked"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Ready.lean",
+        "start": {
+          "line": 56,
+          "column": 1
+        },
+        "end": {
+          "line": 68,
+          "column": 20
         }
       }
     },

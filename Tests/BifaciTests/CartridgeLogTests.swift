@@ -237,6 +237,76 @@ final class CartridgeLogTests: XCTestCase {
         try? await hostTask.value
     }
 
+    // TEST25066: a cartridge being started holds nothing else up. While one that
+    // never greets its host is waited for, a request to another is answered; and
+    // when the host ends, the one being started ends with it.
+    func test25066_aCartridgeBeingStartedHoldsNoOtherRequestUp() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("test25066-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: dir) }
+        let started = dir.appendingPathComponent("started")
+        let host = CartridgeHost.withFullPolicy()
+        for (name, script) in [
+            ("silent", "echo $$ > '\(started.path)'\nexec sleep 300\n"), ("ending", "exit 3\n"),
+        ] {
+            let cartridgeDir = dir.appendingPathComponent(name)
+            try fm.createDirectory(at: cartridgeDir, withIntermediateDirectories: true)
+            try Data(#"{"name":"\#(name)","version":"0.0.1","channel":"release","registry_url":null,"entry":"bin","installed_at":"2026-01-01T00:00:00Z","installed_from":"dev"}"#.utf8)
+                .write(to: cartridgeDir.appendingPathComponent("cartridge.json"))
+            let entryPoint = cartridgeDir.appendingPathComponent("bin")
+            try Data("#!/bin/sh\n\(script)".utf8).write(to: entryPoint)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entryPoint.path)
+            host.registerCartridge(path: entryPoint.path, cartridgeDir: cartridgeDir.path, capGroups: capGroupsFromUrns(["cap:\(name)"]), bundleSHA256: nil)
+        }
+
+        let engineToHost = Pipe()
+        let hostToEngine = Pipe()
+        let ended = expectation(description: "a host whose relay has closed does not wait for a start")
+        Thread.detachNewThread {
+            try? host.run(
+                relayRead: engineToHost.fileHandleForReading,
+                relayWrite: hostToEngine.fileHandleForWriting
+            ) { Data() }
+            ended.fulfill()
+        }
+        let engineWriter = FrameWriter(handle: engineToHost.fileHandleForWriting)
+        let engineReader = FrameReader(handle: hostToEngine.fileHandleForReading)
+        let ids = [MessageId.newUUID(), MessageId.newUUID()]
+        for (n, cap) in ["cap:silent", "cap:ending"].enumerated() {
+            try CborRuntimeTests.writeWithXid(
+                engineWriter,
+                CborRuntimeTests.addressed(
+                    Frame.req(id: ids[n], capUrn: cap, payload: Data(), contentType: "text/plain"),
+                    to: try host.cartridgeAddressForTest(n)
+                ),
+                xid: MessageId.newUUID()
+            )
+        }
+        let limit = DispatchTime.now().uptimeNanoseconds + 10_000_000_000
+        var answered: Frame?
+        while answered == nil, try engineReader.waitReadable(untilNanos: limit), let frame = try engineReader.read() {
+            if frame.frameType == .err { answered = frame }
+        }
+        XCTAssertEqual(answered?.id, ids[1], "answered while the first is waited for, whose own request goes on waiting")
+
+        // The start writes its process id as it runs.
+        var pid: pid_t?
+        for _ in 0..<500 where pid == nil {
+            pid = (try? String(contentsOf: started, encoding: .utf8)).flatMap {
+                pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            if pid == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        let process = try XCTUnwrap(pid, "the silent one was started")
+        try engineToHost.fileHandleForWriting.close()
+        await fulfillment(of: [ended], timeout: 10)
+        // The start itself collects the process its host stopped.
+        for _ in 0..<500 where kill(process, 0) == 0 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNotEqual(kill(process, 0), 0, "the one being started ended with its host")
+    }
+
     // TEST1714: a cartridge that ends while it starts, before it greets its
     // host, is said to have: the request that started it is answered
     // CARTRIDGE_UNAVAILABLE with how the process ended and what it wrote on

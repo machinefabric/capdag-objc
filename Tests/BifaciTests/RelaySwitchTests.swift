@@ -343,57 +343,6 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(reqSeen.wait(timeout: .now()), .timedOut, "no second call reaches the master")
     }
 
-    // TEST7424: whether a host is ready, and which of its cartridges is checked
-    // next. The first attached one is, in attach order, past those the host
-    // refused (a twin of one identity among them); one that did not pass is not
-    // attached, and the next is checked. The host is ready with the first that
-    // passes, and with none left to check; it is not when it answered no check.
-    func test7424_aHostIsCheckedByItsAttachedCartridgesInTurn() throws {
-        func record(_ id: String, _ sha256: String, refused: CartridgeAttachmentErrorKind?) -> InstalledCartridgeRecord {
-            InstalledCartridgeRecord(
-                registryURL: nil,
-                id: id,
-                channel: "release",
-                version: "1.0.0",
-                sha256: sha256,
-                capGroups: [],
-                attachmentError: refused.map {
-                    CartridgeAttachmentError(kind: $0, message: "\(id) is refused", detectedAtUnixSeconds: 0)
-                },
-                runtimeStats: nil,
-                lifecycle: .operational
-            )
-        }
-        let twin = record("twin", String(repeating: "a", count: 64), refused: .duplicate)
-        let first = record("first", String(repeating: "b", count: 64), refused: nil)
-        let second = record("second", String(repeating: "c", count: 64), refused: nil)
-
-        let checkFirst = HostReadiness.check(try CartridgeAddress.of(first))
-        let checkSecond = HostReadiness.check(try CartridgeAddress.of(second))
-
-        var host = [twin, twin, first, second]
-        XCTAssertEqual(try hostReadiness(host, checked: []), checkFirst, "the first attached, past the refused twins")
-        XCTAssertEqual(try hostReadiness([second, first], checked: []), checkSecond, "attach order decides")
-        XCTAssertEqual(try hostReadiness(host, checked: [.passed]), .ready, "one that passes is enough")
-        XCTAssertEqual(try hostReadiness([twin, twin], checked: []), .ready, "nothing attached is not checked")
-
-        var failed = FailedChecks()
-        for outcome in [CheckOutcome.failed, .silent] {
-            failed.add(try CartridgeAddress.of(first), why: "it answered wrongly")
-            host = try failed.marked(host)
-            XCTAssertEqual(try hostReadiness(host, checked: [outcome]), checkSecond, "the next, whatever the first came to")
-        }
-        XCTAssertEqual(host[2].attachmentError?.message, "it answered wrongly")
-        XCTAssertEqual(host[0].attachmentError?.message, "twin is refused", "the host's own reason stands")
-        failed.add(try CartridgeAddress.of(second), why: "it answered wrongly too")
-        host = try failed.marked(host)
-        XCTAssertEqual(try hostReadiness(host, checked: [.silent, .failed]), .ready, "none is left")
-        XCTAssertEqual(try hostReadiness(host, checked: [.silent, .silent]), .unanswered)
-
-        XCTAssertNotNil(try failed.marked([first])[0].attachmentError, "it stays failed while its host lists it")
-        XCTAssertNil(try failed.marked([second])[0].attachmentError, "one that was removed and comes back is checked anew")
-    }
-
     private static func ownCap(_ id: String) -> String {
         "cap:in=\"media:void\";test-\(id);out=\"media:void\""
     }
@@ -411,7 +360,7 @@ final class CborRelaySwitchTests: XCTestCase {
     /// probe with an echo for the cartridges of `runs` and with the ERR of a
     /// broken one for the others, and goes on listing every one as attached. It
     /// says what it holds as it joins (`joinsWith`) or right after.
-    private func hostOf(_ ids: [String], runs: Set<String>, joinsWith: Bool) -> (SocketPair, Asked) {
+    private func hostOf(_ ids: [String], runs: Set<String>, joinsWith: Bool, silent: Set<String> = []) -> (SocketPair, Asked) {
         let pair1 = FileHandle.socketPair()
         let pair2 = FileHandle.socketPair()
         let asked = Asked()
@@ -455,6 +404,7 @@ final class CborRelaySwitchTests: XCTestCase {
                         return XCTFail("a probe names its cartridge")
                     }
                     asked.add(target.id)
+                    if silent.contains(target.id) { continue }
                     let answer: [Frame] = runs.contains(target.id)
                         ? [
                             Frame.streamStart(reqId: asking.id, streamId: "echo", mediaUrn: "media:"),
@@ -496,6 +446,29 @@ final class CborRelaySwitchTests: XCTestCase {
         for running in ["three", "four"] {
             XCTAssertNil(rows[running]?.attachmentError)
             XCTAssertEqual(try switch_.routableMaster(forCap: Self.ownCap(running)), 0)
+        }
+    }
+
+    // TEST25067: cartridges that never answer their check cost their host one
+    // patience, however many there are: past it every one not yet asked is asked
+    // at once, and the first that passes makes the host ready. A host whose
+    // first cartridge passes asks no other.
+    func test25067_silentCartridgesCostAHostOnePatience() throws {
+        for (ids, silent) in [(["one", "two", "three", "four"], 3), (["four", "one"], 0)] {
+            let (pair, asked) = hostOf(ids, runs: ["four"], joinsWith: true, silent: ["one", "two", "three"])
+            let switch_ = try RelaySwitch(sockets: [], policy: HostPolicy(network: .full))
+            defer { switch_.shutdown() }
+            let began = Date()
+            let joined = expectation(description: "the silent ones are waited for once, not one after another")
+            DispatchQueue.global().async {
+                XCTAssertNoThrow(try switch_.addMaster(pair))
+                joined.fulfill()
+            }
+            wait(for: [joined], timeout: HOST_PATIENCE * 2)
+            XCTAssertEqual(Date().timeIntervalSince(began) >= HOST_PATIENCE, silent > 0)
+            XCTAssertEqual(switch_.getMasterHealth().first?.healthy, true)
+            XCTAssertEqual(asked.all, Array(ids[...silent]), "in attach order, and no more than are needed")
+            XCTAssertEqual(try switch_.routableMaster(forCap: Self.ownCap("four")), 0)
         }
     }
 

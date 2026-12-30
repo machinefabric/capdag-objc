@@ -698,10 +698,19 @@ func cartridgeDeathReport(
     }
 }
 
+/// Why a cartridge could not be started, as each request that waited for it is
+/// told.
+private struct CartridgeStartFailure {
+    let code: String
+    let message: String
+}
+
 /// Events from reader threads, delivered to the main run() loop.
 private enum CartridgeEvent {
     case frame(cartridgeIdx: Int, generation: UInt64, frame: Frame)
     case death(cartridgeIdx: Int, generation: UInt64, stream: CartridgeStreamEnd)
+    /// The start of a cartridge ended: ready, or with what its requests are told.
+    case startEnded(cartridgeIdx: Int, failure: CartridgeStartFailure?)
     case relayFrame(Frame)
     case relayClosed
     /// Periodic wakeup to republish runtime stats via RelayNotify.
@@ -801,6 +810,13 @@ private class ManagedCartridge {
     /// carried that could drift.
     var capGroups: [CapGroup]
     var running: Bool
+    /// Set while the cartridge is being started, beside the host's loop: the
+    /// frames addressed to it since, in the order they came. It is given them
+    /// once it is ready.
+    var starting: [Frame]?
+    /// The process being started: the host stops it when it gives the start up,
+    /// and the start itself collects it.
+    var startingPid: pid_t?
     /// Monotonic process generation. Reader events carry this value so a late
     /// event from a retired process cannot affect its replacement.
     var generation: UInt64
@@ -1150,6 +1166,16 @@ private class ManagedCartridge {
             }
         }
         pid = nil
+    }
+
+    /// Give the start of this cartridge up, and answer the frames kept for it:
+    /// its process is stopped, and the start collects it. Caller must hold the
+    /// host's `stateLock`.
+    func giveUpStart() -> [Frame] {
+        if let startingPid { kill(startingPid, SIGKILL) }
+        startingPid = nil
+        defer { starting = nil }
+        return starting ?? []
     }
 
     /// Write a frame to this cartridge's stdin (thread-safe).
@@ -1944,6 +1970,14 @@ public final class CartridgeHost: @unchecked Sendable {
                 cartridge.helloFailed = false
                 cartridge.lifecycle = .discovered
                 cartridge.isRemoved = true
+                // One being started is stopped, and the requests that wait for
+                // it are told why.
+                if cartridge.starting != nil {
+                    refuseKeptLocked(cartridge.giveUpStart(), CartridgeStartFailure(
+                        code: "CARTRIDGE_UNAVAILABLE",
+                        message: "the cartridge was removed while it was being started"
+                    ))
+                }
                 if !cartridge.running {
                     continue
                 }
@@ -2247,6 +2281,9 @@ public final class CartridgeHost: @unchecked Sendable {
                 case .death(let cartridgeIdx, let generation, let stream):
                     handleCartridgeDeath(cartridgeIdx: cartridgeIdx, generation: generation, stream: stream)
                     return false
+                case .startEnded(let cartridgeIdx, let failure):
+                    finishStart(cartridgeIdx: cartridgeIdx, failure: failure)
+                    return false
                 case .statsRefresh:
                     // Re-emit RelayNotify only when at least one cartridge is
                     // running, so an idle host doesn't burn bandwidth. Runtime
@@ -2287,6 +2324,8 @@ public final class CartridgeHost: @unchecked Sendable {
         var deathNotifications: [(idx: Int, pid: pid_t?, name: String)] = []
         stateLock.lock()
         for (idx, cartridge) in cartridges.enumerated() {
+            // One being started is stopped with it.
+            _ = cartridge.giveUpStart()
             // Close the writer first — that closes the stdin handle
             // and atomically transitions the writer to the closed
             // state, so any racing `writeFrame()` returns
@@ -2407,42 +2446,13 @@ public final class CartridgeHost: @unchecked Sendable {
                 sendToRelay(err)
                 return
             }
-            let needsSpawn = !cartridges[cartridgeIdx].running
+            // Start it if it is not running. It is started beside this loop, and
+            // given this request and what follows once it is ready; a start that
+            // fails answers them (`finishStart`).
+            let begins = !cartridges[cartridgeIdx].running && cartridges[cartridgeIdx].starting == nil
+            if begins { cartridges[cartridgeIdx].starting = [] }
             stateLock.unlock()
-
-            // Spawn on demand if registered but not running
-            if needsSpawn {
-                do {
-                    try spawnCartridge(at: cartridgeIdx)
-                } catch CartridgeHostError.cartridgeRefused(let why) {
-                    // A bundled cartridge the host will not start is refused
-                    // by name, with why — Environment.
-                    var err = Frame.err(id: frame.id, code: "CARTRIDGE_REFUSED", attributionClass: .environment, message: why)
-                    err.routingId = xid
-                    sendToRelay(err)
-                    return
-                } catch {
-                    // A cartridge that could not be started is told why:
-                    // CARTRIDGE_UNAVAILABLE, with the failure recorded against
-                    // it, which the next RelayNotify carries. The host and its
-                    // other cartridges go on. Mirrors the reference host.
-                    stateLock.lock()
-                    let recorded = cartridges[cartridgeIdx].attachmentError?.message
-                    stateLock.unlock()
-                    let message: String
-                    if let recorded = recorded {
-                        message = recorded
-                    } else if case CartridgeHostError.handshakeFailed(let said) = error {
-                        message = said
-                    } else {
-                        message = "\(error)"
-                    }
-                    var err = Frame.err(id: frame.id, code: "CARTRIDGE_UNAVAILABLE", attributionClass: .environment, message: message)
-                    err.routingId = xid
-                    sendToRelay(err)
-                    return
-                }
-            }
+            if begins { beginStart(cartridgeIdx: cartridgeIdx) }
 
             // Record in INCOMING_RXIDS: (XID, RID) → cartridge_idx
             let key = RxidKey(xid: xid, rid: frame.id)
@@ -2454,7 +2464,7 @@ public final class CartridgeHost: @unchecked Sendable {
             stateLock.unlock()
 
             os_log(.debug, log: Self.log, "[handleRelayFrame] REQ dispatched to cartridge %d cap=%{public}@ xid=%{public}@ rid=%{public}@", cartridgeIdx, String(describing: frame.cap), String(describing: xid), String(describing: frame.id))
-            if !cartridge.writeFrame(delivered) {
+            if !deliver(delivered, to: cartridge) {
                 // Cartridge is dead — send ERR with XID and clean up
                 let deathMsg = cartridge.lastDeathMessage ?? "Cartridge exited while processing request"
                 var err = Frame.err(id: frame.id, code: "CARTRIDGE_DIED", attributionClass: .environment, message: deathMsg)
@@ -2564,7 +2574,7 @@ public final class CartridgeHost: @unchecked Sendable {
             let isTerminal = frame.frameType.isTerminal
 
             // If the cartridge is dead, send ERR to engine with XID and clean up
-            if !cartridge.writeFrame(frame) {
+            if !deliver(frame, to: cartridge) {
                 let flowKey = FlowKey(rid: frame.id, xid: xid)
                 stateLock.lock()
                 let nextSeq = (outgoingMaxSeq.removeValue(forKey: flowKey) ?? 0) + 1
@@ -2626,7 +2636,7 @@ public final class CartridgeHost: @unchecked Sendable {
 
             if let idx = cartridgeIdx {
                 let cartridge = cartridges[idx]
-                let _ = cartridge.writeFrame(frame)
+                _ = deliver(frame, to: cartridge)
             } else {
                 // A LOG that crossed its peer request's terminal is a benign
                 // straggler (never a drop); one for a RID never routed here
@@ -2671,7 +2681,7 @@ public final class CartridgeHost: @unchecked Sendable {
             touchIncomingRxidLocked(key)
             let cartridge = cartridges[cartridgeIdx]
             stateLock.unlock()
-            let _ = cartridge.writeFrame(frame)
+            _ = deliver(frame, to: cartridge)
 
         case .cancel:
             // Cancel from relay — route to the cartridge handling this request.
@@ -2714,7 +2724,7 @@ public final class CartridgeHost: @unchecked Sendable {
                 fputs("[CartridgeHost] Cancel cooperative for cartridge \(cartridgeIdx) rid=\(rid)\n", stderr)
                 let cartridge = cartridges[cartridgeIdx]
                 stateLock.unlock()
-                let _ = cartridge.writeFrame(frame)
+                _ = deliver(frame, to: cartridge)
 
                 // Also cascade: send Cancel to relay for each peer call spawned
                 // by this request, under the same reason.
@@ -3395,6 +3405,8 @@ public final class CartridgeHost: @unchecked Sendable {
                 }
             case .death(let cartridgeIdx, let generation, let stream):
                 handleCartridgeDeath(cartridgeIdx: cartridgeIdx, generation: generation, stream: stream)
+            case .startEnded(let cartridgeIdx, let failure):
+                finishStart(cartridgeIdx: cartridgeIdx, failure: failure)
             case .relayFrame(let frame):
                 handleRelayFrame(frame)
             case .relayClosed:
@@ -3697,7 +3709,105 @@ public final class CartridgeHost: @unchecked Sendable {
         }
     }
 
-    /// Spawn a registered cartridge binary on demand.
+    /// Give a frame of the relay's to a cartridge, or keep it for one that is
+    /// being started. Returns false when the cartridge is dead. Every frame of
+    /// the relay's is handled on the host's loop, so the order they came in is
+    /// the order they are given in.
+    private func deliver(_ frame: Frame, to cartridge: ManagedCartridge) -> Bool {
+        stateLock.lock()
+        if cartridge.starting != nil {
+            cartridge.starting?.append(frame)
+            stateLock.unlock()
+            return true
+        }
+        stateLock.unlock()
+        return cartridge.writeFrame(frame)
+    }
+
+    /// Start a cartridge beside the host's loop, on a thread of its own. Its end
+    /// comes back as `.startEnded`. (matches Rust `begin_start`)
+    private func beginStart(cartridgeIdx: Int) {
+        Thread.detachNewThread { [self] in
+            var failure: CartridgeStartFailure?
+            do {
+                try spawnCartridge(at: cartridgeIdx)
+            } catch CartridgeHostError.cartridgeRefused(let why) {
+                // A bundled cartridge the host will not start is refused by
+                // name, with why.
+                failure = CartridgeStartFailure(code: "CARTRIDGE_REFUSED", message: why)
+            } catch {
+                // Any other start that fails is told why, with the failure
+                // recorded against the cartridge when there is one.
+                stateLock.lock()
+                let recorded = cartridges[cartridgeIdx].attachmentError?.message
+                stateLock.unlock()
+                let message: String
+                if let recorded {
+                    message = recorded
+                } else if case CartridgeHostError.handshakeFailed(let said) = error {
+                    message = said
+                } else {
+                    message = "\(error)"
+                }
+                failure = CartridgeStartFailure(code: "CARTRIDGE_UNAVAILABLE", message: message)
+            }
+            pushEvent(.startEnded(cartridgeIdx: cartridgeIdx, failure: failure))
+        }
+    }
+
+    /// The start of a cartridge ended. One that is ready is given the frames
+    /// kept for it, after the policy the start gave it; one that is not has each
+    /// request kept for it told why. (matches Rust `finish_start`)
+    private func finishStart(cartridgeIdx: Int, failure: CartridgeStartFailure?) {
+        stateLock.lock()
+        let cartridge = cartridges[cartridgeIdx]
+        // One whose start was given up (its install was retired) has been
+        // stopped, and its requests answered.
+        guard let kept = cartridge.starting else {
+            stateLock.unlock()
+            return
+        }
+        cartridge.starting = nil
+        cartridge.startingPid = nil
+        if let failure {
+            refuseKeptLocked(kept, failure)
+            stateLock.unlock()
+            return
+        }
+        stateLock.unlock()
+        guard let refused = kept.firstIndex(where: { !cartridge.writeFrame($0) }) else { return }
+        // It ended again already. Its death may have come before this, so what
+        // was kept since is answered here; what the death answered is not asked
+        // for any more.
+        stateLock.lock()
+        refuseKeptLocked(kept, CartridgeStartFailure(
+            code: "CARTRIDGE_DIED",
+            message: cartridge.lastDeathMessage ?? "Cartridge ended before it took frame \(refused) of its requests"
+        ))
+        stateLock.unlock()
+    }
+
+    /// Answer each request among the frames kept for a cartridge that is still
+    /// waited for with why it will not be served, and forget it. Caller must
+    /// hold `stateLock`.
+    private func refuseKeptLocked(_ kept: [Frame], _ failure: CartridgeStartFailure) {
+        for frame in kept where frame.frameType == .req {
+            guard let xid = frame.routingId else { continue }
+            let key = RxidKey(xid: xid, rid: frame.id)
+            guard incomingRxids.removeValue(forKey: key) != nil else { continue }
+            incomingRxidsTouched.removeValue(forKey: key)
+            incomingBodyDone.remove(key)
+            incomingResponseDone.remove(key)
+            // What the switch still sends of it is a straggler.
+            noteReleasedRidLocked(frame.id)
+            var err = Frame.err(id: frame.id, code: failure.code, attributionClass: .environment, message: failure.message)
+            err.routingId = xid
+            sendToRelay(err)
+        }
+    }
+
+    /// Start a registered cartridge binary: `beginStart` runs it on a thread of
+    /// its own.
     ///
     /// Performs posix_spawn + HELLO handshake + starts reader thread.
     /// Does NOT hold stateLock during blocking operations (handshake).
@@ -3759,6 +3869,13 @@ public final class CartridgeHost: @unchecked Sendable {
         // cartridge wrote on stderr, and a full pipe never blocks it.
         stateLock.lock()
         let starting = cartridges[idx]
+        // From here the host stops the process when it ends or gives the start
+        // up. One it gave up meanwhile is stopped here, and its greeting ends.
+        if starting.starting == nil {
+            kill(pid, SIGKILL)
+        } else {
+            starting.startingPid = pid
+        }
         stateLock.unlock()
         _ = starting.takeStderrTail()
         startCartridgeStderrThread(cartridgeIdx: idx, cartridge: starting, handle: stderrHandle)
@@ -3897,6 +4014,17 @@ public final class CartridgeHost: @unchecked Sendable {
         // owner of stdin; we don't store the handle separately.
         stateLock.lock()
         let cartridge = cartridges[idx]
+        // Given up as it became ready: it is stopped, and nothing runs.
+        guard cartridge.starting != nil else {
+            stateLock.unlock()
+            kill(pid, SIGKILL)
+            _ = waitpid(pid, nil, 0)
+            writer.close()
+            stdoutHandle.closeFile()
+            stderrHandle.closeFile()
+            throw CartridgeHostError.handshakeFailed("its start was given up")
+        }
+        cartridge.startingPid = nil
         cartridge.pid = pid
         // A fresh process from the install directory: hash what was launched.
         cartridge.directoryHash = nil
@@ -4238,6 +4366,7 @@ public final class CartridgeHost: @unchecked Sendable {
         // completes before the close or fails cleanly with
         // `FrameError.ioError("writer closed")`.
         for (idx, cartridge) in cartridges.enumerated() {
+            _ = cartridge.giveUpStart()
             cartridge.writerLock.lock()
             cartridge.writer?.close()
             cartridge.writer = nil

@@ -574,3 +574,43 @@ enum InstalledVersionModel {
         }
     }
 }
+
+// MARK: - Whether a host is ready
+
+/// Where a cartridge of a host stands with the switch
+/// (`formal/CapDAG/Bifaci/Ready.lean`).
+enum HostStanding: Equatable {
+    case unasked, asked, passed, failed, silent, refused
+
+    fileprivate var model: CapDAGFormal.Standing {
+        switch self {
+        case .unasked: return .unasked
+        case .asked: return .asked
+        case .passed: return .passed
+        case .failed: return .failed
+        case .silent: return .silent
+        case .refused: return .refused
+        }
+    }
+}
+
+/// What a switch does next about a host whose cartridges stand so.
+enum HostStep: Equatable {
+    /// Check the cartridges at these places, side by side.
+    case check([Int])
+    case wait
+    case ready
+    /// The host answered no check at all.
+    case unanswered
+
+    /// The step the model decides; `spent` is whether the host's patience has
+    /// passed since its first check.
+    static func next(spent: Bool, _ host: [HostStanding]) -> HostStep {
+        switch decided({ try CapDAGFormal.readyNext(spent, host.map(\.model)) }) {
+        case .check(let places): return .check(places.map { Int(count($0)) })
+        case .wait: return .wait
+        case .ready: return .ready
+        case .unanswered: return .unanswered
+        }
+    }
+}

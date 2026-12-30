@@ -673,10 +673,11 @@ public final class RelaySwitch: @unchecked Sendable {
             // check; it joins so its `installed_cartridges` attachment errors
             // reach the engine.
             do {
-                try opening.checkHost(reader: socketReader, writer: socketWriter, seqAssigner: seqAssigner) {
+                let unanswered = try opening.checkHost(reader: socketReader, writer: socketWriter, seqAssigner: seqAssigner) {
                     xidCounter += 1
                     return MessageId.uint(xidCounter)
                 }
+                try endChecksLocked(masterIdx, unanswered)
             } catch {
                 throw RelaySwitchError.protocolError("master \(masterIdx): \(error)")
             }
@@ -1013,12 +1014,15 @@ public final class RelaySwitch: @unchecked Sendable {
         // unhealthy masters). Mirrors Rust `add_master`.
         var identityFailure: String? = nil
         do {
-            try opening.checkHost(reader: socketReader, writer: socketWriter, seqAssigner: seqAssigner) {
+            let unanswered = try opening.checkHost(reader: socketReader, writer: socketWriter, seqAssigner: seqAssigner) {
                 lock.lock()
                 defer { lock.unlock() }
                 xidCounter += 1
                 return MessageId.uint(xidCounter)
             }
+            lock.lock()
+            defer { lock.unlock() }
+            try endChecksLocked(masterIdx, unanswered)
         } catch {
             let failure = "new master \(masterIdx): \(error)"
             identityFailure = failure
@@ -2504,42 +2508,50 @@ public final class RelaySwitch: @unchecked Sendable {
         return true
     }
 
-    /// Check a registered master's cartridges until it is known whether it is
-    /// ready (`hostReadiness`), marking each that does not pass in its
-    /// inventory. A ready master flips healthy and the cap table is rebuilt so
-    /// its cartridges' caps become routable; one that is not stays unhealthy
-    /// with why in `lastError`. Mirrors Rust's run_identity_probe_via_relay +
-    /// the driver's success/failure arms.
+    /// Record the checks of a host that nothing had answered when it was ready,
+    /// as requests that ended: what still answers one, once the host's start of
+    /// a cartridge ends, is a straggler and not a frame of no request. Caller
+    /// MUST hold `lock`, or be `init`. (matches Rust `end_checks`)
+    private func endChecksLocked(_ masterIdx: Int, _ checks: [RequestKey]) throws {
+        for key in checks {
+            let state = RequestState(
+                routing: RoutingEntry(sourceMasterIdx: nil, destinationMasterIdx: masterIdx),
+                origin: nil,
+                externalChannel: nil,
+                isPeer: false,
+                initialCredit: UInt64(Limits().initialCredit)
+            )
+            state.capUrn = CSCapIdentity as String
+            try requests.register(key, state)
+            requests.terminate(key, kind: .err)
+        }
+    }
+
+    /// Check a registered master's cartridges through the relay's own routing
+    /// until it is known whether it is ready (`HostCheck`), marking each that
+    /// does not pass in its inventory. A ready master flips healthy and the cap
+    /// table is rebuilt so its cartridges' caps become routable; one that is not
+    /// stays unhealthy with why in `lastError`. Mirrors Rust's
+    /// run_identity_probe_via_relay + the driver's success/failure arms.
     private func runIdentityProbeViaRelay(_ masterIdx: Int) {
         lock.lock()
         let gone = isShutdown || masterIdx >= masters.count
         lock.unlock()
         if gone { return }
 
+        // The answers of every check come here.
+        let channel = ResponseChannel()
+        var made: [RoutingKey] = []
         var failure: String?
         do {
-            try checkCartridgesInTurn(
-                holds: {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    return masters[masterIdx].installedCartridges
-                },
-                check: { try probeIdentity(of: $0, masterIdx: masterIdx) },
-                fail: { target, why in
-                    lock.lock()
-                    defer { lock.unlock() }
-                    let master = masters[masterIdx]
-                    master.failedChecks.add(target, why: why)
-                    master.installedCartridges = try master.failedChecks.marked(master.installedCartridges)
-                    master.caps = RelayNotifyCapabilitiesPayload(installedCartridges: master.installedCartridges).capUrns()
-                    rebuildCapabilities()
-                }
-            )
+            try checkMaster(masterIdx, answers: channel, made: &made)
         } catch {
             failure = "\(error)"
         }
 
         lock.lock()
+        // However it ended, no request of it is left.
+        for key in made { cleanupProbeRouting(key: key, kind: .err) }
         masters[masterIdx].healthy = failure == nil
         masters[masterIdx].lastError = failure
         rebuildCapTable()
@@ -2552,91 +2564,85 @@ public final class RelaySwitch: @unchecked Sendable {
         }
     }
 
-    /// Check that one cartridge of a registered master answers a call made of
-    /// it through the relay.
-    ///
-    /// Sends CAP_IDENTITY REQ + STREAM_START + CHUNK(nonce) + STREAM_END +
-    /// END (all on a fresh `(xid, rid)` flow) and awaits the host's nonce
-    /// echo via a response channel registered in
-    /// `externalResponseChannels` — the master reader thread diverts the
-    /// echo frames there. Throws `CartridgeCheckFailure` when the cartridge
-    /// does not pass; any other error is the host's. Mirrors Rust's
-    /// probe_identity_of.
-    private func probeIdentity(of target: CartridgeAddress, masterIdx: Int) throws {
-        let runtimeProbeTimeout = IDENTITY_PROBE_TIMEOUT
-        let channel = ResponseChannel()
-
-        // Build the probe flow and register its response channel + routing
-        // under the lock, then send the five frames. Holding the lock for
-        // the sends matches the rest of the switch (handleMasterFrame /
-        // sendToMaster also write under the lock); the frames are tiny so
-        // the unix-socket write does not block.
-        lock.lock()
-        if isShutdown || masterIdx >= masters.count {
+    private func checkMaster(_ masterIdx: Int, answers: ResponseChannel, made: inout [RoutingKey]) throws {
+        var check = HostCheck()
+        while true {
+            lock.lock()
+            let held = masters[masterIdx].installedCartridges
             lock.unlock()
+            let until: UInt64
+            switch try check.next(held) {
+            case .ready: return
+            case .unanswered(let why): throw RelaySwitchError.protocolError(why)
+            case .wait(let untilNanos): until = untilNanos
+            case .check(let targets):
+                for target in targets {
+                    let key = try sendProbe(to: target, masterIdx: masterIdx, answers: answers, made: &made)
+                    check.asked(target, key: key)
+                }
+                continue
+            }
+            let failures: [CheckFailure]
+            if let frame = answers.recv(deadline: DispatchTime(uptimeNanoseconds: until)) {
+                failures = check.answered(frame)
+            } else {
+                failures = check.overdue()
+            }
+            if failures.isEmpty { continue }
+            lock.lock()
+            defer { lock.unlock() }
+            let master = masters[masterIdx]
+            master.installedCartridges = try master.failedChecks.take(failures, master.installedCartridges)
+            master.caps = RelayNotifyCapabilitiesPayload(installedCartridges: master.installedCartridges).capUrns()
+            rebuildCapabilities()
+        }
+    }
+
+    /// Send the identity probe to one cartridge of a registered master: REQ +
+    /// STREAM_START + CHUNK(nonce) + STREAM_END + END on a fresh `(xid, rid)`
+    /// flow, whose echo the master reader thread diverts to `answers`.
+    ///
+    /// The channel and routing are registered and the frames sent under the
+    /// lock, as the rest of the switch writes; the frames are tiny, so the
+    /// unix-socket write does not block.
+    private func sendProbe(
+        to target: CartridgeAddress, masterIdx: Int, answers: ResponseChannel, made: inout [RoutingKey]
+    ) throws -> RoutingKey {
+        lock.lock()
+        defer { lock.unlock() }
+        if isShutdown || masterIdx >= masters.count {
             throw RelaySwitchError.protocolError("identity probe: master \(masterIdx) is gone")
         }
         xidCounter += 1
-        let xid = MessageId.uint(xidCounter)
-        let rid = MessageId.newUUID()
-        let key = RoutingKey(xid: xid, rid: rid)
-
-        externalResponseChannels[key] = channel
-        let probeState = RequestState(
+        let key = RoutingKey(xid: MessageId.uint(xidCounter), rid: MessageId.newUUID())
+        let state = RequestState(
             routing: RoutingEntry(sourceMasterIdx: nil, destinationMasterIdx: masterIdx),
             origin: nil,
             externalChannel: nil,
             isPeer: false,
             initialCredit: masterInitialCredit(masterIdx)
         )
-        probeState.capUrn = CSCapIdentity as String
-        try? requests.register(key, probeState)
-
-        var sendError: String? = nil
-        do {
-            var probe = identityProbeFrames(rid: rid, xid: xid)
-            target.stamp(&probe[0])
-            for var frame in probe {
-                try writeToMasterIdx(masterIdx, &frame)
-            }
-        } catch {
-            sendError = "identity probe send failed: \(error)"
-        }
-        lock.unlock()
-
-        var passed = false
-        defer {
-            lock.lock()
-            cleanupProbeRouting(key: key, rid: rid, kind: passed ? .end : .err)
-            lock.unlock()
-        }
-        if let sendError = sendError {
-            throw RelaySwitchError.protocolError(sendError)
-        }
-
-        // Await the echo OUTSIDE the lock so the reader thread can deliver
-        // frames to the channel. Cartridge contract: the identity handler
-        // echoes the nonce back as STREAM_START + CHUNK(nonce) + STREAM_END
-        // + END on the same flow.
-        let deadline = DispatchTime.now() + runtimeProbeTimeout
-        var echo = IdentityEcho()
-        while !passed {
-            guard let frame = channel.recv(deadline: deadline) else {
-                throw CartridgeCheckFailure(outcome: .silent, why: "runtime identity probe timed out after \(runtimeProbeTimeout)s")
-            }
+        state.capUrn = CSCapIdentity as String
+        try requests.register(key, state)
+        externalResponseChannels[key] = answers
+        made.append(key)
+        var probe = identityProbeFrames(rid: key.rid, xid: key.xid)
+        target.stamp(&probe[0])
+        for var frame in probe {
             do {
-                passed = try echo.accept(frame)
+                try writeToMasterIdx(masterIdx, &frame)
             } catch {
-                throw CartridgeCheckFailure(outcome: .failed, why: "identity verification failed: \(error)")
+                throw RelaySwitchError.protocolError("identity probe send failed: \(error)")
             }
         }
+        return key
     }
 
     /// Purge the routing/response-channel entries a probe registered.
     /// Termination is the single L7 cleanup point: whether the probe
     /// succeeded (kind end) or failed/timed out (kind err), zero state for
     /// the key remains afterwards. Caller MUST hold `lock`.
-    private func cleanupProbeRouting(key: RoutingKey, rid: MessageId, kind: TerminalKind) {
+    private func cleanupProbeRouting(key: RoutingKey, kind: TerminalKind) {
         externalResponseChannels.removeValue(forKey: key)
         requests.terminate(key, kind: kind)
     }
