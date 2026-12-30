@@ -420,7 +420,11 @@ final class CborRelaySwitchTests: XCTestCase {
             return [
                 "registry_url": NSNull(), "channel": "release", "id": id, "version": "1.0.0",
                 "sha256": String(format: "%064x", number), "lifecycle": "operational",
-                "runtime_stats": ["running": true, "pools": Self.testPoolStatesJSON(capUrns: caps)] as [String: Any],
+                "runtime_stats": [
+                    "running": true, "pools": Self.testPoolStatesJSON(capUrns: caps),
+                    "active_request_count": 0, "peer_request_count": 0,
+                    "memory_footprint_mb": 0, "memory_rss_mb": 0, "restart_count": 0,
+                ] as [String: Any],
                 "cap_groups": [["name": "test", "adapter_urns": [String](), "caps": caps.map {
                     ["urn": $0, "title": "test", "aliases": ["test"], "args": [Any]()] as [String: Any]
                 }] as [String: Any]],
@@ -433,6 +437,7 @@ final class CborRelaySwitchTests: XCTestCase {
         DispatchQueue.global().async {
             let reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
+            let seq = SeqAssigner()
             for held in says {
                 try? writer.write(Frame.relayNotify(manifest: held, limits: Limits()))
             }
@@ -460,6 +465,7 @@ final class CborRelaySwitchTests: XCTestCase {
                         : [Frame.err(id: asking.id, code: "BROKEN", attributionClass: .environment, message: "\(target.id) is broken")]
                     for var reply in answer {
                         reply.routingId = asking.routingId
+                        seq.assign(&reply)
                         try? writer.write(reply)
                     }
                 default:
