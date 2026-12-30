@@ -614,3 +614,62 @@ enum HostStep: Equatable {
         }
     }
 }
+
+// MARK: - Greeting installed cartridges
+
+/// The greeting of the cartridges installed, each by its name, and whom a crash
+/// of the host's process meanwhile is blamed on. The rule is the proved model's
+/// (`formal/CapDAG/Bifaci/Greet.lean`).
+///
+/// Starting a cartridge can take the host's process down, so a host writes this
+/// down before it starts one, as it stands with it started, and a process that
+/// finds what one that died had written asks `recovery` what to make of it.
+public struct DiscoveryGreeting: Codable, Equatable, Sendable {
+    /// To be greeted, side by side with others.
+    public let waiting: [String]
+    /// Suspects of an earlier crash, greeted one at a time after the others.
+    public let alone: [String]
+    /// Started, and not heard from yet.
+    public let greeting: [String]
+
+    /// The greeting of the cartridges a scan `found`, given the `suspects` of an
+    /// earlier crash.
+    public init(found: [String], suspects: [String]) {
+        self.init(decided { try CapDAGFormal.ofFound(found, suspects) })
+    }
+
+    /// Nothing is being greeted, and these are the suspects.
+    public init(suspects: [String]) {
+        waiting = []
+        alone = suspects
+        greeting = []
+    }
+
+    private init(_ model: CapDAGFormal.Greeting) {
+        waiting = model.waiting
+        alone = model.alone
+        greeting = model.greeting
+    }
+
+    private var model: CapDAGFormal.Greeting {
+        CapDAGFormal.Greeting(waiting: waiting, alone: alone, greeting: greeting)
+    }
+
+    /// With those started that may be now, `limit` being how many are greeted at
+    /// a time.
+    public func starting(limit: Int) -> DiscoveryGreeting {
+        DiscoveryGreeting(decided { try CapDAGFormal.greetingStart(LungoNat(UInt64(limit)), model) })
+    }
+
+    /// `name` was heard from: it greeted the host, or failed to.
+    public func heard(_ name: String) -> DiscoveryGreeting {
+        DiscoveryGreeting(decided { try CapDAGFormal.heard(model, name) })
+    }
+
+    /// What a process makes of this, left by one that died: the cartridge to
+    /// quarantine, and those to greet alone from now on.
+    public var recovery: (quarantine: String?, suspects: [String]) {
+        let made = decided { try CapDAGFormal.recover(model) }
+        return (made.quarantine, made.suspects)
+    }
+}
