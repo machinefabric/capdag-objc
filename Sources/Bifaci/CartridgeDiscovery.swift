@@ -288,14 +288,34 @@ public func heldVersionDir(_ versionDirs: [String], in folder: RegistryFolder, p
 
 // MARK: - Probe
 
+/// Whether the time a cartridge had to greet has run out.
+private final class GreetingClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var out = false
+
+    var rang: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return out
+    }
+
+    func ring() {
+        lock.lock()
+        out = true
+        lock.unlock()
+    }
+}
+
 /// Probe a cartridge binary for its capability surface.
 ///
 /// Spawns the binary, performs the bifaci HELLO handshake, parses the
 /// manifest, returns its full `cap_groups`, then kills the process. A binary
 /// that fails to spawn, fails HELLO, or returns an unparseable manifest is an
-/// error — the caller surfaces it as `handshakeFailed`.
+/// error — the caller surfaces it as `handshakeFailed`. So is one that is alive
+/// and has not greeted within `limit`, by default the time a host gives a
+/// start: it is stopped.
 @available(macOS 10.15.4, iOS 13.4, *)
-public func probeCartridgeCapGroups(path: String) throws -> [CapGroup] {
+public func probeCartridgeCapGroups(path: String, limit: TimeInterval = CARTRIDGE_START_TIMEOUT) throws -> [CapGroup] {
     // Through the launcher, because a dev cartridge's entry may be a script.
     // See `Launch`.
     let process = Launch.process(path)
@@ -335,11 +355,24 @@ public func probeCartridgeCapGroups(path: String) throws -> [CapGroup] {
         return CartridgeDiscoveryError.readDirFailed(path: path, underlying: stderr.quote(message))
     }
 
+    // Stopping the process ends its output, which ends the read that waits on
+    // it. It is killed: one that says nothing may not heed a request to end.
+    let late = GreetingClock()
+    let pid = process.processIdentifier
+    let clock = DispatchWorkItem {
+        late.ring()
+        kill(pid, SIGKILL)
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: clock)
     let result: HandshakeResult
     do {
         result = try performHandshakeWithManifest(reader: reader, writer: writer)
+        clock.cancel()
     } catch {
-        throw failed("cartridge \(path) HELLO failed: \(error)")
+        clock.cancel()
+        throw failed(late.rang
+            ? "cartridge \(path) was started but did not greet its host within \(Int(limit)) s, so it was stopped"
+            : "cartridge \(path) HELLO failed: \(error)")
     }
 
     let manifestData = result.manifest
@@ -410,12 +443,93 @@ final class ProbeStderr: @unchecked Sendable {
 /// An empty/absent scan root is not an error — it yields an empty roster. A
 /// real I/O failure reading an existing scan root IS an error.
 @available(macOS 10.15.4, iOS 13.4, *)
-public func discoverCartridges(_ cartridgesRoot: String, identity: DiscoveryIdentity) throws -> [DiscoveredCartridge] {
-    var discovered: [DiscoveredCartridge] = []
+public func discoverCartridges(
+    _ cartridgesRoot: String, identity: DiscoveryIdentity, limit: TimeInterval = CARTRIDGE_START_TIMEOUT
+) throws -> [DiscoveredCartridge] {
+    let scanned = try scanCartridges(cartridgesRoot, identity: identity)
+    // Greeted side by side, each within `limit`, so that cartridges that never
+    // answer are waited for together and not one after another. The roster
+    // keeps the scan's order.
+    let roster = Roster(count: scanned.count)
+    let greeters = OperationQueue()
+    greeters.maxConcurrentOperationCount = greetedTogether
+    for (place, found) in scanned.enumerated() {
+        switch found {
+        case .classified(let cartridge): roster.set(place, cartridge)
+        case .toGreet(let versionDir, let cj):
+            greeters.addOperation { roster.set(place, greetCartridge(versionDir: versionDir, cj: cj, limit: limit)) }
+        }
+    }
+    greeters.waitUntilAllOperationsAreFinished()
+    return roster.cartridges
+}
+
+/// How many cartridges are greeted at the same time.
+private let greetedTogether = 8
+
+/// A cartridge the scan came to: classified by what is on disk, or one that has
+/// to be started to say what it can do.
+private enum ScannedCartridge {
+    case classified(DiscoveredCartridge)
+    case toGreet(versionDir: String, CartridgeJson)
+}
+
+/// The cartridges discovered, each in its place, set from several threads.
+private final class Roster: @unchecked Sendable {
+    private let lock = NSLock()
+    private var places: [DiscoveredCartridge?]
+
+    init(count: Int) { places = Array(repeating: nil, count: count) }
+
+    func set(_ place: Int, _ cartridge: DiscoveredCartridge) {
+        lock.lock()
+        places[place] = cartridge
+        lock.unlock()
+    }
+
+    var cartridges: [DiscoveredCartridge] {
+        lock.lock()
+        defer { lock.unlock() }
+        return places.map { $0! }
+    }
+}
+
+/// Start the cartridge in `versionDir` for what it can do, and classify it by
+/// whether it says so.
+@available(macOS 10.15.4, iOS 13.4, *)
+private func greetCartridge(versionDir: String, cj: CartridgeJson, limit: TimeInterval) -> DiscoveredCartridge {
+    let entryPoint = cj.resolveEntryPoint(versionDir)
+    do {
+        return .directory(
+            entryPoint: entryPoint,
+            versionDir: versionDir,
+            id: cj.name,
+            channel: cj.channel,
+            registryURL: cj.registryURL,
+            version: cj.version,
+            capGroups: try probeCartridgeCapGroups(path: entryPoint, limit: limit),
+            bundleSHA256: nil
+        )
+    } catch {
+        return .incompatible(
+            versionDir: versionDir,
+            id: cj.name,
+            channel: cj.channel,
+            registryURL: cj.registryURL,
+            version: cj.version,
+            error: .now(kind: .handshakeFailed, message: "HELLO handshake / cap discovery probe failed: \(error)")
+        )
+    }
+}
+
+/// Read the tree of installed cartridges, starting none.
+@available(macOS 10.15.4, iOS 13.4, *)
+private func scanCartridges(_ cartridgesRoot: String, identity: DiscoveryIdentity) throws -> [ScannedCartridge] {
+    var scanned: [ScannedCartridge] = []
     let fm = FileManager.default
     var isDir: ObjCBool = false
     guard fm.fileExists(atPath: cartridgesRoot, isDirectory: &isDir), isDir.boolValue else {
-        return discovered
+        return scanned
     }
 
     // Scan EVERY registry folder present on disk — full macOS parity. The
@@ -455,10 +569,10 @@ public func discoverCartridges(_ cartridgesRoot: String, identity: DiscoveryIden
             // This slug has no subtree for the host's (version, channel) — skip.
             continue
         }
-        try scanChannelRoot(scanRoot: scanRoot, slugDir: slugDir, folder: folder, identity: identity, discovered: &discovered)
+        try scanChannelRoot(scanRoot: scanRoot, slugDir: slugDir, folder: folder, identity: identity, scanned: &scanned)
     }
 
-    return discovered
+    return scanned
 }
 
 /// Scan one `{slug}/{channel}/` root: classify each cartridge name directory's
@@ -470,7 +584,7 @@ private func scanChannelRoot(
     slugDir: String,
     folder: Result<RegistryFolder, Error>,
     identity: DiscoveryIdentity,
-    discovered: inout [DiscoveredCartridge]
+    scanned: inout [ScannedCartridge]
 ) throws {
     let fm = FileManager.default
     let nameEntries: [String]
@@ -524,7 +638,7 @@ private func scanChannelRoot(
         case .success(let opened):
             registryFolder = opened
         case .failure(let error):
-            discovered.append(.incompatible(
+            scanned.append(.classified(.incompatible(
                 versionDir: versionDir,
                 id: pathDerivedName,
                 channel: identity.channel,
@@ -535,7 +649,7 @@ private func scanChannelRoot(
                     message: "the registry folder \(slugDir) has no charter that reads: \(error.localizedDescription)",
                     detectedAtUnixSeconds: detectedAt
                 )
-            ))
+            )))
             continue
         }
 
@@ -547,7 +661,7 @@ private func scanChannelRoot(
             cj = try CartridgeJson.readFromDir(versionDir, folder: registryFolder)
         } catch let e as CartridgeJsonError {
             let kind: CartridgeAttachmentErrorKind = e.isRegistryFolderMismatch ? .misplaced : .manifestInvalid
-            discovered.append(.incompatible(
+            scanned.append(.classified(.incompatible(
                 versionDir: versionDir,
                 id: pathDerivedName,
                 channel: identity.channel,
@@ -558,27 +672,27 @@ private func scanChannelRoot(
                     message: "cartridge.json failed to load in the registry folder '\(registryFolder.slug)': \(e)",
                     detectedAtUnixSeconds: detectedAt
                 )
-            ))
+            )))
             continue
         }
 
         switch admission(cj, terms: identity.attachTerms) {
         case .failure(let refused):
-            discovered.append(.incompatible(
+            scanned.append(.classified(.incompatible(
                 versionDir: versionDir,
                 id: cj.name,
                 channel: cj.channel,
                 registryURL: cj.registryURL,
                 version: cj.version,
                 error: refused.at(detectedAt)
-            ))
+            )))
             continue
         // A bundled cartridge is neither started nor hashed here: its build's
         // signed bundle manifest records the caps a probe would learn, and a
         // host holds its bytes to the recorded hash when it starts it, which
         // is when they are about to run.
         case .success(.bundled(let recorded)):
-            discovered.append(.directory(
+            scanned.append(.classified(.directory(
                 entryPoint: cj.resolveEntryPoint(versionDir),
                 versionDir: versionDir,
                 id: cj.name,
@@ -587,38 +701,10 @@ private func scanChannelRoot(
                 version: cj.version,
                 capGroups: recorded.capGroups,
                 bundleSHA256: recorded.sha256
-            ))
+            )))
             continue
         case .success(.probe):
-            break
-        }
-
-        let entryPoint = cj.resolveEntryPoint(versionDir)
-        do {
-            let capGroups = try probeCartridgeCapGroups(path: entryPoint)
-            discovered.append(.directory(
-                entryPoint: entryPoint,
-                versionDir: versionDir,
-                id: cj.name,
-                channel: cj.channel,
-                registryURL: cj.registryURL,
-                version: cj.version,
-                capGroups: capGroups,
-                bundleSHA256: nil
-            ))
-        } catch {
-            discovered.append(.incompatible(
-                versionDir: versionDir,
-                id: cj.name,
-                channel: cj.channel,
-                registryURL: cj.registryURL,
-                version: cj.version,
-                error: CartridgeAttachmentError(
-                    kind: .handshakeFailed,
-                    message: "HELLO handshake / cap discovery probe failed: \(error)",
-                    detectedAtUnixSeconds: detectedAt
-                )
-            ))
+            scanned.append(.toGreet(versionDir: versionDir, cj))
         }
     }
 }

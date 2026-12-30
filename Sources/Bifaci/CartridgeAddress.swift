@@ -172,15 +172,50 @@ func takeTargetCartridge(_ req: inout Frame) throws -> CartridgeAddress? {
     return try CartridgeAddress.fromMeta(value)
 }
 
-/// The cartridge a master's identity probe is addressed to: the first of its
-/// attached cartridges, in attach order. Every cartridge serves identity, and
-/// a cartridge the host refused (twins of one identity among them) is not
-/// attached. `nil` when the master has no attached cartridge: it is not
-/// probed. A record that cannot be addressed throws, naming it.
-/// (matches Rust `identity_probe_target`)
-func identityProbeTarget(_ cartridges: [InstalledCartridgeRecord]) throws -> CartridgeAddress? {
-    guard let first = cartridges.first(where: { $0.attachmentError == nil }) else {
-        return nil
+/// What the identity check of one cartridge of a host came to.
+enum CheckOutcome: Equatable, Sendable {
+    /// It echoed the nonce.
+    case passed
+    /// It, or its host for it, answered otherwise.
+    case failed
+    /// Nothing answered in time.
+    case silent
+}
+
+/// What a switch does next about whether a host is ready.
+enum HostReadiness: Equatable, Sendable {
+    /// Check this cartridge.
+    case check(CartridgeAddress)
+    case ready
+    /// The host answered no check at all.
+    case unanswered
+}
+
+/// Whether a host is ready, from the cartridges it holds and what the checks
+/// made of it so far came to.
+///
+/// One cartridge that echoes proves the host's whole path, so the host is
+/// ready with the first that passes. A cartridge that does not pass is no
+/// longer attached, and the next attached one is checked, in attach order. A
+/// host with none left to check is ready with nothing attached, as a host that
+/// never had one is: its cartridges are at fault, and each says why. Only a
+/// host that answered none of its checks is not ready. A record that cannot be
+/// addressed throws, naming it.
+/// (matches Rust `host_readiness`)
+func hostReadiness(_ cartridges: [InstalledCartridgeRecord], checked: [CheckOutcome]) throws -> HostReadiness {
+    if checked.contains(.passed) {
+        return .ready
     }
-    return try CartridgeAddress.of(first)
+    if let next = cartridges.first(where: { $0.attachmentError == nil }) {
+        return .check(try CartridgeAddress.of(next))
+    }
+    if !checked.isEmpty && checked.allSatisfy({ $0 == .silent }) {
+        return .unanswered
+    }
+    return .ready
+}
+
+/// Whether a host that says it holds `cartridges` has one to check.
+func hasAttached(_ cartridges: [InstalledCartridgeRecord]) -> Bool {
+    cartridges.contains { $0.attachmentError == nil }
 }

@@ -343,11 +343,12 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(reqSeen.wait(timeout: .now()), .timedOut, "no second call reaches the master")
     }
 
-    // TEST7424: a master's identity probe is addressed to its first attached
-    // cartridge in attach order. A cartridge its host refused — a twin of
-    // another artifact of one identity among them — is not attached and is
-    // passed over; a master with no attached cartridge is not probed.
-    func test7424_theIdentityProbeIsAddressedToTheFirstAttachedCartridge() throws {
+    // TEST7424: whether a host is ready, and which of its cartridges is checked
+    // next. The first attached one is, in attach order, past those the host
+    // refused (a twin of one identity among them); one that did not pass is not
+    // attached, and the next is checked. The host is ready with the first that
+    // passes, and with none left to check; it is not when it answered no check.
+    func test7424_aHostIsCheckedByItsAttachedCartridgesInTurn() throws {
         func record(_ id: String, _ sha256: String, refused: CartridgeAttachmentErrorKind?) -> InstalledCartridgeRecord {
             InstalledCartridgeRecord(
                 registryURL: nil,
@@ -367,17 +368,147 @@ final class CborRelaySwitchTests: XCTestCase {
         let first = record("first", String(repeating: "b", count: 64), refused: nil)
         let second = record("second", String(repeating: "c", count: 64), refused: nil)
 
-        XCTAssertEqual(
-            try identityProbeTarget([twin, twin, first, second]),
-            try CartridgeAddress.of(first),
-            "the first attached cartridge is probed, past the refused twins"
-        )
-        XCTAssertEqual(
-            try identityProbeTarget([second, first]),
-            try CartridgeAddress.of(second),
-            "attach order decides, not the identity"
-        )
-        XCTAssertNil(try identityProbeTarget([twin, twin]), "nothing attached is probed")
+        let checkFirst = HostReadiness.check(try CartridgeAddress.of(first))
+        let checkSecond = HostReadiness.check(try CartridgeAddress.of(second))
+
+        var host = [twin, twin, first, second]
+        XCTAssertEqual(try hostReadiness(host, checked: []), checkFirst, "the first attached, past the refused twins")
+        XCTAssertEqual(try hostReadiness([second, first], checked: []), checkSecond, "attach order decides")
+        XCTAssertEqual(try hostReadiness(host, checked: [.passed]), .ready, "one that passes is enough")
+        XCTAssertEqual(try hostReadiness([twin, twin], checked: []), .ready, "nothing attached is not checked")
+
+        var failed = FailedChecks()
+        for outcome in [CheckOutcome.failed, .silent] {
+            failed.add(try CartridgeAddress.of(first), why: "it answered wrongly")
+            host = try failed.marked(host)
+            XCTAssertEqual(try hostReadiness(host, checked: [outcome]), checkSecond, "the next, whatever the first came to")
+        }
+        XCTAssertEqual(host[2].attachmentError?.message, "it answered wrongly")
+        XCTAssertEqual(host[0].attachmentError?.message, "twin is refused", "the host's own reason stands")
+        failed.add(try CartridgeAddress.of(second), why: "it answered wrongly too")
+        host = try failed.marked(host)
+        XCTAssertEqual(try hostReadiness(host, checked: [.silent, .failed]), .ready, "none is left")
+        XCTAssertEqual(try hostReadiness(host, checked: [.silent, .silent]), .unanswered)
+
+        XCTAssertNotNil(try failed.marked([first])[0].attachmentError, "it stays failed while its host lists it")
+        XCTAssertNil(try failed.marked([second])[0].attachmentError, "one that was removed and comes back is checked anew")
+    }
+
+    private static func ownCap(_ id: String) -> String {
+        "cap:in=\"media:void\";test-\(id);out=\"media:void\""
+    }
+
+    /// The cartridges a host was asked for, in order.
+    private final class Asked: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ids: [String] = []
+        func add(_ id: String) { lock.lock(); ids.append(id); lock.unlock() }
+        var all: [String] { lock.lock(); defer { lock.unlock() }; return ids }
+    }
+
+    /// A connected host holding the cartridges `ids`, in this attach order,
+    /// each serving identity and a cap of its own name. It answers an identity
+    /// probe with an echo for the cartridges of `runs` and with the ERR of a
+    /// broken one for the others, and goes on listing every one as attached. It
+    /// says what it holds as it joins (`joinsWith`) or right after.
+    private func hostOf(_ ids: [String], runs: Set<String>, joinsWith: Bool) -> (SocketPair, Asked) {
+        let pair1 = FileHandle.socketPair()
+        let pair2 = FileHandle.socketPair()
+        let asked = Asked()
+        let rows = ids.enumerated().map { number, id in
+            let caps = [CSCapIdentity as String, Self.ownCap(id)]
+            return [
+                "registry_url": NSNull(), "channel": "release", "id": id, "version": "1.0.0",
+                "sha256": String(format: "%064x", number), "lifecycle": "operational",
+                "runtime_stats": ["running": true, "pools": Self.testPoolStatesJSON(capUrns: caps)] as [String: Any],
+                "cap_groups": [["name": "test", "adapter_urns": [String](), "caps": caps.map {
+                    ["urn": $0, "title": "test", "aliases": ["test"], "args": [Any]()] as [String: Any]
+                }] as [String: Any]],
+            ] as [String: Any]
+        }
+        func holds(_ rows: [[String: Any]]) -> Data {
+            try! JSONSerialization.data(withJSONObject: ["installed_cartridges": rows])
+        }
+        let says = joinsWith ? [holds(rows)] : [holds([]), holds(rows)]
+        DispatchQueue.global().async {
+            let reader = FrameReader(handle: pair2.read)
+            let writer = FrameWriter(handle: pair1.write)
+            for held in says {
+                try? writer.write(Frame.relayNotify(manifest: held, limits: Limits()))
+            }
+            var call: Frame?
+            var nonce = Data()
+            while let frame = try? reader.read() {
+                switch frame.frameType {
+                case .req:
+                    call = frame
+                    nonce = Data()
+                case .chunk:
+                    nonce.append(frame.payload ?? Data())
+                case .end:
+                    guard var asking = call, let target = try? takeTargetCartridge(&asking) else {
+                        return XCTFail("a probe names its cartridge")
+                    }
+                    asked.add(target.id)
+                    let answer: [Frame] = runs.contains(target.id)
+                        ? [
+                            Frame.streamStart(reqId: asking.id, streamId: "echo", mediaUrn: "media:"),
+                            Frame.chunk(reqId: asking.id, streamId: "echo", seq: 0, payload: nonce, chunkIndex: 0, checksum: Frame.computeChecksum(nonce)),
+                            Frame.streamEnd(reqId: asking.id, streamId: "echo", chunkCount: 1),
+                            Frame.end(id: asking.id),
+                        ]
+                        : [Frame.err(id: asking.id, code: "BROKEN", attributionClass: .environment, message: "\(target.id) is broken")]
+                    for var reply in answer {
+                        reply.routingId = asking.routingId
+                        try? writer.write(reply)
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        return (SocketPair(id: "host", read: pair1.read, write: pair2.write), asked)
+    }
+
+    // TEST25061: a cartridge that does not pass the check made of a host as it
+    // joins does not keep the host's others from running: the next attached one
+    // is checked, and the first that passes makes the host ready. Each that did
+    // not is listed with its reason and never routed to.
+    func test25061_aHostIsReadyWithTheFirstOfItsCartridgesThatRuns() throws {
+        let (pair, asked) = hostOf(["one", "two", "three", "four"], runs: ["three", "four"], joinsWith: true)
+        let switch_ = try RelaySwitch(sockets: [], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        _ = try switch_.addMaster(pair)
+
+        XCTAssertEqual(switch_.getMasterHealth().first?.healthy, true)
+        XCTAssertEqual(asked.all, ["one", "two", "three"], "in attach order, until one passes")
+        let rows = Dictionary(uniqueKeysWithValues: switch_.installedCartridges().map { ($0.id, $0) })
+        for broken in ["one", "two"] {
+            XCTAssertTrue(rows[broken]?.attachmentError?.message.contains("\(broken) is broken") == true)
+            XCTAssertNil(try switch_.routableMaster(forCap: Self.ownCap(broken)))
+        }
+        for running in ["three", "four"] {
+            XCTAssertNil(rows[running]?.attachmentError)
+            XCTAssertEqual(try switch_.routableMaster(forCap: Self.ownCap(running)), 0)
+        }
+    }
+
+    // TEST25062: the same of a host whose cartridges come after it has joined,
+    // checked at run time.
+    func test25062_aRunningHostIsReadyWithTheFirstOfItsNewCartridgesThatRuns() throws {
+        let (pair, _) = hostOf(["one", "two"], runs: ["two"], joinsWith: false)
+        let switch_ = try RelaySwitch(sockets: [], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        _ = try switch_.addMaster(pair)
+
+        let deadline = Date().addingTimeInterval(15)
+        while try switch_.routableMaster(forCap: Self.ownCap("two")) == nil {
+            guard Date() < deadline else { return XCTFail("the host never became ready") }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        let one = switch_.installedCartridges().first { $0.id == "one" }
+        XCTAssertTrue(one?.attachmentError?.message.contains("one is broken") == true)
+        XCTAssertNil(try switch_.routableMaster(forCap: Self.ownCap("one")))
     }
 
     // TEST427: Multi-master cap routing
@@ -1594,8 +1725,8 @@ final class CborRelaySwitchTests: XCTestCase {
     }
 
     // TEST0131: empty→non-empty cap transition requires a runtime identity
-    // probe; a master that fails the probe (ERR) ends up UNHEALTHY with
-    // lastError populated, and its caps are NOT routable.
+    // probe; a cartridge that fails it (ERR) is not attached and says why, and
+    // its caps are NOT routable. Its host, which answers, is ready.
     func test0131_runtimeIdentityProbeRequiredOnEmptyToNonemptyTransition() throws {
         let pair1 = FileHandle.socketPair()  // engine_read, slave_write
         let pair2 = FileHandle.socketPair()  // slave_read, engine_write
@@ -1606,31 +1737,26 @@ final class CborRelaySwitchTests: XCTestCase {
                 writeHandle: pair1.write,
                 caps: [CSCapIdentity, "cap:in=\"media:void\";test;out=\"media:void\""],
                 limits: Limits(),
-                succeed: false  // broken identity handler → master stays unhealthy
+                succeed: false  // broken identity handler → not attached
             )
         }
 
         let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-0131", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
-        // Poll until the probe driver fails the probe and marks the master
-        // unhealthy with a recorded error.
+        // Poll until the cartridge that failed the probe is not attached.
         let deadline = Date().addingTimeInterval(15)
-        var unhealthy = false
-        while Date() < deadline {
-            let health = switch_.getMasterHealth()
-            if let m = health.first, !m.healthy, m.lastError != nil {
-                unhealthy = true
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.05)
+        var failed: CartridgeAttachmentError?
+        while failed == nil && Date() < deadline {
+            failed = switch_.installedCartridges().first?.attachmentError
+            Thread.sleep(forTimeInterval: 0.02)
         }
-        XCTAssertTrue(unhealthy, "master must be marked unhealthy with lastError after the runtime identity probe fails")
+        XCTAssertTrue(failed?.message.contains("[BROKEN]") == true, "it says why it is not attached: \(String(describing: failed))")
 
-        // The unhealthy master's caps must NOT be routable — checked via
+        // Its caps must NOT be routable — checked via
         // the dispatch path, never a string compare.
         XCTAssertNil(
             try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
-            "an unverified master's caps must be excluded from routing"
+            "an unverified cartridge's caps must be excluded from routing"
         )
 
         switch_.shutdown()
@@ -1716,7 +1842,7 @@ final class CborRelaySwitchTests: XCTestCase {
     }
 
     // TEST1897: the installed-cartridge INVENTORY is NOT health-filtered.
-    // A master held unhealthy by a failed runtime identity probe still has
+    // A master held unhealthy by its runtime identity probe still has
     // its cartridges visible in the aggregate inventory, even though its
     // caps are excluded from ROUTING. Pins the deliberate asymmetry.
     func test1897_unhealthyMasterInventoryRetainedButNotRoutable() throws {
@@ -1729,7 +1855,8 @@ final class CborRelaySwitchTests: XCTestCase {
                 writeHandle: pair1.write,
                 caps: [CSCapIdentity, "cap:in=\"media:void\";test;out=\"media:void\""],
                 limits: Limits(),
-                succeed: false  // probe fails → master stays unhealthy
+                succeed: true,
+                starting: 3600  // not answered here: the master stays unhealthy
             )
         }
 
@@ -1745,7 +1872,7 @@ final class CborRelaySwitchTests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
-        XCTAssertTrue(unhealthy, "master must be unhealthy after the probe fails")
+        XCTAssertTrue(unhealthy, "a master is unhealthy until its probe is answered")
 
         // ROUTING: the unhealthy master's caps are excluded.
         XCTAssertNil(

@@ -236,6 +236,8 @@ private final class MasterConnection: @unchecked Sendable {
     var limits: Limits
     var caps: [String]
     var installedCartridges: [InstalledCartridgeRecord]
+    /// The cartridges that did not pass this switch's identity check.
+    var failedChecks: FailedChecks
     /// Host protocol stats carried by this master's latest RelayNotify
     /// (L8). `nil` until a RelayNotify advertises them — initial
     /// capability advertisements typically omit the field. Retained (not
@@ -258,7 +260,7 @@ private final class MasterConnection: @unchecked Sendable {
     /// deferred probe later passes and the master flips healthy.
     var lastError: String?
 
-    init(id: String, socketWriter: FrameWriter, seqAssigner: SeqAssigner, manifest: Data, limits: Limits, caps: [String], installedCartridges: [InstalledCartridgeRecord], hostProtocolStats: HostProtocolStats? = nil, healthy: Bool, lastError: String? = nil) {
+    init(id: String, socketWriter: FrameWriter, seqAssigner: SeqAssigner, manifest: Data, limits: Limits, caps: [String], installedCartridges: [InstalledCartridgeRecord], failedChecks: FailedChecks, hostProtocolStats: HostProtocolStats? = nil, healthy: Bool, lastError: String? = nil) {
         self.id = id
         self.socketWriter = socketWriter
         self.seqAssigner = seqAssigner
@@ -266,6 +268,7 @@ private final class MasterConnection: @unchecked Sendable {
         self.limits = limits
         self.caps = caps
         self.installedCartridges = installedCartridges
+        self.failedChecks = failedChecks
         self.hostProtocolStats = hostProtocolStats
         self.healthy = healthy
         self.lastError = lastError
@@ -650,17 +653,12 @@ public final class RelaySwitch: @unchecked Sendable {
                 throw RelaySwitchError.protocolError("master \(masterIdx): expected RelayNotify, got \(notifyFrame.frameType)")
             }
 
-            var capsPayload: Data
-            var masterLimits: Limits
+            let opening: HostOpening
             do {
-                capsPayload = try notifyFrame.relayNotifyManifest()
-                masterLimits = try notifyFrame.relayNotifyLimits()
+                opening = try HostOpening(notifyFrame)
             } catch {
                 throw RelaySwitchError.protocolError("master \(masterIdx): \(error)")
             }
-
-            var notifyPayload = try Self.parseRelayNotifyPayload(capsPayload)
-            var caps = notifyPayload.capUrns()
 
             // The policy goes first, before the identity probe or anything
             // routed: the host gives it to each cartridge it connects.
@@ -670,53 +668,17 @@ public final class RelaySwitch: @unchecked Sendable {
             // regardless of whether we run the identity probe.
             let seqAssigner = SeqAssigner()
 
-            // End-to-end identity verification, addressed to the master's
-            // first attached cartridge. A master with no attached cartridge
-            // is not probed: there is no cartridge to echo the nonce, and it
-            // still joins so its `installed_cartridges` attachment errors
+            // End-to-end identity verification: a cartridge of the host answers
+            // a call. A master with no attached cartridge has nothing to
+            // check; it joins so its `installed_cartridges` attachment errors
             // reach the engine.
-            let probeTarget: CartridgeAddress?
             do {
-                probeTarget = try identityProbeTarget(notifyPayload.installedCartridges)
+                try opening.checkHost(reader: socketReader, writer: socketWriter, seqAssigner: seqAssigner) {
+                    xidCounter += 1
+                    return MessageId.uint(xidCounter)
+                }
             } catch {
-                throw RelaySwitchError.protocolError("master \(masterIdx): identity verification: \(error.localizedDescription)")
-            }
-            if let target = probeTarget {
-                xidCounter += 1
-                let xid = MessageId.uint(xidCounter)
-
-                let reqId = MessageId.newUUID()
-                var probe = identityProbeFrames(rid: reqId, xid: xid)
-                target.stamp(&probe[0])
-                for var frame in probe {
-                    seqAssigner.assign(&frame)
-                    try socketWriter.write(frame)
-                }
-                seqAssigner.remove(FlowKey(rid: reqId, xid: xid))
-
-                // Read the echo, judged as the handshake judges it. Also take
-                // updated RelayNotify frames (the host sends its full caps
-                // after cartridge startup).
-                var echo = IdentityEcho()
-                while true {
-                    guard let frame = try socketReader.read() else {
-                        throw RelaySwitchError.protocolError("master \(masterIdx): connection closed during identity verification")
-                    }
-                    if frame.frameType == .relayNotify {
-                        // CartridgeHostRuntime sends the full RelayNotify (with all caps)
-                        // through RelaySlave during identity verification. Update caps.
-                        capsPayload = try frame.relayNotifyManifest()
-                        notifyPayload = try Self.parseRelayNotifyPayload(capsPayload)
-                        caps = notifyPayload.capUrns()
-                        masterLimits = try frame.relayNotifyLimits()
-                        continue
-                    }
-                    do {
-                        if try echo.accept(frame) { break }
-                    } catch {
-                        throw RelaySwitchError.protocolError("master \(masterIdx): identity verification: \(error)")
-                    }
-                }
+                throw RelaySwitchError.protocolError("master \(masterIdx): \(error)")
             }
 
             // Stash reader for spawning after all masters verified
@@ -726,11 +688,12 @@ public final class RelaySwitch: @unchecked Sendable {
                 id: sockPair.id,
                 socketWriter: socketWriter,
                 seqAssigner: seqAssigner,
-                manifest: capsPayload,
-                limits: masterLimits,
-                caps: caps,
-                installedCartridges: notifyPayload.installedCartridges,
-                hostProtocolStats: notifyPayload.hostProtocolStats,
+                manifest: opening.manifest,
+                limits: opening.limits,
+                caps: opening.caps,
+                installedCartridges: opening.installedCartridges,
+                failedChecks: opening.failed,
+                hostProtocolStats: opening.hostProtocolStats,
                 healthy: true
             )
             masters.append(masterConn)
@@ -1024,17 +987,12 @@ public final class RelaySwitch: @unchecked Sendable {
             throw RelaySwitchError.protocolError("new master \(masterIdx): expected RelayNotify, got \(notifyFrame.frameType)")
         }
 
-        var capsPayload: Data
-        var masterLimits: Limits
+        let opening: HostOpening
         do {
-            capsPayload = try notifyFrame.relayNotifyManifest()
-            masterLimits = try notifyFrame.relayNotifyLimits()
+            opening = try HostOpening(notifyFrame)
         } catch {
             throw RelaySwitchError.protocolError("new master \(masterIdx): \(error)")
         }
-
-        var notifyPayload = try Self.parseRelayNotifyPayload(capsPayload)
-        var caps = notifyPayload.capUrns()
 
         // The current policy goes first, before the identity probe or
         // anything routed. `setPolicy` holds `addMasterLock`, which this call
@@ -1043,70 +1001,28 @@ public final class RelaySwitch: @unchecked Sendable {
 
         let seqAssigner = SeqAssigner()
 
-        // End-to-end identity verification. Only meaningful when the host
-        // advertises at least one cap — otherwise there is no cartridge
-        // chain to echo the nonce. The master still joins so its
+        // End-to-end identity verification: a cartridge of the host answers a
+        // call, and one that does not pass leaves the host to the next. The
+        // master still joins with none attached, so its
         // `installed_cartridges` attachment errors reach the engine.
         //
-        // Unlike `init`, a probe FAILURE here does NOT abort registration:
+        // Unlike `init`, a host that is not ready does NOT abort registration:
         // the master is registered UNHEALTHY with `lastError` set, so its
         // installed_cartridges remain visible to the inventory aggregate
         // while its caps are held back from routing (cap_table skips
-        // unhealthy masters). Mirrors Rust `add_master`, which captures the
-        // failure into `identity_failure` and registers unhealthy rather
-        // than returning Err.
+        // unhealthy masters). Mirrors Rust `add_master`.
         var identityFailure: String? = nil
-        let probeTarget: CartridgeAddress?
         do {
-            probeTarget = try identityProbeTarget(notifyPayload.installedCartridges)
+            try opening.checkHost(reader: socketReader, writer: socketWriter, seqAssigner: seqAssigner) {
+                lock.lock()
+                defer { lock.unlock() }
+                xidCounter += 1
+                return MessageId.uint(xidCounter)
+            }
         } catch {
-            throw RelaySwitchError.protocolError("new master \(masterIdx): identity verification: \(error.localizedDescription)")
-        }
-        if let target = probeTarget {
-            lock.lock()
-            xidCounter += 1
-            let xid = MessageId.uint(xidCounter)
-            lock.unlock()
-
-            let reqId = MessageId.newUUID()
-
-            do {
-                var probe = identityProbeFrames(rid: reqId, xid: xid)
-                target.stamp(&probe[0])
-                for var frame in probe {
-                    seqAssigner.assign(&frame)
-                    try socketWriter.write(frame)
-                }
-                seqAssigner.remove(FlowKey(rid: reqId, xid: xid))
-
-                // Read the echo, judged as the handshake judges it.
-                var echo = IdentityEcho()
-                while true {
-                    guard let frame = try socketReader.read() else {
-                        identityFailure = "new master \(masterIdx): connection closed during identity verification"
-                        break
-                    }
-                    if frame.frameType == .relayNotify {
-                        capsPayload = try frame.relayNotifyManifest()
-                        notifyPayload = try Self.parseRelayNotifyPayload(capsPayload)
-                        caps = notifyPayload.capUrns()
-                        masterLimits = try frame.relayNotifyLimits()
-                        continue
-                    }
-                    do {
-                        if try echo.accept(frame) { break }
-                    } catch {
-                        identityFailure = "new master \(masterIdx): identity verification: \(error)"
-                        break
-                    }
-                }
-            } catch {
-                identityFailure = "new master \(masterIdx): identity verification error: \(error)"
-            }
-
-            if let failure = identityFailure {
-                fputs("[RelaySwitch] addMaster: identity verification FAILED for master \(masterIdx) — registering unhealthy so installed_cartridges stay visible: \(failure)\n", stderr)
-            }
+            let failure = "new master \(masterIdx): \(error)"
+            identityFailure = failure
+            fputs("[RelaySwitch] addMaster: identity verification FAILED for master \(masterIdx) — registering unhealthy so installed_cartridges stay visible: \(failure)\n", stderr)
         }
         let healthyAtRegister = identityFailure == nil
 
@@ -1136,11 +1052,12 @@ public final class RelaySwitch: @unchecked Sendable {
                 id: socket.id,
                 socketWriter: socketWriter,
                 seqAssigner: seqAssigner,
-                manifest: capsPayload,
-                limits: masterLimits,
-                caps: caps,
-                installedCartridges: notifyPayload.installedCartridges,
-                hostProtocolStats: notifyPayload.hostProtocolStats,
+                manifest: opening.manifest,
+                limits: opening.limits,
+                caps: opening.caps,
+                installedCartridges: opening.installedCartridges,
+                failedChecks: opening.failed,
+                hostProtocolStats: opening.hostProtocolStats,
                 healthy: healthyAtRegister,
                 lastError: identityFailure
             )
@@ -1161,16 +1078,17 @@ public final class RelaySwitch: @unchecked Sendable {
             // new reader thread is wired in below.
             slot.socketWriter = socketWriter
             slot.seqAssigner = seqAssigner
-            slot.reorderBuffer = ReorderBuffer(maxBufferPerFlow: masterLimits.maxReorderBuffer, originNanos: relayNowNanos())
-            slot.manifest = capsPayload
-            slot.limits = masterLimits
-            slot.caps = caps
-            slot.installedCartridges = notifyPayload.installedCartridges
-            slot.hostProtocolStats = notifyPayload.hostProtocolStats
+            slot.reorderBuffer = ReorderBuffer(maxBufferPerFlow: opening.limits.maxReorderBuffer, originNanos: relayNowNanos())
+            slot.manifest = opening.manifest
+            slot.limits = opening.limits
+            slot.caps = opening.caps
+            slot.installedCartridges = opening.installedCartridges
+            slot.failedChecks = opening.failed
+            slot.hostProtocolStats = opening.hostProtocolStats
             slot.healthy = healthyAtRegister
             slot.lastError = identityFailure
             slot.detached = false
-            try configureMasterAdmissionLocked(masterIdx, notifyPayload.installedCartridges)
+            try configureMasterAdmissionLocked(masterIdx, opening.installedCartridges)
         }
 
         // Spawn reader thread bound to the slot's index. For
@@ -2485,12 +2403,12 @@ public final class RelaySwitch: @unchecked Sendable {
             rebuildCapabilities()
             throw RelaySwitchError.protocolError(reason)
         }
-        let newCaps = payload.capUrns()
+        let installedCartridges = try masters[sourceIdx].failedChecks.marked(payload.installedCartridges)
+        let newCaps = RelayNotifyCapabilitiesPayload(installedCartridges: installedCartridges).capUrns()
 
         // A master that had no attached cartridge and now has one is probed,
         // detected BEFORE the inventory is overwritten.
-        let priorUnattached = try identityProbeTarget(masters[sourceIdx].installedCartridges) == nil
-        let probeRequired = try priorUnattached && identityProbeTarget(payload.installedCartridges) != nil
+        let probeRequired = !hasAttached(masters[sourceIdx].installedCartridges) && hasAttached(installedCartridges)
 
         // Always apply installed_cartridges / limits / manifest (inventory
         // is observation-only data the engine surfaces immediately). Caps
@@ -2498,11 +2416,11 @@ public final class RelaySwitch: @unchecked Sendable {
         // but when probeRequired we mark the master unhealthy below so the
         // cap_table rebuild excludes it.
         masters[sourceIdx].caps = newCaps
-        masters[sourceIdx].installedCartridges = payload.installedCartridges
+        masters[sourceIdx].installedCartridges = installedCartridges
         // Refresh admission from the fresh inventory: a cartridge that left it
         // goes unavailable (starting its grace window), one that returned is
         // configured again, which releases anything queued on it.
-        try configureMasterAdmissionLocked(sourceIdx, payload.installedCartridges)
+        try configureMasterAdmissionLocked(sourceIdx, installedCartridges)
         masters[sourceIdx].hostProtocolStats = payload.hostProtocolStats
         masters[sourceIdx].manifest = manifest
         masters[sourceIdx].limits = newLimits
@@ -2586,17 +2504,65 @@ public final class RelaySwitch: @unchecked Sendable {
         return true
     }
 
-    /// Run the end-to-end runtime identity probe against `masterIdx`.
+    /// Check a registered master's cartridges until it is known whether it is
+    /// ready (`hostReadiness`), marking each that does not pass in its
+    /// inventory. A ready master flips healthy and the cap table is rebuilt so
+    /// its cartridges' caps become routable; one that is not stays unhealthy
+    /// with why in `lastError`. Mirrors Rust's run_identity_probe_via_relay +
+    /// the driver's success/failure arms.
+    private func runIdentityProbeViaRelay(_ masterIdx: Int) {
+        lock.lock()
+        let gone = isShutdown || masterIdx >= masters.count
+        lock.unlock()
+        if gone { return }
+
+        var failure: String?
+        do {
+            try checkCartridgesInTurn(
+                holds: {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    return masters[masterIdx].installedCartridges
+                },
+                check: { try probeIdentity(of: $0, masterIdx: masterIdx) },
+                fail: { target, why in
+                    lock.lock()
+                    defer { lock.unlock() }
+                    let master = masters[masterIdx]
+                    master.failedChecks.add(target, why: why)
+                    master.installedCartridges = try master.failedChecks.marked(master.installedCartridges)
+                    master.caps = RelayNotifyCapabilitiesPayload(installedCartridges: master.installedCartridges).capUrns()
+                    rebuildCapabilities()
+                }
+            )
+        } catch {
+            failure = "\(error)"
+        }
+
+        lock.lock()
+        masters[masterIdx].healthy = failure == nil
+        masters[masterIdx].lastError = failure
+        rebuildCapTable()
+        rebuildCapabilities()
+        lock.unlock()
+        if let failure {
+            fputs("[RelaySwitch] runtime identity probe FAILED for master \(masterIdx) — remains unhealthy: \(failure)\n", stderr)
+        } else {
+            fputs("[RelaySwitch] runtime identity probe passed — master \(masterIdx) is now healthy\n", stderr)
+        }
+    }
+
+    /// Check that one cartridge of a registered master answers a call made of
+    /// it through the relay.
     ///
     /// Sends CAP_IDENTITY REQ + STREAM_START + CHUNK(nonce) + STREAM_END +
     /// END (all on a fresh `(xid, rid)` flow) and awaits the host's nonce
     /// echo via a response channel registered in
     /// `externalResponseChannels` — the master reader thread diverts the
-    /// echo frames there. On success flips the master healthy and rebuilds
-    /// the cap table so its caps become routable; on failure keeps it
-    /// unhealthy and stamps `lastError`. Mirrors Rust's
-    /// run_identity_probe_via_relay + the driver's success/failure arms.
-    private func runIdentityProbeViaRelay(_ masterIdx: Int) {
+    /// echo frames there. Throws `CartridgeCheckFailure` when the cartridge
+    /// does not pass; any other error is the host's. Mirrors Rust's
+    /// probe_identity_of.
+    private func probeIdentity(of target: CartridgeAddress, masterIdx: Int) throws {
         let runtimeProbeTimeout = IDENTITY_PROBE_TIMEOUT
         let channel = ResponseChannel()
 
@@ -2608,26 +2574,12 @@ public final class RelaySwitch: @unchecked Sendable {
         lock.lock()
         if isShutdown || masterIdx >= masters.count {
             lock.unlock()
-            return
+            throw RelaySwitchError.protocolError("identity probe: master \(masterIdx) is gone")
         }
         xidCounter += 1
         let xid = MessageId.uint(xidCounter)
         let rid = MessageId.newUUID()
         let key = RoutingKey(xid: xid, rid: rid)
-        let target: CartridgeAddress
-        do {
-            guard let attached = try identityProbeTarget(masters[masterIdx].installedCartridges) else {
-                // Nothing attached is left to probe: the cartridges that
-                // asked for it left before the driver ran.
-                lock.unlock()
-                return
-            }
-            target = attached
-        } catch {
-            lock.unlock()
-            failProbe(masterIdx: masterIdx, key: key, rid: rid, detail: "identity probe: \(error.localizedDescription)")
-            return
-        }
 
         externalResponseChannels[key] = channel
         let probeState = RequestState(
@@ -2652,9 +2604,14 @@ public final class RelaySwitch: @unchecked Sendable {
         }
         lock.unlock()
 
+        var passed = false
+        defer {
+            lock.lock()
+            cleanupProbeRouting(key: key, rid: rid, kind: passed ? .end : .err)
+            lock.unlock()
+        }
         if let sendError = sendError {
-            failProbe(masterIdx: masterIdx, key: key, rid: rid, detail: sendError)
-            return
+            throw RelaySwitchError.protocolError(sendError)
         }
 
         // Await the echo OUTSIDE the lock so the reader thread can deliver
@@ -2663,60 +2620,16 @@ public final class RelaySwitch: @unchecked Sendable {
         // + END on the same flow.
         let deadline = DispatchTime.now() + runtimeProbeTimeout
         var echo = IdentityEcho()
-        // Failure detail, or `nil` once the probe has succeeded. (Swift
-        // `Result` requires `Failure: Error`, which a bare `String` is not, so
-        // the outcome is modelled as an optional detail rather than a Result.)
-        var failureDetail: String?
-        while true {
+        while !passed {
             guard let frame = channel.recv(deadline: deadline) else {
-                failureDetail = "runtime identity probe timed out after \(runtimeProbeTimeout)s"
-                break
+                throw CartridgeCheckFailure(outcome: .silent, why: "runtime identity probe timed out after \(runtimeProbeTimeout)s")
             }
             do {
-                if try echo.accept(frame) {
-                    failureDetail = nil
-                    break
-                }
+                passed = try echo.accept(frame)
             } catch {
-                failureDetail = "\(error)"
-                break
+                throw CartridgeCheckFailure(outcome: .failed, why: "identity verification failed: \(error)")
             }
         }
-
-        if let detail = failureDetail {
-            failProbe(masterIdx: masterIdx, key: key, rid: rid, detail: detail)
-        } else {
-            // Probe passed — flip the master back to healthy and rebuild
-            // the cap table so its caps become routable. We held it
-            // unhealthy from the moment caps went non-empty until
-            // verification completed; this is the natural reverse.
-            lock.lock()
-            cleanupProbeRouting(key: key, rid: rid, kind: .end)
-            if masterIdx < masters.count {
-                masters[masterIdx].healthy = true
-                masters[masterIdx].lastError = nil
-            }
-            rebuildCapTable()
-            rebuildCapabilities()
-            lock.unlock()
-            fputs("[RelaySwitch] runtime identity probe passed — master \(masterIdx) is now healthy\n", stderr)
-        }
-    }
-
-    /// Keep the master unhealthy, stamp `lastError`, purge the probe's
-    /// routing entries, and rebuild tables. Used for both probe-send
-    /// failures and a failed / timed-out echo.
-    private func failProbe(masterIdx: Int, key: RoutingKey, rid: MessageId, detail: String) {
-        fputs("[RelaySwitch] runtime identity probe FAILED for master \(masterIdx) — remains unhealthy: \(detail)\n", stderr)
-        lock.lock()
-        cleanupProbeRouting(key: key, rid: rid, kind: .err)
-        if masterIdx < masters.count {
-            masters[masterIdx].healthy = false
-            masters[masterIdx].lastError = detail
-        }
-        rebuildCapTable()
-        rebuildCapabilities()
-        lock.unlock()
     }
 
     /// Purge the routing/response-channel entries a probe registered.

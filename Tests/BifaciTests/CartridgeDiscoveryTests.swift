@@ -472,4 +472,38 @@ final class CartridgeDiscoveryTests: XCTestCase {
         XCTAssertTrue(try refused(.bundle, cartridgesAnchor).message
             .hasSuffix("its bundle holds a cartridge for another fabric manifest."))
     }
+
+    // TEST25063: discovery ends with a cartridge that is alive and never
+    // greets: it is stopped at the limit and says so. Several are waited for
+    // together, not one after another, and the others are found all the same.
+    func test25063_cartridgesThatNeverGreetDoNotHoldDiscoveryUp() throws {
+        let root = (NSTemporaryDirectory() as NSString).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        func place(_ name: String, _ does: String) throws {
+            let json = devCartridgeJSON("nightly", 1).replacingOccurrences(of: "\"name\":\"cart\"", with: "\"name\":\"\(name)\"")
+            try installFixture(root: root, slug: "dev", channelFolder: "nightly", name: name, version: "1.0.0", cartridgeJSON: json, entry: "cart")
+            let entry = "\(root)/dev/v\(CSBakedCartridgeRegistryVersion)/nightly/\(name)/1.0.0/cart"
+            try "#!/bin/sh\n\(does)\n".write(toFile: entry, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entry)
+        }
+        let silent: Set<String> = ["silent-a", "silent-b", "silent-c", "silent-d"]
+        for name in silent {
+            try place(name, "exec sleep 300")
+        }
+        try place("ends", "exit 3")
+
+        let limit: TimeInterval = 2
+        let began = Date()
+        let found = try discoverCartridges(root, identity: nightlyDevIdentity(), limit: limit)
+        XCTAssertLessThan(Date().timeIntervalSince(began), limit * 3, "waited for together")
+        XCTAssertEqual(found.count, 5)
+        for cartridge in found {
+            guard case .incompatible(_, let id, _, _, _, let error) = cartridge else {
+                return XCTFail("none of them runs: \(cartridge)")
+            }
+            XCTAssertEqual(error.kind, .handshakeFailed)
+            let stopped = error.message.contains("did not greet its host within 2 s, so it was stopped")
+            XCTAssertEqual(stopped, silent.contains(id), "\(id): \(error.message)")
+        }
+    }
 }
