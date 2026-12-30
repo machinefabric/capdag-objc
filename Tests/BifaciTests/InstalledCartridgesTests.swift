@@ -87,12 +87,17 @@ final class InstalledCartridgesTests: XCTestCase {
         XCTAssertEqual(first.count, names.count)
         XCTAssertTrue(first.allSatisfy { isGreeting($0) && $0.goneBy == nil })
 
-        // Placed last, it waits behind those not started yet.
         try place("good", "1.0.0", try greets())
         let ends = Date().addingTimeInterval(greetingPatience * 5)
         while true {
             let seen = installed.news
-            if try runs(look(installed), "good") != nil { break }
+            let looked = try look(installed)
+            if runs(looked, "good") != nil { break }
+            for found in looked {
+                if case .known(.incompatible(_, let id, _, _, _, let error)) = found, id == "good" {
+                    return XCTFail("it failed: \(error.message)")
+                }
+            }
             guard installed.waitForNews(beyond: seen, timeout: ends.timeIntervalSinceNow) else {
                 return XCTFail("it waited for the silent ones")
             }
@@ -101,6 +106,10 @@ final class InstalledCartridgesTests: XCTestCase {
         began = Date()
         _ = try look(installed)
         XCTAssertLessThan(Date().timeIntervalSince(began), greetingPatience / 2)
+        // The disk's order says who comes first, so silent ones may be started
+        // after it.
+        let allStarted = Date().addingTimeInterval(greetingPatience * 5)
+        while names.contains(where: { starts($0) == 0 }), Date() < allStarted { Thread.sleep(forTimeInterval: 0.05) }
         for name in names + ["good"] { XCTAssertEqual(starts(name), 1, name) }
     }
 
