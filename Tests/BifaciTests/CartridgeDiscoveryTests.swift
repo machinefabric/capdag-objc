@@ -506,4 +506,36 @@ final class CartridgeDiscoveryTests: XCTestCase {
             XCTAssertEqual(stopped, silent.contains(id), "\(id): \(error.message)")
         }
     }
+
+    // TEST25081: a cartridge that started a helper of its own, which holds its
+    // output open, is reported as soon as another is: one that answers wrongly at
+    // once, one that never answers at the limit, each with what it wrote. The
+    // helper is stopped with it.
+    func test25081_aBrokenCartridgesHelperDoesNotHoldItsReportBack() throws {
+        for (says, atMost) in [("echo nonsense", 2.0), ("true", 4.0)] {
+            let root = (NSTemporaryDirectory() as NSString).appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(atPath: root) }
+            try installFixture(
+                root: root, slug: "dev", channelFolder: "nightly", name: "cart", version: "1.0.0",
+                cartridgeJSON: devCartridgeJSON("nightly", 1), entry: "cart")
+            let entry = "\(root)/dev/v\(CSBakedCartridgeRegistryVersion)/nightly/cart/1.0.0/cart"
+            try "#!/bin/sh\nsleep 300 &\necho $! > '\(root)/helper'\necho 'no model file' >&2\n\(says)\nwait\n"
+                .write(toFile: entry, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entry)
+
+            let began = Date()
+            let found = try discoverCartridges(root, identity: nightlyDevIdentity(), limit: 2)
+            XCTAssertLessThan(Date().timeIntervalSince(began), atMost, "\(says): its helper holds it back")
+            guard found.count == 1, case .incompatible(_, _, _, _, _, let error) = found[0] else {
+                return XCTFail("it does not run: \(found)")
+            }
+            XCTAssertTrue(error.message.contains("no model file"), error.message)
+
+            let written = try String(contentsOfFile: "\(root)/helper", encoding: .utf8)
+            let helper = try XCTUnwrap(pid_t(written.trimmingCharacters(in: .whitespacesAndNewlines)))
+            let ends = Date().addingTimeInterval(2)
+            while kill(helper, 0) == 0, Date() < ends { Thread.sleep(forTimeInterval: 0.05) }
+            XCTAssertNotEqual(kill(helper, 0), 0, "\(says): its helper is left running")
+        }
+    }
 }

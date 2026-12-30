@@ -61,7 +61,7 @@ private final class GoingGreeting: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         self.pid = pid
-        if stopped { kill(pid, SIGKILL) }
+        if stopped { Launch.stopWithItsGroup(pid) }
     }
 
     /// It ended by itself, and its process id may be another's from now on.
@@ -75,7 +75,7 @@ private final class GoingGreeting: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         stopped = true
-        if let pid { kill(pid, SIGKILL) }
+        if let pid { Launch.stopWithItsGroup(pid) }
     }
 }
 

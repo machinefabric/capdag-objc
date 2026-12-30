@@ -53,6 +53,13 @@ public enum Launch {
         return (interpreter, [entry])
     }
 
+    /// Kill a cartridge started only to be asked who it is, and that has not
+    /// been waited for, with whatever it started itself, where it leads a process
+    /// group of its own.
+    static func stopWithItsGroup(_ pid: pid_t) {
+        kill(getpgid(pid) == pid ? -pid : pid, SIGKILL)
+    }
+
     /// A `Process` set up to run a cartridge entry with `arguments`, telling
     /// it the level this process's host log listens at: the level it sends
     /// its log at, as LOG frames (CartridgeLog.swift).

@@ -359,18 +359,16 @@ public func greetedManifest(
     let reader = FrameReader(handle: stdoutPipe.fileHandleForReading)
     let writer = FrameWriter(handle: stdinPipe.fileHandleForWriting)
 
+    // Whatever comes of it, the cartridge is stopped with what it started.
+    let pid = process.processIdentifier
     defer {
-        if process.isRunning {
-            process.terminate()
-        }
+        if process.isRunning { Launch.stopWithItsGroup(pid) }
     }
 
     // A failure is said once the process has ended, with what it wrote on
     // stderr by then.
     func failed(_ message: String) -> CartridgeDiscoveryError {
-        if process.isRunning {
-            process.terminate()
-        }
+        if process.isRunning { Launch.stopWithItsGroup(pid) }
         process.waitUntilExit()
         return CartridgeDiscoveryError.readDirFailed(path: path, underlying: stderr.quote(message))
     }
@@ -378,10 +376,9 @@ public func greetedManifest(
     // Stopping the process ends its output, which ends the read that waits on
     // it. It is killed: one that says nothing may not heed a request to end.
     let late = GreetingClock()
-    let pid = process.processIdentifier
     let clock = DispatchWorkItem {
         late.ring()
-        kill(pid, SIGKILL)
+        Launch.stopWithItsGroup(pid)
     }
     DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: clock)
     do {
