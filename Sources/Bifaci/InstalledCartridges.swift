@@ -248,7 +248,7 @@ public final class InstalledCartridges: @unchecked Sendable {
     private func late(_ nth: UInt64) {
         changed.lock()
         defer { changed.unlock() }
-        carryOut(decided { try CapDAGFormal.late(Self.together, LungoNat(nth), installed) })
+        carryOut(decided { try CapDAGFormal.installedLate(Self.together, LungoNat(nth), installed) })
     }
 
     private func answered(_ nth: UInt64, _ answer: DiscoveredCartridge) {

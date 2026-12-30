@@ -409,11 +409,13 @@ public struct Greeting {
     public let waiting: [String]
     public let alone: [String]
     public let greeting: [String]
+    public let silent: [String]
 
-    public init(waiting: [String], alone: [String], greeting: [String]) {
+    public init(waiting: [String], alone: [String], greeting: [String], silent: [String]) {
         self.waiting = waiting
         self.alone = alone
         self.greeting = greeting
+        self.silent = silent
     }
 }
 
@@ -421,7 +423,7 @@ extension Greeting: Equatable {}
 
 extension Greeting {
     /// The layout fingerprint of Lean's CapDAG.Bifaci.Greet.Greeting.
-    public static var lungoFingerprint: String { "1a8c317f6c86139545d155258fd5d733ea04add4ae1ed163b24421015e5512e1" }
+    public static var lungoFingerprint: String { "4dd0d808a487eabbc5a810072ab5d024162ee78c7f8c6b27893c9f009128874a" }
 
     /// Describes CapDAG.Bifaci.Greet.Greeting for polymorphic functions.
     public static var lungoType: LungoType<Greeting> {
@@ -432,11 +434,12 @@ extension Greeting {
                 try Lungo.list(Lungo.string).encode(&w, v.waiting)
                 try Lungo.list(Lungo.string).encode(&w, v.alone)
                 try Lungo.list(Lungo.string).encode(&w, v.greeting)
+                try Lungo.list(Lungo.string).encode(&w, v.silent)
             },
             decode: { r in
                 let c = try r.u32()
                 guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Greet.Greeting") }
-                return Greeting(waiting: try Lungo.list(Lungo.string).decode(&r), alone: try Lungo.list(Lungo.string).decode(&r), greeting: try Lungo.list(Lungo.string).decode(&r))
+                return Greeting(waiting: try Lungo.list(Lungo.string).decode(&r), alone: try Lungo.list(Lungo.string).decode(&r), greeting: try Lungo.list(Lungo.string).decode(&r), silent: try Lungo.list(Lungo.string).decode(&r))
             })
     }
 }
@@ -3365,6 +3368,17 @@ public func heard(_ g: Greeting, _ name: String) throws -> Greeting {
         returns: .value(Greeting.lungoType))
 }
 
+/// Lean's CapDAG.Bifaci.Greet.Greeting.late : CapDAG.Bifaci.Greet.Greeting → String → CapDAG.Bifaci.Greet.Greeting
+public func greetingLate(_ g: Greeting, _ name: String) throws -> Greeting {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dGreet_dGreeting_dlate), typeArgs: [],
+        args: { w in
+            try Greeting.lungoType.encode(&w, g)
+            try Lungo.string.encode(&w, name)
+        },
+        returns: .value(Greeting.lungoType))
+}
+
 /// Lean's CapDAG.Bifaci.Greet.Greeting.recover : CapDAG.Bifaci.Greet.Greeting → CapDAG.Bifaci.Greet.Recovery
 public func recover(_ g: Greeting) throws -> Recovery {
     return try program.invoke(
@@ -3421,7 +3435,7 @@ public func goesBy(_ h: Installed, _ a: Asked) throws -> GoesBy {
 }
 
 /// Lean's CapDAG.Bifaci.Greet.Installed.late : Nat → Nat → CapDAG.Bifaci.Greet.Installed → CapDAG.Bifaci.Greet.Installed
-public func late(_ together: LungoNat, _ nth: LungoNat, _ h: Installed) throws -> Installed {
+public func installedLate(_ together: LungoNat, _ nth: LungoNat, _ h: Installed) throws -> Installed {
     return try program.invoke(
         entry(capdagFormal__call_l_CapDAG_dBifaci_dGreet_dInstalled_dlate), typeArgs: [],
         args: { w in
@@ -6856,16 +6870,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "920c395784bc6b788f4fdd5cefce6c9abc67b5b5988a5fc233cae6a04f4dfd61",
+      "fingerprint": "612fd115218def379819bc38c8470d2eebbaa1de19411ccd0c6566689098cc97",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 299,
+          "line": 317,
           "column": 1
         },
         "end": {
-          "line": 304,
+          "line": 322,
           "column": 35
         }
       }
@@ -6888,16 +6902,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "1d343967d2831f702f72fff3bbbda5807888ea118bd011f409bc3e0e459afd9d",
+      "fingerprint": "05378cdee9a4bcf0ebe1139bf91b0556d600cf85ce9048fa6a4ddb1af3cb2ab6",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 306,
+          "line": 324,
           "column": 1
         },
         "end": {
-          "line": 325,
+          "line": 343,
           "column": 12
         }
       }
@@ -6924,11 +6938,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 292,
+          "line": 310,
           "column": 1
         },
         "end": {
-          "line": 297,
+          "line": 315,
           "column": 61
         }
       }
@@ -6955,11 +6969,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 334,
+          "line": 352,
           "column": 1
         },
         "end": {
-          "line": 341,
+          "line": 359,
           "column": 21
         }
       }
@@ -6971,7 +6985,7 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Greet.Greeting.heard"
       ],
       "specifications": [],
-      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting) (name other : String),\n  ¬name ∈ (g.heard name).greeting ∧\n    (g.heard name).alone = g.alone ∧\n      (g.heard name).waiting = g.waiting ∧ (other ≠ name → (other ∈ (g.heard name).greeting ↔ other ∈ g.greeting))",
+      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting) (name other : String),\n  ¬name ∈ (g.heard name).greeting ∧\n    ¬name ∈ (g.heard name).silent ∧\n      (g.heard name).alone = g.alone ∧\n        (g.heard name).waiting = g.waiting ∧\n          (other ≠ name →\n            (other ∈ (g.heard name).greeting ↔ other ∈ g.greeting) ∧ (other ∈ (g.heard name).silent ↔ other ∈ g.silent))",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -6981,16 +6995,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "9e82e568ad63c0bdfc89d2f5c134f49051780ef782067e7055e3d648a478d1eb",
+      "fingerprint": "2ffaac32b609018e440298ecb9447447b5a9f361d1b691ca5300df4cd404a356",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 83,
+          "line": 100,
           "column": 1
         },
         "end": {
-          "line": 92,
+          "line": 110,
           "column": 11
         }
       }
@@ -7014,17 +7028,49 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "25d2a6d0e23624ad5d24128aa2afd090ba703114d0856d9db72a904b920b69e4",
+      "fingerprint": "4940bf02661d2d680f3c6b787f5df5c39831302803ff1df7c5c5d8eca023798a",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 270,
+          "line": 288,
           "column": 1
         },
         "end": {
-          "line": 284,
+          "line": 302,
           "column": 15
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Greet.late_leaves",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Greet.Greeting.late"
+      ],
+      "specifications": [],
+      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting) (name other : String),\n  ¬name ∈ (g.late name).greeting ∧\n    (g.late name).waiting = g.waiting ∧\n      (g.late name).alone = g.alone ∧\n        (other ∈ (g.late name).greeting ∨ other ∈ (g.late name).silent ↔ other ∈ g.greeting ∨ other ∈ g.silent)",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "79cab06cf4a7fdcf5f5f563f0b296e5edbee044a7733a1e80d174b75fc6544dd",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Greet.lean",
+        "start": {
+          "line": 85,
+          "column": 1
+        },
+        "end": {
+          "line": 98,
+          "column": 14
         }
       }
     },
@@ -7046,16 +7092,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "11861a203813ffc3ebb94b56e89188e3a08d706f33f9c578fafa71ad4b0f3714",
+      "fingerprint": "f5b86789d8266baf118fc4ea5c8ebcbb6f7b4ea8ade81b3960ff545155a5c8e8",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 237,
+          "line": 255,
           "column": 1
         },
         "end": {
-          "line": 243,
+          "line": 261,
           "column": 24
         }
       }
@@ -7078,16 +7124,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "3db38fdbb6f3621cde0daeacdac831b2f6e51c08b4c9dea202ca0c7b64901ffc",
+      "fingerprint": "29008ae22825502a03067d183951bffffae5333f9672d711c122479c09f3225e",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 177,
+          "line": 195,
           "column": 1
         },
         "end": {
-          "line": 189,
+          "line": 207,
           "column": 44
         }
       }
@@ -7110,16 +7156,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "35ff6b78b393285456ff3c6672b7a32910c99532aa9dbbc66aec8c7df04bffaf",
+      "fingerprint": "9e2db667bd511ea4c717b166ce46b85b4a759e1b65875a897b6007e058265215",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 223,
+          "line": 241,
           "column": 1
         },
         "end": {
-          "line": 235,
+          "line": 253,
           "column": 41
         }
       }
@@ -7142,16 +7188,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "d0e60734691d4926f2d89f7a2ca81cfca0ec0d73697090649988b31cb2608c2d",
+      "fingerprint": "aaa9a61cafb8254f4be7ab379bb30c400e5a038f99d0d56b10e755cd1762dee5",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 191,
+          "line": 209,
           "column": 1
         },
         "end": {
-          "line": 221,
+          "line": 239,
           "column": 35
         }
       }
@@ -7179,11 +7225,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 172,
+          "line": 190,
           "column": 1
         },
         "end": {
-          "line": 175,
+          "line": 193,
           "column": 46
         }
       }
@@ -7206,7 +7252,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "c0159c89d4d1ec7461f511537a0c72670480ce2e77400a6708e14a51851787b4",
+      "fingerprint": "8d3fc15f9f33781f88b3274ac3d941dc4c4e8236f6a22af2d1c04c612f541cf2",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
@@ -7237,16 +7283,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "19a60414d6c21efebc98af3244c9c20a258b7e12c4bddbd5d00dd3458254056f",
+      "fingerprint": "4536ca839bd2372506d66f21f2dab6ed4f520b5100bac3159590029c3d8e33c2",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 109,
+          "line": 127,
           "column": 1
         },
         "end": {
-          "line": 113,
+          "line": 131,
           "column": 21
         }
       }
@@ -7258,7 +7304,7 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Greet.Greeting.recover"
       ],
       "specifications": [],
-      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting) (name : String), g.recover.quarantine = some name ↔ g.greeting = [name]",
+      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting) (name : String), g.recover.quarantine = some name ↔ g.greeting ++ g.silent = [name]",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -7269,16 +7315,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "339864428ea9c1d12b99fd452ab0adb982692224d037284651599e4d5dfa6be3",
+      "fingerprint": "8152e190293e16385a478ad83287c9faa9fcae9b6f2fe1569336d08412bc8027",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 94,
+          "line": 112,
           "column": 1
         },
         "end": {
-          "line": 99,
+          "line": 117,
           "column": 21
         }
       }
@@ -7290,7 +7336,7 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Greet.Greeting.recover"
       ],
       "specifications": [],
-      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting) (name : String), name ∈ g.recover.suspects → name ∈ g.alone ∨ name ∈ g.greeting",
+      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting) (name : String),\n  name ∈ g.recover.suspects → name ∈ g.alone ∨ name ∈ g.greeting ++ g.silent",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -7300,16 +7346,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "432a703782d1716832fff6fd071f4318bb6b39322b6a2b0f41296da0af32854b",
+      "fingerprint": "0e0f7c7d3fe393ac0bc32365c768144271bca2ae9781f56e353192442b518f99",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 115,
+          "line": 133,
           "column": 1
         },
         "end": {
-          "line": 121,
+          "line": 139,
           "column": 26
         }
       }
@@ -7321,7 +7367,7 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Greet.Greeting.recover"
       ],
       "specifications": [],
-      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting),\n  2 ≤ g.greeting.length →\n    g.recover.quarantine = none ∧ ∀ (name : String), name ∈ g.recover.suspects ↔ name ∈ g.alone ∨ name ∈ g.greeting",
+      "statement": "∀ (g : CapDAG.Bifaci.Greet.Greeting),\n  2 ≤ (g.greeting ++ g.silent).length →\n    g.recover.quarantine = none ∧\n      ∀ (name : String), name ∈ g.recover.suspects ↔ name ∈ g.alone ∨ name ∈ g.greeting ++ g.silent",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -7332,16 +7378,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "726ec34105c1860cf241f328ae082dbddf92866c83de6f874a8f18a6a0926063",
+      "fingerprint": "8111322803897ba224202b7fa5c4f6a695abe98e8fbfe08ad59cc68f0097ecd0",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 101,
+          "line": 119,
           "column": 1
         },
         "end": {
-          "line": 107,
+          "line": 125,
           "column": 21
         }
       }
@@ -7369,11 +7415,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 286,
+          "line": 304,
           "column": 1
         },
         "end": {
-          "line": 290,
+          "line": 308,
           "column": 27
         }
       }
@@ -7385,7 +7431,7 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Greet.Greeting.start"
       ],
       "specifications": [],
-      "statement": "∀ (limit : Nat) (g : CapDAG.Bifaci.Greet.Greeting),\n  0 < limit →\n    g.waiting ≠ [] ∨ g.alone ≠ [] ∨ g.greeting ≠ [] → (CapDAG.Bifaci.Greet.Greeting.start limit g).greeting ≠ []",
+      "statement": "∀ (limit : Nat) (g : CapDAG.Bifaci.Greet.Greeting),\n  0 < limit →\n    g.waiting ≠ [] ∨ g.greeting ≠ [] ∨ g.alone ≠ [] ∧ g.silent = [] →\n      (CapDAG.Bifaci.Greet.Greeting.start limit g).greeting ≠ []",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -7396,16 +7442,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "7e4d7eeba4ad6980b56c43fcf5dcadb559b8c1b57307024f1d68951d5faca36f",
+      "fingerprint": "f9b06eac1ceaaa45e416a6fb0c930dd4319a4e4fd02c98f4aa490f2207b41b15",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 66,
+          "line": 68,
           "column": 1
         },
         "end": {
-          "line": 81,
+          "line": 83,
           "column": 23
         }
       }
@@ -7417,7 +7463,7 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Greet.Greeting.start"
       ],
       "specifications": [],
-      "statement": "∀ (limit : Nat) (g : CapDAG.Bifaci.Greet.Greeting) (name : String),\n  name ∈ (CapDAG.Bifaci.Greet.Greeting.start limit g).waiting ∨\n      name ∈ (CapDAG.Bifaci.Greet.Greeting.start limit g).alone ∨\n        name ∈ (CapDAG.Bifaci.Greet.Greeting.start limit g).greeting ↔\n    name ∈ g.waiting ∨ name ∈ g.alone ∨ name ∈ g.greeting",
+      "statement": "∀ (limit : Nat) (g : CapDAG.Bifaci.Greet.Greeting) (name : String),\n  (name ∈ (CapDAG.Bifaci.Greet.Greeting.start limit g).waiting ∨\n        name ∈ (CapDAG.Bifaci.Greet.Greeting.start limit g).alone ∨\n          name ∈ (CapDAG.Bifaci.Greet.Greeting.start limit g).greeting ↔\n      name ∈ g.waiting ∨ name ∈ g.alone ∨ name ∈ g.greeting) ∧\n    (CapDAG.Bifaci.Greet.Greeting.start limit g).silent = g.silent",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -7427,7 +7473,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "93b475afd47320a22c508f6f0a5d33c6b3a273f292f4a3a86cef3847f9802c2c",
+      "fingerprint": "87f5347fcecbbb9fed474d4fce5ada7e25e257609f10dfbd49898b7daf74560e",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
@@ -7436,7 +7482,7 @@ public let assuranceJSON = #"""
           "column": 1
         },
         "end": {
-          "line": 38,
+          "line": 39,
           "column": 44
         }
       }
@@ -7459,16 +7505,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "db832a3ac75d3b16973cbc70d99d5b3cf331f4cab01e183342add243da939e63",
+      "fingerprint": "fd4dace65a49dac95050594ea284354ed74a9b164fe2a852cb17433f8f44a0d7",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 40,
+          "line": 41,
           "column": 1
         },
         "end": {
-          "line": 48,
+          "line": 49,
           "column": 39
         }
       }
@@ -7480,7 +7526,7 @@ public let assuranceJSON = #"""
         "CapDAG.Bifaci.Greet.Greeting.start"
       ],
       "specifications": [],
-      "statement": "∀ (limit : Nat) (g : CapDAG.Bifaci.Greet.Greeting) (name : String),\n  name ∈ (CapDAG.Bifaci.Greet.Greeting.start limit g).greeting →\n    ¬name ∈ g.greeting →\n      ¬name ∈ g.waiting →\n        g.waiting = [] ∧ g.greeting = [] ∧ (CapDAG.Bifaci.Greet.Greeting.start limit g).greeting = [name]",
+      "statement": "∀ (limit : Nat) (g : CapDAG.Bifaci.Greet.Greeting) (name : String),\n  name ∈ (CapDAG.Bifaci.Greet.Greeting.start limit g).greeting →\n    ¬name ∈ g.greeting →\n      ¬name ∈ g.waiting →\n        g.waiting = [] ∧\n          g.greeting = [] ∧ g.silent = [] ∧ (CapDAG.Bifaci.Greet.Greeting.start limit g).greeting = [name]",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -7490,16 +7536,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "b4f30ad805c3036d2d6ba553dad1f04f1f4aebf9a6cf5f8c43845b974341b155",
+      "fingerprint": "db0fc05d5714170c426e6edc5d660c4ea3ec0edca740111e2b5f1ab969f985b9",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 50,
+          "line": 51,
           "column": 1
         },
         "end": {
-          "line": 64,
+          "line": 66,
           "column": 50
         }
       }
@@ -7527,11 +7573,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Greet.lean",
         "start": {
-          "line": 327,
+          "line": 345,
           "column": 1
         },
         "end": {
-          "line": 332,
+          "line": 350,
           "column": 30
         }
       }
@@ -15122,12 +15168,46 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 63,
+          "line": 75,
           "column": 1
         },
         "end": {
-          "line": 66,
-          "column": 54
+          "line": 78,
+          "column": 92
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Greet.Greeting.late",
+      "module": "CapDAG.Bifaci.Greet",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_string_dec_eq"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Greet.late_leaves"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Greet.lean",
+        "start": {
+          "line": 69,
+          "column": 1
+        },
+        "end": {
+          "line": 73,
+          "column": 9
         }
       }
     },
@@ -15157,11 +15237,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 76,
+          "line": 88,
           "column": 1
         },
         "end": {
-          "line": 80,
+          "line": 92,
           "column": 42
         }
       }
@@ -15199,12 +15279,12 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 50,
+          "line": 55,
           "column": 1
         },
         "end": {
-          "line": 61,
-          "column": 72
+          "line": 67,
+          "column": 82
         }
       }
     },
@@ -15240,11 +15320,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 169,
+          "line": 181,
           "column": 1
         },
         "end": {
-          "line": 179,
+          "line": 191,
           "column": 56
         }
       }
@@ -15272,11 +15352,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 165,
+          "line": 177,
           "column": 1
         },
         "end": {
-          "line": 167,
+          "line": 179,
           "column": 32
         }
       }
@@ -15307,11 +15387,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 196,
+          "line": 208,
           "column": 1
         },
         "end": {
-          "line": 199,
+          "line": 211,
           "column": 19
         }
       }
@@ -15347,11 +15427,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 160,
+          "line": 172,
           "column": 1
         },
         "end": {
-          "line": 163,
+          "line": 175,
           "column": 50
         }
       }
@@ -15390,11 +15470,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 148,
+          "line": 160,
           "column": 1
         },
         "end": {
-          "line": 153,
+          "line": 165,
           "column": 64
         }
       }
@@ -15420,11 +15500,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 125,
+          "line": 137,
           "column": 1
         },
         "end": {
-          "line": 125,
+          "line": 137,
           "column": 52
         }
       }
@@ -15452,11 +15532,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 155,
+          "line": 167,
           "column": 1
         },
         "end": {
-          "line": 158,
+          "line": 170,
           "column": 65
         }
       }
@@ -15484,11 +15564,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 181,
+          "line": 193,
           "column": 1
         },
         "end": {
-          "line": 183,
+          "line": 195,
           "column": 102
         }
       }
@@ -15518,12 +15598,12 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Greet.lean",
         "start": {
-          "line": 45,
+          "line": 50,
           "column": 1
         },
         "end": {
-          "line": 48,
-          "column": 65
+          "line": 53,
+          "column": 69
         }
       }
     },

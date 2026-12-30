@@ -631,6 +631,8 @@ public struct DiscoveryGreeting: Codable, Equatable, Sendable {
     public let alone: [String]
     /// Started, and not heard from yet.
     public let greeting: [String]
+    /// Started, and silent for longer than the host's patience (`late`).
+    public let silent: [String]
 
     /// The greeting of the cartridges a scan `found`, given the `suspects` of an
     /// earlier crash.
@@ -643,22 +645,29 @@ public struct DiscoveryGreeting: Codable, Equatable, Sendable {
         waiting = []
         alone = suspects
         greeting = []
+        silent = []
     }
 
     private init(_ model: CapDAGFormal.Greeting) {
         waiting = model.waiting
         alone = model.alone
         greeting = model.greeting
+        silent = model.silent
     }
 
     private var model: CapDAGFormal.Greeting {
-        CapDAGFormal.Greeting(waiting: waiting, alone: alone, greeting: greeting)
+        CapDAGFormal.Greeting(waiting: waiting, alone: alone, greeting: greeting, silent: silent)
     }
 
     /// With those started that may be now, `limit` being how many are greeted at
-    /// a time.
+    /// a time, the silent ones not counted.
     public func starting(limit: Int) -> DiscoveryGreeting {
         DiscoveryGreeting(decided { try CapDAGFormal.greetingStart(LungoNat(UInt64(limit)), model) })
+    }
+
+    /// `name` has been greeted for longer than the host's patience.
+    public func late(_ name: String) -> DiscoveryGreeting {
+        DiscoveryGreeting(decided { try CapDAGFormal.greetingLate(model, name) })
     }
 
     /// `name` was heard from: it greeted the host, or failed to.

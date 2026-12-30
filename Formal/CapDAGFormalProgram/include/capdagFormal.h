@@ -168,17 +168,19 @@ lungo_value *capdagFormal_accepted_expired(lungo_value *missing);
 const lungo_value *capdagFormal_accepted_expired_missing(const lungo_value *v);
 
 /* CapDAG.Bifaci.Greet.Greeting */
-#define CAPDAGFORMAL_GREETING_FINGERPRINT "1a8c317f6c86139545d155258fd5d733ea04add4ae1ed163b24421015e5512e1"
+#define CAPDAGFORMAL_GREETING_FINGERPRINT "4dd0d808a487eabbc5a810072ab5d024162ee78c7f8c6b27893c9f009128874a"
 lungo_type *capdagFormal_greeting_type(void);
 #define CAPDAGFORMAL_GREETING_MK 0
 /* CapDAG.Bifaci.Greet.Greeting.mk; takes ownership of the fields. */
-lungo_value *capdagFormal_greeting_mk(lungo_value *waiting, lungo_value *alone, lungo_value *greeting);
+lungo_value *capdagFormal_greeting_mk(lungo_value *waiting, lungo_value *alone, lungo_value *greeting, lungo_value *silent);
 /* Field waiting of CapDAG.Bifaci.Greet.Greeting.mk (borrowed). */
 const lungo_value *capdagFormal_greeting_waiting(const lungo_value *v);
 /* Field alone of CapDAG.Bifaci.Greet.Greeting.mk (borrowed). */
 const lungo_value *capdagFormal_greeting_alone(const lungo_value *v);
 /* Field greeting of CapDAG.Bifaci.Greet.Greeting.mk (borrowed). */
 const lungo_value *capdagFormal_greeting_greeting(const lungo_value *v);
+/* Field silent of CapDAG.Bifaci.Greet.Greeting.mk (borrowed). */
+const lungo_value *capdagFormal_greeting_silent(const lungo_value *v);
 
 /* CapDAG.Bifaci.Greet.Recovery */
 #define CAPDAGFORMAL_RECOVERY_FINGERPRINT "a056cf4693d28992f037cd53810d2a16817baa840303d9bb753719a524c8668e"
@@ -1281,6 +1283,10 @@ int32_t capdagFormal_gap_deadline(lungo_value **result, lungo_error **error);
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_heard(const lungo_value *g, const lungo_value *name, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Bifaci.Greet.Greeting.late : CapDAG.Bifaci.Greet.Greeting → String → CapDAG.Bifaci.Greet.Greeting */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_greeting_late(const lungo_value *g, const lungo_value *name, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Bifaci.Greet.Greeting.recover : CapDAG.Bifaci.Greet.Greeting → CapDAG.Bifaci.Greet.Recovery */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_recover(const lungo_value *g, lungo_value **result, lungo_error **error);
@@ -1303,7 +1309,7 @@ int32_t capdagFormal_goes_by(const lungo_value *h, const lungo_value *a, lungo_v
 
 /* CapDAG.Bifaci.Greet.Installed.late : Nat → Nat → CapDAG.Bifaci.Greet.Installed → CapDAG.Bifaci.Greet.Installed */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
-int32_t capdagFormal_late(const lungo_value *together, const lungo_value *nth, const lungo_value *h, lungo_value **result, lungo_error **error);
+int32_t capdagFormal_installed_late(const lungo_value *together, const lungo_value *nth, const lungo_value *h, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Bifaci.Greet.Installed.look : Nat → Bool → List CapDAG.Bifaci.Greet.Found → CapDAG.Bifaci.Greet.Installed → CapDAG.Bifaci.Greet.Installed */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

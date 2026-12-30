@@ -60,6 +60,30 @@ final class DiscoveryGreetingTests: XCTestCase {
         XCTAssertEqual(Set(last.together.flatMap { $0 }), Set(rest), "every other one is greeted")
     }
 
+    // TEST25079: silent cartridges make room for the next, however many they are,
+    // and are under suspicion for as long as they run: a crash beside one blames
+    // nobody, and no suspect is greeted beside one.
+    func test25079_silentCartridgesHoldNoneBackAndStayUnderSuspicion() {
+        var state = DiscoveryGreeting(found: ["q1", "q2", "q3", "good", "s"], suspects: ["s"])
+        for silent in [["q1", "q2"], ["q3", "good"]] {
+            state = state.starting(limit: 2)
+            XCTAssertEqual(state.greeting, silent)
+            for name in silent where name != "good" { state = state.late(name) }
+        }
+        XCTAssertEqual(state.silent, ["q1", "q2", "q3"])
+        XCTAssertNil(state.recovery.quarantine, "it may have been any of the four")
+        XCTAssertEqual(Set(state.recovery.suspects), ["q1", "q2", "q3", "good", "s"])
+
+        state = state.heard("good")
+        for name in ["q1", "q2", "q3"] {
+            XCTAssertTrue(state.starting(limit: 2).greeting.isEmpty, "the suspect waits until it is alone")
+            state = state.heard(name)
+        }
+        state = state.starting(limit: 2)
+        XCTAssertEqual(state.greeting, ["s"])
+        XCTAssertEqual(state.recovery.quarantine, "s")
+    }
+
     // TEST25074: a process that dies before it greets anything loses no suspect.
     func test25074_suspectsAreKeptUntilTheyAreGreeted() {
         let kept = DiscoveryGreeting(suspects: ["s", "t"])

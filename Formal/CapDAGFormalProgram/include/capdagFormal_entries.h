@@ -25,6 +25,7 @@ int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_doverdue(const uint8_
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dReorder_dstart(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dFlow_dgapDeadline(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dGreet_dGreeting_dheard(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dGreet_dGreeting_dlate(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dGreet_dGreeting_drecover(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dGreet_dGreeting_dstart(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dGreet_dInstalled_danswered(const uint8_t *input, size_t len, lungo_buffer *out);
