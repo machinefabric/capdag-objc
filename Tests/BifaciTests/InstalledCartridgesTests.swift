@@ -78,6 +78,15 @@ final class InstalledCartridgesTests: XCTestCase {
     // of the first look, which itself takes no longer than its patience, and
     // each was started once.
     func test25076_howeverManyAreSilentTheNextIsGreeted() throws {
+        // Placed at once, it takes the place of the first that is silent; a
+        // little later others have taken every place again.
+        try theNextIsGreeted(placedAfter: 0)
+        tearDown()
+        try setUpWithError()
+        try theNextIsGreeted(placedAfter: 0.3)
+    }
+
+    private func theNextIsGreeted(placedAfter: TimeInterval) throws {
         let names = (0..<greetedTogether * 2).map { "a-silent-\($0)" }
         for name in names { try place(name, "1.0.0", silent) }
         let installed = InstalledCartridges()
@@ -87,6 +96,7 @@ final class InstalledCartridgesTests: XCTestCase {
         XCTAssertEqual(first.count, names.count)
         XCTAssertTrue(first.allSatisfy { isGreeting($0) && $0.goneBy == nil })
 
+        Thread.sleep(forTimeInterval: placedAfter)
         try place("good", "1.0.0", try greets())
         let ends = Date().addingTimeInterval(greetingPatience * 5)
         while true {
