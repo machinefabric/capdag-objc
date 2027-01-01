@@ -11,6 +11,32 @@ extern "C" {
 /* Initializes the program; every function initializes it on first use. */
 void capdagFormal_initialize(void);
 
+/* CapDAG.Bifaci.Announce.HostView */
+#define CAPDAGFORMAL_HOST_VIEW_FINGERPRINT "5f41685fd19011292bc9d6e0b1f4f0d45cfd2f8274af1ff2753dcec03ffced1c"
+lungo_type *capdagFormal_host_view_type(void);
+#define CAPDAGFORMAL_HOST_VIEW_MK 0
+/* CapDAG.Bifaci.Announce.HostView.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_host_view_mk(lungo_value *attached, lungo_value *unreadable, lungo_value *heard, lungo_value *asked);
+/* Field attached of CapDAG.Bifaci.Announce.HostView.mk (borrowed). */
+const lungo_value *capdagFormal_host_view_attached(const lungo_value *v);
+/* Field unreadable of CapDAG.Bifaci.Announce.HostView.mk (borrowed). */
+const lungo_value *capdagFormal_host_view_unreadable(const lungo_value *v);
+/* Field heard of CapDAG.Bifaci.Announce.HostView.mk (borrowed). */
+const lungo_value *capdagFormal_host_view_heard(const lungo_value *v);
+/* Field asked of CapDAG.Bifaci.Announce.HostView.mk (borrowed). */
+const lungo_value *capdagFormal_host_view_asked(const lungo_value *v);
+
+/* CapDAG.Bifaci.Announce.HostStep */
+#define CAPDAGFORMAL_HOST_STEP_FINGERPRINT "be0b364ec37dc10e1f275940af4365bd54c663a563ae6ff5ae8ffa1e54e24c28"
+lungo_type *capdagFormal_host_step_type(void);
+#define CAPDAGFORMAL_HOST_STEP_MK 0
+/* CapDAG.Bifaci.Announce.HostStep.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_host_step_mk(lungo_value *view, lungo_value *ask);
+/* Field view of CapDAG.Bifaci.Announce.HostStep.mk (borrowed). */
+const lungo_value *capdagFormal_host_step_view(const lungo_value *v);
+/* Field ask of CapDAG.Bifaci.Announce.HostStep.mk (borrowed). */
+const lungo_value *capdagFormal_host_step_ask(const lungo_value *v);
+
 /* CapDAG.Bifaci.Credit.Gate */
 #define CAPDAGFORMAL_GATE_FINGERPRINT "b10dc9a4cff1977f4f6a2c415147f497f98740255d0158fb2b3a2a99d4d1b135"
 lungo_type *capdagFormal_gate_type(void);
@@ -236,6 +262,65 @@ lungo_value *capdagFormal_unrouted_hold(void);
 #define CAPDAGFORMAL_UNROUTED_REFUSE 1
 /* CapDAG.Bifaci.Hold.Unrouted.refuse; takes ownership of the fields. */
 lungo_value *capdagFormal_unrouted_refuse(void);
+
+/* CapDAG.Bifaci.Hosted.Hosted */
+#define CAPDAGFORMAL_HOSTED_FINGERPRINT "d477fea29784e09279af5309fdcc4ecf05a8f12ea90c897c3d982249f010d371"
+lungo_type *capdagFormal_hosted_type(void);
+#define CAPDAGFORMAL_HOSTED_MK 0
+/* CapDAG.Bifaci.Hosted.Hosted.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_mk(lungo_value *place, lungo_value *process, lungo_value *serving);
+/* Field place of CapDAG.Bifaci.Hosted.Hosted.mk (borrowed). */
+const lungo_value *capdagFormal_hosted_place(const lungo_value *v);
+/* Field process of CapDAG.Bifaci.Hosted.Hosted.mk (borrowed). */
+const lungo_value *capdagFormal_hosted_process(const lungo_value *v);
+/* Field serving of CapDAG.Bifaci.Hosted.Hosted.mk (borrowed). */
+const lungo_value *capdagFormal_hosted_serving(const lungo_value *v);
+
+/* CapDAG.Bifaci.Hosted.HostedEvent */
+#define CAPDAGFORMAL_HOSTED_EVENT_FINGERPRINT "031a2e008f46df00c4a94785534eafabe27aff7e22f9f6bd1f17cd722131005c"
+lungo_type *capdagFormal_hosted_event_type(void);
+#define CAPDAGFORMAL_HOSTED_EVENT_CALL 0
+/* CapDAG.Bifaci.Hosted.HostedEvent.call; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_call(void);
+#define CAPDAGFORMAL_HOSTED_EVENT_ENDED 1
+/* CapDAG.Bifaci.Hosted.HostedEvent.ended; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_ended(void);
+#define CAPDAGFORMAL_HOSTED_EVENT_STARTED 2
+/* CapDAG.Bifaci.Hosted.HostedEvent.started; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_started(lungo_value *kept);
+/* Field kept of CapDAG.Bifaci.Hosted.HostedEvent.started (borrowed). */
+const lungo_value *capdagFormal_hosted_event_started_kept(const lungo_value *v);
+#define CAPDAGFORMAL_HOSTED_EVENT_START_FAILED 3
+/* CapDAG.Bifaci.Hosted.HostedEvent.startFailed; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_start_failed(void);
+#define CAPDAGFORMAL_HOSTED_EVENT_DIED 4
+/* CapDAG.Bifaci.Hosted.HostedEvent.died; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_died(void);
+#define CAPDAGFORMAL_HOSTED_EVENT_ATTACH 5
+/* CapDAG.Bifaci.Hosted.HostedEvent.attach; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_attach(void);
+#define CAPDAGFORMAL_HOSTED_EVENT_REFUSE 6
+/* CapDAG.Bifaci.Hosted.HostedEvent.refuse; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_refuse(lungo_value *at_once);
+/* Field atOnce of CapDAG.Bifaci.Hosted.HostedEvent.refuse (borrowed). */
+const lungo_value *capdagFormal_hosted_event_refuse_at_once(const lungo_value *v);
+#define CAPDAGFORMAL_HOSTED_EVENT_RETIRE 7
+/* CapDAG.Bifaci.Hosted.HostedEvent.retire; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_retire(void);
+#define CAPDAGFORMAL_HOSTED_EVENT_EXPIRED 8
+/* CapDAG.Bifaci.Hosted.HostedEvent.expired; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_expired(void);
+
+/* CapDAG.Bifaci.Hosted.HostedTurn */
+#define CAPDAGFORMAL_HOSTED_TURN_FINGERPRINT "26b3f2b181fb5440656e25fda490eea98f094a66a0921ed6fbf80937304e0b12"
+lungo_type *capdagFormal_hosted_turn_type(void);
+#define CAPDAGFORMAL_HOSTED_TURN_MK 0
+/* CapDAG.Bifaci.Hosted.HostedTurn.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_turn_mk(lungo_value *next, lungo_value *act);
+/* Field next of CapDAG.Bifaci.Hosted.HostedTurn.mk (borrowed). */
+const lungo_value *capdagFormal_hosted_turn_next(const lungo_value *v);
+/* Field act of CapDAG.Bifaci.Hosted.HostedTurn.mk (borrowed). */
+const lungo_value *capdagFormal_hosted_turn_act(const lungo_value *v);
 
 /* CapDAG.Bifaci.Pools.State */
 #define CAPDAGFORMAL_STATE_FINGERPRINT "20f7299c188d09234cda39e9cc356242e2b5bc56a09cf819d12d7f50fa24989b"
@@ -792,6 +877,60 @@ lungo_value *capdagFormal_source_registry(void);
 /* CapDAG.Registry.Serve.Source.otherRegistry; takes ownership of the fields. */
 lungo_value *capdagFormal_source_other_registry(void);
 
+/* CapDAG.Registry.Standing.RegistryAnswer */
+#define CAPDAGFORMAL_REGISTRY_ANSWER_FINGERPRINT "20d728670421eb5c1765086f0acf48e629431ce2585e8495d058ef16228f3f32"
+lungo_type *capdagFormal_registry_answer_type(void);
+#define CAPDAGFORMAL_REGISTRY_ANSWER_LISTED 0
+/* CapDAG.Registry.Standing.RegistryAnswer.listed; takes ownership of the fields. */
+lungo_value *capdagFormal_registry_answer_listed(void);
+#define CAPDAGFORMAL_REGISTRY_ANSWER_NOT_LISTED 1
+/* CapDAG.Registry.Standing.RegistryAnswer.notListed; takes ownership of the fields. */
+lungo_value *capdagFormal_registry_answer_not_listed(void);
+#define CAPDAGFORMAL_REGISTRY_ANSWER_NO_ANSWER 2
+/* CapDAG.Registry.Standing.RegistryAnswer.noAnswer; takes ownership of the fields. */
+lungo_value *capdagFormal_registry_answer_no_answer(void);
+
+/* CapDAG.Registry.Standing.CartridgeFacts */
+#define CAPDAGFORMAL_CARTRIDGE_FACTS_FINGERPRINT "8d8da1078848d654a15db310380b1bc518a6c99aae471dd6bd03bfed7d5aba9d"
+lungo_type *capdagFormal_cartridge_facts_type(void);
+#define CAPDAGFORMAL_CARTRIDGE_FACTS_MK 0
+/* CapDAG.Registry.Standing.CartridgeFacts.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_cartridge_facts_mk(lungo_value *copy, lungo_value *faulty, lungo_value *quarantined, lungo_value *disabled, lungo_value *voucher, lungo_value *greeting);
+/* Field copy of CapDAG.Registry.Standing.CartridgeFacts.mk (borrowed). */
+const lungo_value *capdagFormal_cartridge_facts_copy(const lungo_value *v);
+/* Field faulty of CapDAG.Registry.Standing.CartridgeFacts.mk (borrowed). */
+const lungo_value *capdagFormal_cartridge_facts_faulty(const lungo_value *v);
+/* Field quarantined of CapDAG.Registry.Standing.CartridgeFacts.mk (borrowed). */
+const lungo_value *capdagFormal_cartridge_facts_quarantined(const lungo_value *v);
+/* Field disabled of CapDAG.Registry.Standing.CartridgeFacts.mk (borrowed). */
+const lungo_value *capdagFormal_cartridge_facts_disabled(const lungo_value *v);
+/* Field voucher of CapDAG.Registry.Standing.CartridgeFacts.mk (borrowed). */
+const lungo_value *capdagFormal_cartridge_facts_voucher(const lungo_value *v);
+/* Field greeting of CapDAG.Registry.Standing.CartridgeFacts.mk (borrowed). */
+const lungo_value *capdagFormal_cartridge_facts_greeting(const lungo_value *v);
+
+/* CapDAG.Registry.Standing.StandingDecision */
+#define CAPDAGFORMAL_STANDING_DECISION_FINGERPRINT "2a1d6ae34c668664b16f1ccbff6475376aa81663c1e4e23352e9be982b49a129"
+lungo_type *capdagFormal_standing_decision_type(void);
+#define CAPDAGFORMAL_STANDING_DECISION_STANDS 0
+/* CapDAG.Registry.Standing.StandingDecision.stands; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_decision_stands(lungo_value *standing);
+/* Field standing of CapDAG.Registry.Standing.StandingDecision.stands (borrowed). */
+const lungo_value *capdagFormal_standing_decision_stands_standing(const lungo_value *v);
+#define CAPDAGFORMAL_STANDING_DECISION_GREET 1
+/* CapDAG.Registry.Standing.StandingDecision.greet; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_decision_greet(void);
+
+/* CapDAG.Registry.Standing.RegistryListing */
+#define CAPDAGFORMAL_REGISTRY_LISTING_FINGERPRINT "0cb47407e71d3b5a9f3090aefecad75f88241263973a3fcab4efdf22de5ed43c"
+lungo_type *capdagFormal_registry_listing_type(void);
+#define CAPDAGFORMAL_REGISTRY_LISTING_LISTED 0
+/* CapDAG.Registry.Standing.RegistryListing.listed; takes ownership of the fields. */
+lungo_value *capdagFormal_registry_listing_listed(void);
+#define CAPDAGFORMAL_REGISTRY_LISTING_NOT_LISTED 1
+/* CapDAG.Registry.Standing.RegistryListing.notListed; takes ownership of the fields. */
+lungo_value *capdagFormal_registry_listing_not_listed(void);
+
 /* CapDAG.Run.Control.RunPhase */
 #define CAPDAGFORMAL_RUN_PHASE_FINGERPRINT "9b90c7742e44d84be0eb1459ef38080f0c1d2ed5bcf1860d0c34e71a535db4f1"
 lungo_type *capdagFormal_run_phase_type(void);
@@ -924,6 +1063,77 @@ const lungo_value *capdagFormal_constraint_written_absent(const lungo_value *v);
 /* Field values of TaggedUrn.Constraint.written (borrowed). */
 const lungo_value *capdagFormal_constraint_written_values(const lungo_value *v);
 
+/* CapDAG.Bifaci.Announce.HostQuestion */
+#define CAPDAGFORMAL_HOST_QUESTION_FINGERPRINT "4db59df29b2161254f6951d5fa52a569d8be6ecd079d51aaa4d7e2f164638fa9"
+lungo_type *capdagFormal_host_question_type(void);
+#define CAPDAGFORMAL_HOST_QUESTION_MK 0
+/* CapDAG.Bifaci.Announce.HostQuestion.mk; takes ownership of the fields. */
+lungo_value *capdagFormal_host_question_mk(lungo_value *cartridge, lungo_value *opened);
+/* Field cartridge of CapDAG.Bifaci.Announce.HostQuestion.mk (borrowed). */
+const lungo_value *capdagFormal_host_question_cartridge(const lungo_value *v);
+/* Field opened of CapDAG.Bifaci.Announce.HostQuestion.mk (borrowed). */
+const lungo_value *capdagFormal_host_question_opened(const lungo_value *v);
+
+/* CapDAG.Bifaci.Hosted.HostedPlace */
+#define CAPDAGFORMAL_HOSTED_PLACE_FINGERPRINT "8f47b15e108e670c824dbfc74d9461df721f5d1366c4041edd3b5f0fe22de023"
+lungo_type *capdagFormal_hosted_place_type(void);
+#define CAPDAGFORMAL_HOSTED_PLACE_ATTACHED 0
+/* CapDAG.Bifaci.Hosted.HostedPlace.attached; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_place_attached(void);
+#define CAPDAGFORMAL_HOSTED_PLACE_REFUSED 1
+/* CapDAG.Bifaci.Hosted.HostedPlace.refused; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_place_refused(void);
+#define CAPDAGFORMAL_HOSTED_PLACE_RETIRED 2
+/* CapDAG.Bifaci.Hosted.HostedPlace.retired; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_place_retired(void);
+
+/* CapDAG.Bifaci.Hosted.HostedProcess */
+#define CAPDAGFORMAL_HOSTED_PROCESS_FINGERPRINT "fc7e4584cf44c02db6bd9ad4e6c80feadbcf551a80f437cbdb6d700e5a2ac60f"
+lungo_type *capdagFormal_hosted_process_type(void);
+#define CAPDAGFORMAL_HOSTED_PROCESS_STOPPED 0
+/* CapDAG.Bifaci.Hosted.HostedProcess.stopped; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_process_stopped(void);
+#define CAPDAGFORMAL_HOSTED_PROCESS_STARTING 1
+/* CapDAG.Bifaci.Hosted.HostedProcess.starting; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_process_starting(void);
+#define CAPDAGFORMAL_HOSTED_PROCESS_RUNNING 2
+/* CapDAG.Bifaci.Hosted.HostedProcess.running; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_process_running(void);
+
+/* CapDAG.Bifaci.Hosted.HostedAct */
+#define CAPDAGFORMAL_HOSTED_ACT_FINGERPRINT "971f1cc8ca46e17a58cde8316c8945053bec22a37d9356bbc5e2db36777a09e1"
+lungo_type *capdagFormal_hosted_act_type(void);
+#define CAPDAGFORMAL_HOSTED_ACT_NOTHING 0
+/* CapDAG.Bifaci.Hosted.HostedAct.nothing; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_nothing(void);
+#define CAPDAGFORMAL_HOSTED_ACT_DELIVER 1
+/* CapDAG.Bifaci.Hosted.HostedAct.deliver; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_deliver(void);
+#define CAPDAGFORMAL_HOSTED_ACT_START 2
+/* CapDAG.Bifaci.Hosted.HostedAct.start; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_start(void);
+#define CAPDAGFORMAL_HOSTED_ACT_KEEP 3
+/* CapDAG.Bifaci.Hosted.HostedAct.keep; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_keep(void);
+#define CAPDAGFORMAL_HOSTED_ACT_REFUSE_CALL 4
+/* CapDAG.Bifaci.Hosted.HostedAct.refuseCall; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_refuse_call(void);
+#define CAPDAGFORMAL_HOSTED_ACT_DELIVER_KEPT 5
+/* CapDAG.Bifaci.Hosted.HostedAct.deliverKept; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_deliver_kept(void);
+#define CAPDAGFORMAL_HOSTED_ACT_REFUSE_KEPT 6
+/* CapDAG.Bifaci.Hosted.HostedAct.refuseKept; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_refuse_kept(void);
+#define CAPDAGFORMAL_HOSTED_ACT_STOP_AND_REFUSE_KEPT 7
+/* CapDAG.Bifaci.Hosted.HostedAct.stopAndRefuseKept; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_stop_and_refuse_kept(void);
+#define CAPDAGFORMAL_HOSTED_ACT_STOP 8
+/* CapDAG.Bifaci.Hosted.HostedAct.stop; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_stop(void);
+#define CAPDAGFORMAL_HOSTED_ACT_DRAIN 9
+/* CapDAG.Bifaci.Hosted.HostedAct.drain; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_act_drain(void);
+
 /* CapDAG.Bifaci.Pools.Pool */
 #define CAPDAGFORMAL_POOL_FINGERPRINT "60bca9d670886c7830c76779ad692b4fbb6e4e30c0ce6b3e9d5a91a9b5b7b1e6"
 lungo_type *capdagFormal_pool_type(void);
@@ -1004,6 +1214,46 @@ const lungo_value *capdagFormal_build_manifest(const lungo_value *v);
 /* Field installable of CapDAG.Registry.Install.Build.mk (borrowed). */
 const lungo_value *capdagFormal_build_installable(const lungo_value *v);
 
+/* CapDAG.Registry.Standing.CartridgeVoucher */
+#define CAPDAGFORMAL_CARTRIDGE_VOUCHER_FINGERPRINT "82cc025c265b0d9c5f289408b443ae173bba99d7c21f38a92ff1fd3591654711"
+lungo_type *capdagFormal_cartridge_voucher_type(void);
+#define CAPDAGFORMAL_CARTRIDGE_VOUCHER_NOBODY 0
+/* CapDAG.Registry.Standing.CartridgeVoucher.nobody; takes ownership of the fields. */
+lungo_value *capdagFormal_cartridge_voucher_nobody(void);
+#define CAPDAGFORMAL_CARTRIDGE_VOUCHER_REGISTRY 1
+/* CapDAG.Registry.Standing.CartridgeVoucher.registry; takes ownership of the fields. */
+lungo_value *capdagFormal_cartridge_voucher_registry(lungo_value *held);
+/* Field held of CapDAG.Registry.Standing.CartridgeVoucher.registry (borrowed). */
+const lungo_value *capdagFormal_cartridge_voucher_registry_held(const lungo_value *v);
+
+/* CapDAG.Registry.Standing.CartridgeGreeting */
+#define CAPDAGFORMAL_CARTRIDGE_GREETING_FINGERPRINT "296f3b788a0019463401fd0c25ad827c334eeb3cd9016371a9c123c5416c09f0"
+lungo_type *capdagFormal_cartridge_greeting_type(void);
+#define CAPDAGFORMAL_CARTRIDGE_GREETING_NOT_YET 0
+/* CapDAG.Registry.Standing.CartridgeGreeting.notYet; takes ownership of the fields. */
+lungo_value *capdagFormal_cartridge_greeting_not_yet(void);
+#define CAPDAGFORMAL_CARTRIDGE_GREETING_GREETED 1
+/* CapDAG.Registry.Standing.CartridgeGreeting.greeted; takes ownership of the fields. */
+lungo_value *capdagFormal_cartridge_greeting_greeted(void);
+#define CAPDAGFORMAL_CARTRIDGE_GREETING_FAILED 2
+/* CapDAG.Registry.Standing.CartridgeGreeting.failed; takes ownership of the fields. */
+lungo_value *capdagFormal_cartridge_greeting_failed(void);
+
+/* CapDAG.Registry.Standing.Standing */
+#define CAPDAGFORMAL_STANDING_FINGERPRINT "0f38ff9d65960a28a7aff4c5660b919045de6fb3ffd6d2bae291450b2300cbce"
+lungo_type *capdagFormal_standing_type(void);
+#define CAPDAGFORMAL_STANDING_ATTACHED 0
+/* CapDAG.Registry.Standing.Standing.attached; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_attached(void);
+#define CAPDAGFORMAL_STANDING_HELD_BACK 1
+/* CapDAG.Registry.Standing.Standing.heldBack; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_held_back(void);
+#define CAPDAGFORMAL_STANDING_REFUSED 2
+/* CapDAG.Registry.Standing.Standing.refused; takes ownership of the fields. */
+lungo_value *capdagFormal_standing_refused(lungo_value *why);
+/* Field why of CapDAG.Registry.Standing.Standing.refused (borrowed). */
+const lungo_value *capdagFormal_standing_refused_why(const lungo_value *v);
+
 /* CapDAG.Run.Control.RunAct */
 #define CAPDAGFORMAL_RUN_ACT_FINGERPRINT "f48722d20571ec5842888991bdef26addc3a210e2b8eb68384575008b80b216c"
 lungo_type *capdagFormal_run_act_type(void);
@@ -1060,6 +1310,64 @@ lungo_value *capdagFormal_given_mk(lungo_value *node, lungo_value *several);
 const lungo_value *capdagFormal_given_node(const lungo_value *v);
 /* Field several of CapDAG.Offer.Given.mk (borrowed). */
 const lungo_value *capdagFormal_given_several(const lungo_value *v);
+
+/* CapDAG.Registry.Standing.RefusedFor */
+#define CAPDAGFORMAL_REFUSED_FOR_FINGERPRINT "91a09ee40115cb1635e96b7871a0fe92c843b3878a68b769c1f2bbbc14713aff"
+lungo_type *capdagFormal_refused_for_type(void);
+#define CAPDAGFORMAL_REFUSED_FOR_COPY 0
+/* CapDAG.Registry.Standing.RefusedFor.copy; takes ownership of the fields. */
+lungo_value *capdagFormal_refused_for_copy(void);
+#define CAPDAGFORMAL_REFUSED_FOR_FAULTY 1
+/* CapDAG.Registry.Standing.RefusedFor.faulty; takes ownership of the fields. */
+lungo_value *capdagFormal_refused_for_faulty(void);
+#define CAPDAGFORMAL_REFUSED_FOR_QUARANTINED 2
+/* CapDAG.Registry.Standing.RefusedFor.quarantined; takes ownership of the fields. */
+lungo_value *capdagFormal_refused_for_quarantined(void);
+#define CAPDAGFORMAL_REFUSED_FOR_DISABLED 3
+/* CapDAG.Registry.Standing.RefusedFor.disabled; takes ownership of the fields. */
+lungo_value *capdagFormal_refused_for_disabled(void);
+#define CAPDAGFORMAL_REFUSED_FOR_NOT_LISTED 4
+/* CapDAG.Registry.Standing.RefusedFor.notListed; takes ownership of the fields. */
+lungo_value *capdagFormal_refused_for_not_listed(void);
+#define CAPDAGFORMAL_REFUSED_FOR_NO_GREETING 5
+/* CapDAG.Registry.Standing.RefusedFor.noGreeting; takes ownership of the fields. */
+lungo_value *capdagFormal_refused_for_no_greeting(void);
+
+/* CapDAG.Bifaci.Announce.HostView.hostAnnounced : CapDAG.Bifaci.Announce.HostView → List String → CapDAG.Bifaci.Announce.HostStep */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_announced(const lungo_value *v_, const lungo_value *attached, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Announce.HostView.hostAnswered : CapDAG.Bifaci.Announce.HostView → String → Bool → CapDAG.Bifaci.Announce.HostStep */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_answered(const lungo_value *v_, const lungo_value *cartridge, const lungo_value *answered, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Announce.HostView.hostMalformed : CapDAG.Bifaci.Announce.HostView → CapDAG.Bifaci.Announce.HostView */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_malformed(const lungo_value *v_, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Announce.HostView.hostOpened : CapDAG.Bifaci.Announce.HostView */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_opened(lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Announce.HostView.hostReady : CapDAG.Bifaci.Announce.HostView → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_ready(const lungo_value *v_, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Announce.HostView.hostRoutes : CapDAG.Bifaci.Announce.HostView → List String */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_routes(const lungo_value *v_, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Announce.HostView.hostSilent : CapDAG.Bifaci.Announce.HostView → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_silent(const lungo_value *v_, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Announce.HostView.hostTick : CapDAG.Bifaci.Announce.HostView → CapDAG.Bifaci.Announce.HostStep */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_tick(const lungo_value *v_, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Announce.provesHost : String → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_proves_host(const lungo_value *code, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Bifaci.Credit.Gate.acquire : CapDAG.Bifaci.Credit.Gate → Nat → CapDAG.Bifaci.Credit.Acquire */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
@@ -1156,6 +1464,14 @@ int32_t capdagFormal_fate_of(const lungo_value *a, lungo_value **result, lungo_e
 /* CapDAG.Bifaci.Hold.whenUnrouted : Bool → Bool → CapDAG.Bifaci.Hold.Unrouted */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_when_unrouted(const lungo_value *can_provide, const lungo_value *replayed, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Hosted.Hosted.hostedOn : CapDAG.Bifaci.Hosted.Hosted → CapDAG.Bifaci.Hosted.HostedEvent → CapDAG.Bifaci.Hosted.HostedTurn */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_hosted_on(const lungo_value *h, const lungo_value *a, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Hosted.Hosted.hostedTaken : Bool → CapDAG.Bifaci.Hosted.Hosted */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_hosted_taken(const lungo_value *attached, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Bifaci.Pools.State.admit : CapDAG.Bifaci.Pools.State → Nat → Option CapDAG.Bifaci.Pools.State */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
@@ -1481,6 +1797,23 @@ int32_t capdagFormal_order(const lungo_value *copies, lungo_value **result, lung
 /* CapDAG.Registry.Serve.serves : List CapDAG.Registry.Serve.Source → Option Nat */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_serves(const lungo_value *copies, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Standing.listingOf : Bool → Bool → CapDAG.Registry.Standing.RegistryAnswer */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_listing_of(const lungo_value *lists, const lungo_value *since, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Standing.standingOf : CapDAG.Registry.Standing.CartridgeFacts → CapDAG.Registry.Standing.StandingDecision */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_standing_of(const lungo_value *facts, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Standing.twinsOf : List String → List Nat */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_twins_of(const lungo_value *identities, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Registry.Standing.verdictAfter : Option CapDAG.Registry.Standing.RegistryListing →
+  CapDAG.Registry.Standing.RegistryAnswer → Option CapDAG.Registry.Standing.RegistryListing */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_verdict_after(const lungo_value *held, const lungo_value *a, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Run.Control.admits : CapDAG.Run.Control.RunPhase → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

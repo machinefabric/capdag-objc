@@ -4,6 +4,15 @@
 #include "lungo.h"
 const lungo_types *capdagFormal__types(void);
 void capdagFormal__set_host_extern(size_t index, uint64_t callback);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostAnnounced(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostAnswered(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostMalformed(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostOpened(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostReady(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostRoutes(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostSilent(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostTick(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dprovesHost(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dCredit_dGate_dacquire(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dCredit_dGate_dclose(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dCredit_dGate_dgrant(const uint8_t *input, size_t len, lungo_buffer *out);
@@ -28,6 +37,8 @@ int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_dHeld_dinitial(const uint8_t *
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_darrive(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_dfateOf(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_dwhenUnrouted(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dHosted_dHosted_dhostedOn(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dHosted_dHosted_dhostedTaken(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dState_dadmit(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dState_dadmitNext(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dState_darrive(const uint8_t *input, size_t len, lungo_buffer *out);
@@ -109,6 +120,10 @@ int32_t capdagFormal__call_l_CapDAG_dRegistry_dHeld_dtakeVersion(const uint8_t *
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dInstall_dresolve(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dServe_dorder(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dServe_dserves(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dRegistry_dStanding_dlistingOf(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dRegistry_dStanding_dstandingOf(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dRegistry_dStanding_dtwinsOf(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dRegistry_dStanding_dverdictAfter(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRun_dControl_dadmits(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRun_dControl_dexitStatus(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRun_dControl_djoinOutcomes(const uint8_t *input, size_t len, lungo_buffer *out);

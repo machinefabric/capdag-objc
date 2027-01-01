@@ -21,6 +21,80 @@ func entry(_ f: @escaping (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<lung
     }
 }
 
+/// Lean's CapDAG.Bifaci.Announce.HostView.
+public struct HostView {
+    public let attached: [String]
+    public let unreadable: Bool
+    public let heard: Bool
+    public let asked: [HostQuestion]
+
+    public init(attached: [String], unreadable: Bool, heard: Bool, asked: [HostQuestion]) {
+        self.attached = attached
+        self.unreadable = unreadable
+        self.heard = heard
+        self.asked = asked
+    }
+}
+
+extension HostView: Equatable {}
+
+extension HostView {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Announce.HostView.
+    public static var lungoFingerprint: String { "5f41685fd19011292bc9d6e0b1f4f0d45cfd2f8274af1ff2753dcec03ffced1c" }
+
+    /// Describes CapDAG.Bifaci.Announce.HostView for polymorphic functions.
+    public static var lungoType: LungoType<HostView> {
+        LungoType<HostView>(
+            expr: Lungo.inductiveExpr(0),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.list(Lungo.string).encode(&w, v.attached)
+                try Lungo.bool.encode(&w, v.unreadable)
+                try Lungo.bool.encode(&w, v.heard)
+                try Lungo.list(HostQuestion.lungoType).encode(&w, v.asked)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Announce.HostView") }
+                return HostView(attached: try Lungo.list(Lungo.string).decode(&r), unreadable: try Lungo.bool.decode(&r), heard: try Lungo.bool.decode(&r), asked: try Lungo.list(HostQuestion.lungoType).decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostStep.
+public struct HostStep {
+    public let view: HostView
+    public let ask: String?
+
+    public init(view: HostView, ask: String?) {
+        self.view = view
+        self.ask = ask
+    }
+}
+
+extension HostStep: Equatable {}
+
+extension HostStep {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Announce.HostStep.
+    public static var lungoFingerprint: String { "be0b364ec37dc10e1f275940af4365bd54c663a563ae6ff5ae8ffa1e54e24c28" }
+
+    /// Describes CapDAG.Bifaci.Announce.HostStep for polymorphic functions.
+    public static var lungoType: LungoType<HostStep> {
+        LungoType<HostStep>(
+            expr: Lungo.inductiveExpr(1),
+            encode: { w, v in
+                w.u32(0)
+                try HostView.lungoType.encode(&w, v.view)
+                try Lungo.option(Lungo.string).encode(&w, v.ask)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Announce.HostStep") }
+                return HostStep(view: try HostView.lungoType.decode(&r), ask: try Lungo.option(Lungo.string).decode(&r))
+            })
+    }
+}
+
 /// Lean's CapDAG.Bifaci.Credit.Gate.
 public struct Gate {
     public let available: LungoNat
@@ -41,7 +115,7 @@ extension Gate {
     /// Describes CapDAG.Bifaci.Credit.Gate for polymorphic functions.
     public static var lungoType: LungoType<Gate> {
         LungoType<Gate>(
-            expr: Lungo.inductiveExpr(0),
+            expr: Lungo.inductiveExpr(2),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.available)
@@ -74,7 +148,7 @@ extension Acquire {
     /// Describes CapDAG.Bifaci.Credit.Acquire for polymorphic functions.
     public static var lungoType: LungoType<Acquire> {
         LungoType<Acquire>(
-            expr: Lungo.inductiveExpr(1),
+            expr: Lungo.inductiveExpr(3),
             encode: { w, v in
                 switch v {
                 case .acquired(let gate):
@@ -120,7 +194,7 @@ extension Window {
     /// Describes CapDAG.Bifaci.Credit.Window for polymorphic functions.
     public static var lungoType: LungoType<Window> {
         LungoType<Window>(
-            expr: Lungo.inductiveExpr(2),
+            expr: Lungo.inductiveExpr(4),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.remaining)
@@ -152,7 +226,7 @@ extension CreditArrival {
     /// Describes CapDAG.Bifaci.Credit.Arrival for polymorphic functions.
     public static var lungoType: LungoType<CreditArrival> {
         LungoType<CreditArrival>(
-            expr: Lungo.inductiveExpr(3),
+            expr: Lungo.inductiveExpr(5),
             encode: { w, v in
                 switch v {
                 case .accepted(let window):
@@ -192,7 +266,7 @@ extension Granted {
     /// Describes CapDAG.Bifaci.Credit.Granted for polymorphic functions.
     public static var lungoType: LungoType<Granted> {
         LungoType<Granted>(
-            expr: Lungo.inductiveExpr(4),
+            expr: Lungo.inductiveExpr(6),
             encode: { w, v in
                 w.u32(0)
                 try Window.lungoType.encode(&w, v.window)
@@ -249,7 +323,7 @@ extension FrameType {
     /// Describes CapDAG.Bifaci.Flow.FrameType for polymorphic functions.
     public static var lungoType: LungoType<FrameType> {
         LungoType<FrameType>(
-            expr: Lungo.inductiveExpr(5),
+            expr: Lungo.inductiveExpr(7),
             encode: { w, v in
                 switch v {
                 case .hello:
@@ -329,7 +403,7 @@ extension Reorder {
     /// Describes CapDAG.Bifaci.Flow.Reorder for polymorphic functions.
     public static var lungoType: LungoType<Reorder> {
         LungoType<Reorder>(
-            expr: Lungo.inductiveExpr(6),
+            expr: Lungo.inductiveExpr(8),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.expected)
@@ -369,7 +443,7 @@ extension Accepted {
     /// Describes CapDAG.Bifaci.Flow.Accepted for polymorphic functions.
     public static var lungoType: LungoType<Accepted> {
         LungoType<Accepted>(
-            expr: Lungo.inductiveExpr(7),
+            expr: Lungo.inductiveExpr(9),
             encode: { w, v in
                 switch v {
                 case .deliver(let flow, let seqs):
@@ -424,7 +498,7 @@ extension Held {
     /// Describes CapDAG.Bifaci.Hold.Held for polymorphic functions.
     public static var lungoType: LungoType<Held> {
         LungoType<Held>(
-            expr: Lungo.inductiveExpr(8),
+            expr: Lungo.inductiveExpr(10),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.frames)
@@ -458,7 +532,7 @@ extension Bound {
     /// Describes CapDAG.Bifaci.Hold.Bound for polymorphic functions.
     public static var lungoType: LungoType<Bound> {
         LungoType<Bound>(
-            expr: Lungo.inductiveExpr(9),
+            expr: Lungo.inductiveExpr(11),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.frames)
@@ -491,7 +565,7 @@ extension HoldArrival {
     /// Describes CapDAG.Bifaci.Hold.Arrival for polymorphic functions.
     public static var lungoType: LungoType<HoldArrival> {
         LungoType<HoldArrival>(
-            expr: Lungo.inductiveExpr(10),
+            expr: Lungo.inductiveExpr(12),
             encode: { w, v in
                 switch v {
                 case .keep(let held):
@@ -533,7 +607,7 @@ extension Bringing {
     /// Describes CapDAG.Bifaci.Hold.Bringing for polymorphic functions.
     public static var lungoType: LungoType<Bringing> {
         LungoType<Bringing>(
-            expr: Lungo.inductiveExpr(11),
+            expr: Lungo.inductiveExpr(13),
             encode: { w, v in
                 switch v {
                 case .provided:
@@ -572,7 +646,7 @@ extension Fate {
     /// Describes CapDAG.Bifaci.Hold.Fate for polymorphic functions.
     public static var lungoType: LungoType<Fate> {
         LungoType<Fate>(
-            expr: Lungo.inductiveExpr(12),
+            expr: Lungo.inductiveExpr(14),
             encode: { w, v in
                 switch v {
                 case .replay:
@@ -608,7 +682,7 @@ extension Unrouted {
     /// Describes CapDAG.Bifaci.Hold.Unrouted for polymorphic functions.
     public static var lungoType: LungoType<Unrouted> {
         LungoType<Unrouted>(
-            expr: Lungo.inductiveExpr(13),
+            expr: Lungo.inductiveExpr(15),
             encode: { w, v in
                 switch v {
                 case .hold:
@@ -623,6 +697,150 @@ extension Unrouted {
                 case 1: return .refuse
                 case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hold.Unrouted")
                 }
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Hosted.Hosted.
+public struct Hosted {
+    public let place: HostedPlace
+    public let process: HostedProcess
+    public let serving: LungoNat
+
+    public init(place: HostedPlace, process: HostedProcess, serving: LungoNat) {
+        self.place = place
+        self.process = process
+        self.serving = serving
+    }
+}
+
+extension Hosted: Equatable {}
+
+extension Hosted {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.Hosted.
+    public static var lungoFingerprint: String { "d477fea29784e09279af5309fdcc4ecf05a8f12ea90c897c3d982249f010d371" }
+
+    /// Describes CapDAG.Bifaci.Hosted.Hosted for polymorphic functions.
+    public static var lungoType: LungoType<Hosted> {
+        LungoType<Hosted>(
+            expr: Lungo.inductiveExpr(16),
+            encode: { w, v in
+                w.u32(0)
+                try HostedPlace.lungoType.encode(&w, v.place)
+                try HostedProcess.lungoType.encode(&w, v.process)
+                try Lungo.nat.encode(&w, v.serving)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hosted.Hosted") }
+                return Hosted(place: try HostedPlace.lungoType.decode(&r), process: try HostedProcess.lungoType.decode(&r), serving: try Lungo.nat.decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Hosted.HostedEvent.
+public enum HostedEvent {
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.call.
+    case call
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.ended.
+    case ended
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.started.
+    case started(kept: LungoNat)
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.startFailed.
+    case startFailed
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.died.
+    case died
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.attach.
+    case attach
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.refuse.
+    case refuse(atOnce: Bool)
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.retire.
+    case retire
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.expired.
+    case expired
+}
+
+extension HostedEvent: Equatable {}
+
+extension HostedEvent {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.HostedEvent.
+    public static var lungoFingerprint: String { "031a2e008f46df00c4a94785534eafabe27aff7e22f9f6bd1f17cd722131005c" }
+
+    /// Describes CapDAG.Bifaci.Hosted.HostedEvent for polymorphic functions.
+    public static var lungoType: LungoType<HostedEvent> {
+        LungoType<HostedEvent>(
+            expr: Lungo.inductiveExpr(17),
+            encode: { w, v in
+                switch v {
+                case .call:
+                    w.u32(0)
+                case .ended:
+                    w.u32(1)
+                case .started(let kept):
+                    w.u32(2)
+                    try Lungo.nat.encode(&w, kept)
+                case .startFailed:
+                    w.u32(3)
+                case .died:
+                    w.u32(4)
+                case .attach:
+                    w.u32(5)
+                case .refuse(let atOnce):
+                    w.u32(6)
+                    try Lungo.bool.encode(&w, atOnce)
+                case .retire:
+                    w.u32(7)
+                case .expired:
+                    w.u32(8)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .call
+                case 1: return .ended
+                case 2: return .started(kept: try Lungo.nat.decode(&r))
+                case 3: return .startFailed
+                case 4: return .died
+                case 5: return .attach
+                case 6: return .refuse(atOnce: try Lungo.bool.decode(&r))
+                case 7: return .retire
+                case 8: return .expired
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hosted.HostedEvent")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Hosted.HostedTurn.
+public struct HostedTurn {
+    public let next: Hosted
+    public let act: HostedAct
+
+    public init(next: Hosted, act: HostedAct) {
+        self.next = next
+        self.act = act
+    }
+}
+
+extension HostedTurn: Equatable {}
+
+extension HostedTurn {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.HostedTurn.
+    public static var lungoFingerprint: String { "26b3f2b181fb5440656e25fda490eea98f094a66a0921ed6fbf80937304e0b12" }
+
+    /// Describes CapDAG.Bifaci.Hosted.HostedTurn for polymorphic functions.
+    public static var lungoType: LungoType<HostedTurn> {
+        LungoType<HostedTurn>(
+            expr: Lungo.inductiveExpr(18),
+            encode: { w, v in
+                w.u32(0)
+                try Hosted.lungoType.encode(&w, v.next)
+                try HostedAct.lungoType.encode(&w, v.act)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hosted.HostedTurn") }
+                return HostedTurn(next: try Hosted.lungoType.decode(&r), act: try HostedAct.lungoType.decode(&r))
             })
     }
 }
@@ -649,7 +867,7 @@ extension State {
     /// Describes CapDAG.Bifaci.Pools.State for polymorphic functions.
     public static var lungoType: LungoType<State> {
         LungoType<State>(
-            expr: Lungo.inductiveExpr(14),
+            expr: Lungo.inductiveExpr(19),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Pool.lungoType).encode(&w, v.pools)
@@ -684,7 +902,7 @@ extension Waiter {
     /// Describes CapDAG.Bifaci.Pools.Waiter for polymorphic functions.
     public static var lungoType: LungoType<Waiter> {
         LungoType<Waiter>(
-            expr: Lungo.inductiveExpr(15),
+            expr: Lungo.inductiveExpr(20),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.ticket)
@@ -717,7 +935,7 @@ extension PoolsArrival {
     /// Describes CapDAG.Bifaci.Pools.Arrival for polymorphic functions.
     public static var lungoType: LungoType<PoolsArrival> {
         LungoType<PoolsArrival>(
-            expr: Lungo.inductiveExpr(16),
+            expr: Lungo.inductiveExpr(21),
             encode: { w, v in
                 switch v {
                 case .admitted(let state):
@@ -763,7 +981,7 @@ extension Patience {
     /// Describes CapDAG.Bifaci.Pools.Patience for polymorphic functions.
     public static var lungoType: LungoType<Patience> {
         LungoType<Patience>(
-            expr: Lungo.inductiveExpr(17),
+            expr: Lungo.inductiveExpr(22),
             encode: { w, v in
                 switch v {
                 case .unbounded:
@@ -806,7 +1024,7 @@ extension Emission {
     /// Describes CapDAG.Bifaci.Request.Emission for polymorphic functions.
     public static var lungoType: LungoType<Emission> {
         LungoType<Emission>(
-            expr: Lungo.inductiveExpr(18),
+            expr: Lungo.inductiveExpr(23),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Lungo.pair(Lungo.string, Lungo.nat)).encode(&w, v.streams)
@@ -846,7 +1064,7 @@ extension Emitted {
     /// Describes CapDAG.Bifaci.Request.Emitted for polymorphic functions.
     public static var lungoType: LungoType<Emitted> {
         LungoType<Emitted>(
-            expr: Lungo.inductiveExpr(19),
+            expr: Lungo.inductiveExpr(24),
             encode: { w, v in
                 switch v {
                 case .streamStart(let stream):
@@ -907,7 +1125,7 @@ extension Violation {
     /// Describes CapDAG.Bifaci.Request.Violation for polymorphic functions.
     public static var lungoType: LungoType<Violation> {
         LungoType<Violation>(
-            expr: Lungo.inductiveExpr(20),
+            expr: Lungo.inductiveExpr(25),
             encode: { w, v in
                 switch v {
                 case .afterEnd:
@@ -964,7 +1182,7 @@ extension Phase {
     /// Describes CapDAG.Bifaci.Request.Phase for polymorphic functions.
     public static var lungoType: LungoType<Phase> {
         LungoType<Phase>(
-            expr: Lungo.inductiveExpr(21),
+            expr: Lungo.inductiveExpr(26),
             encode: { w, v in
                 switch v {
                 case .created:
@@ -1002,7 +1220,7 @@ extension Disposition {
     /// Describes CapDAG.Bifaci.Request.Disposition for polymorphic functions.
     public static var lungoType: LungoType<Disposition> {
         LungoType<Disposition>(
-            expr: Lungo.inductiveExpr(22),
+            expr: Lungo.inductiveExpr(27),
             encode: { w, v in
                 switch v {
                 case .route:
@@ -1045,7 +1263,7 @@ extension Terminal {
     /// Describes CapDAG.Bifaci.Request.Terminal for polymorphic functions.
     public static var lungoType: LungoType<Terminal> {
         LungoType<Terminal>(
-            expr: Lungo.inductiveExpr(23),
+            expr: Lungo.inductiveExpr(28),
             encode: { w, v in
                 switch v {
                 case .finished:
@@ -1087,7 +1305,7 @@ extension Write {
     /// Describes CapDAG.Bifaci.Request.Write for polymorphic functions.
     public static var lungoType: LungoType<Write> {
         LungoType<Write>(
-            expr: Lungo.inductiveExpr(24),
+            expr: Lungo.inductiveExpr(29),
             encode: { w, v in
                 switch v {
                 case .send(let ends):
@@ -1112,7 +1330,7 @@ fileprivate enum LungoExternWf {
     static var lungoType: LungoType<TaggedUrnFormal.Wf> {
         let provided = TaggedUrnFormal.Wf.lungoType
         return LungoType<TaggedUrnFormal.Wf>(
-            expr: Lungo.inductiveExpr(25),
+            expr: Lungo.inductiveExpr(30),
             encode: { w, v in try provided.encode(&w, v) },
             decode: { r in try provided.decode(&r) })
     }
@@ -1137,7 +1355,7 @@ extension AdapterChoice {
     /// Describes CapDAG.Detect.AdapterChoice for polymorphic functions.
     public static var lungoType: LungoType<AdapterChoice> {
         LungoType<AdapterChoice>(
-            expr: Lungo.inductiveExpr(26),
+            expr: Lungo.inductiveExpr(31),
             encode: { w, v in
                 switch v {
                 case .uncovered:
@@ -1181,7 +1399,7 @@ extension Ordering {
     /// Describes Ordering for polymorphic functions.
     public static var lungoType: LungoType<Ordering> {
         LungoType<Ordering>(
-            expr: Lungo.inductiveExpr(27),
+            expr: Lungo.inductiveExpr(32),
             encode: { w, v in
                 switch v {
                 case .lt:
@@ -1221,7 +1439,7 @@ extension Candidate {
     /// Describes CapDAG.Detect.Candidate for polymorphic functions.
     public static var lungoType: LungoType<Candidate> {
         LungoType<Candidate>(
-            expr: Lungo.inductiveExpr(28),
+            expr: Lungo.inductiveExpr(33),
             encode: { w, v in
                 w.u32(0)
                 try LungoExternWf.lungoType.encode(&w, v.urn)
@@ -1257,7 +1475,7 @@ extension WfCap {
     /// Describes CapDAG.Exec.WfCap for polymorphic functions.
     public static var lungoType: LungoType<WfCap> {
         LungoType<WfCap>(
-            expr: Lungo.inductiveExpr(29),
+            expr: Lungo.inductiveExpr(34),
             encode: { w, v in
                 w.u32(0)
                 try LungoExternWf.lungoType.encode(&w, v.input)
@@ -1290,7 +1508,7 @@ extension Illegal {
     /// Describes CapDAG.Illegal for polymorphic functions.
     public static var lungoType: LungoType<Illegal> {
         LungoType<Illegal>(
-            expr: Lungo.inductiveExpr(30),
+            expr: Lungo.inductiveExpr(35),
             encode: { w, v in
                 switch v {
                 case .bareTop:
@@ -1330,7 +1548,7 @@ extension Effect {
     /// Describes CapDAG.Effect for polymorphic functions.
     public static var lungoType: LungoType<Effect> {
         LungoType<Effect>(
-            expr: Lungo.inductiveExpr(31),
+            expr: Lungo.inductiveExpr(36),
             encode: { w, v in
                 switch v {
                 case .unspecified:
@@ -1374,7 +1592,7 @@ extension RankPolicy {
     /// Describes CapDAG.RankPolicy for polymorphic functions.
     public static var lungoType: LungoType<RankPolicy> {
         LungoType<RankPolicy>(
-            expr: Lungo.inductiveExpr(32),
+            expr: Lungo.inductiveExpr(37),
             encode: { w, v in
                 switch v {
                 case .intent:
@@ -1415,7 +1633,7 @@ extension Reading {
     /// Describes CapDAG.Reading for polymorphic functions.
     public static var lungoType: LungoType<Reading> {
         LungoType<Reading>(
-            expr: Lungo.inductiveExpr(33),
+            expr: Lungo.inductiveExpr(38),
             encode: { w, v in
                 switch v {
                 case .combine:
@@ -1465,7 +1683,7 @@ extension PlanCost {
     /// Describes CapDAG.PlanCost for polymorphic functions.
     public static var lungoType: LungoType<PlanCost> {
         LungoType<PlanCost>(
-            expr: Lungo.inductiveExpr(34),
+            expr: Lungo.inductiveExpr(39),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.capSteps)
@@ -1502,7 +1720,7 @@ extension RouteKey {
     /// Describes CapDAG.RouteKey for polymorphic functions.
     public static var lungoType: LungoType<RouteKey> {
         LungoType<RouteKey>(
-            expr: Lungo.inductiveExpr(35),
+            expr: Lungo.inductiveExpr(40),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.pair(Lungo.nat, Lungo.nat).encode(&w, v.near)
@@ -1538,7 +1756,7 @@ extension WfQuery {
     /// Describes CapDAG.Exec.WfQuery for polymorphic functions.
     public static var lungoType: LungoType<WfQuery> {
         LungoType<WfQuery>(
-            expr: Lungo.inductiveExpr(36),
+            expr: Lungo.inductiveExpr(41),
             encode: { w, v in
                 w.u32(0)
                 try WfAsk.lungoType.encode(&w, v.input)
@@ -1575,7 +1793,7 @@ extension Grade {
     /// Describes CapDAG.Grade for polymorphic functions.
     public static var lungoType: LungoType<Grade> {
         LungoType<Grade>(
-            expr: Lungo.inductiveExpr(37),
+            expr: Lungo.inductiveExpr(42),
             encode: { w, v in
                 switch v {
                 case .exact:
@@ -1615,7 +1833,7 @@ extension RouteStep {
     /// Describes CapDAG.Exec.RouteStep for polymorphic functions.
     public static var lungoType: LungoType<RouteStep> {
         LungoType<RouteStep>(
-            expr: Lungo.inductiveExpr(38),
+            expr: Lungo.inductiveExpr(43),
             encode: { w, v in
                 switch v {
                 case .cap(let c, let gives, let takesMany, let givesMany):
@@ -1657,7 +1875,7 @@ extension StepUse {
     /// Describes CapDAG.StepUse for polymorphic functions.
     public static var lungoType: LungoType<StepUse> {
         LungoType<StepUse>(
-            expr: Lungo.inductiveExpr(39),
+            expr: Lungo.inductiveExpr(44),
             encode: { w, v in
                 switch v {
                 case .refused:
@@ -1715,7 +1933,7 @@ extension Way {
     /// Describes CapDAG.Offer.Way for polymorphic functions.
     public static var lungoType: LungoType<Way> {
         LungoType<Way>(
-            expr: Lungo.inductiveExpr(40),
+            expr: Lungo.inductiveExpr(45),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Lungo.nat).encode(&w, v.steps)
@@ -1761,7 +1979,7 @@ extension Ways {
     /// Describes CapDAG.Offer.Ways for polymorphic functions.
     public static var lungoType: LungoType<Ways> {
         LungoType<Ways>(
-            expr: Lungo.inductiveExpr(41),
+            expr: Lungo.inductiveExpr(46),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Lungo.nat).encode(&w, v.first)
@@ -1797,7 +2015,7 @@ extension Strand {
     /// Describes CapDAG.Offer.Strand for polymorphic functions.
     public static var lungoType: LungoType<Strand> {
         LungoType<Strand>(
-            expr: Lungo.inductiveExpr(42),
+            expr: Lungo.inductiveExpr(47),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.list(Step.lungoType).encode(&w, v.steps)
@@ -1833,7 +2051,7 @@ extension Stands {
     /// Describes CapDAG.Offer.Stands for polymorphic functions.
     public static var lungoType: LungoType<Stands> {
         LungoType<Stands>(
-            expr: Lungo.inductiveExpr(43),
+            expr: Lungo.inductiveExpr(48),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.bool.encode(&w, v.each)
@@ -1865,7 +2083,7 @@ extension InstalledVersion {
     /// Describes CapDAG.Registry.Held.InstalledVersion for polymorphic functions.
     public static var lungoType: LungoType<InstalledVersion> {
         LungoType<InstalledVersion>(
-            expr: Lungo.inductiveExpr(44),
+            expr: Lungo.inductiveExpr(49),
             encode: { w, v in
                 switch v {
                 case .builtFor(let manifest):
@@ -1906,7 +2124,7 @@ extension TakenVersion {
     /// Describes CapDAG.Registry.Held.TakenVersion for polymorphic functions.
     public static var lungoType: LungoType<TakenVersion> {
         LungoType<TakenVersion>(
-            expr: Lungo.inductiveExpr(45),
+            expr: Lungo.inductiveExpr(50),
             encode: { w, v in
                 switch v {
                 case .runs(let at):
@@ -1954,7 +2172,7 @@ extension Listed {
     /// Describes CapDAG.Registry.Install.Listed for polymorphic functions.
     public static var lungoType: LungoType<Listed> {
         LungoType<Listed>(
-            expr: Lungo.inductiveExpr(46),
+            expr: Lungo.inductiveExpr(51),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.version)
@@ -1989,7 +2207,7 @@ extension Choice {
     /// Describes CapDAG.Registry.Install.Choice for polymorphic functions.
     public static var lungoType: LungoType<Choice> {
         LungoType<Choice>(
-            expr: Lungo.inductiveExpr(47),
+            expr: Lungo.inductiveExpr(52),
             encode: { w, v in
                 switch v {
                 case .current(let version):
@@ -2038,7 +2256,7 @@ extension Source {
     /// Describes CapDAG.Registry.Serve.Source for polymorphic functions.
     public static var lungoType: LungoType<Source> {
         LungoType<Source>(
-            expr: Lungo.inductiveExpr(48),
+            expr: Lungo.inductiveExpr(53),
             encode: { w, v in
                 switch v {
                 case .dev:
@@ -2058,6 +2276,166 @@ extension Source {
                 case 2: return .registry
                 case 3: return .otherRegistry
                 case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Serve.Source")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Standing.RegistryAnswer.
+public enum RegistryAnswer {
+    /// Lean's CapDAG.Registry.Standing.RegistryAnswer.listed.
+    case listed
+    /// Lean's CapDAG.Registry.Standing.RegistryAnswer.notListed.
+    case notListed
+    /// Lean's CapDAG.Registry.Standing.RegistryAnswer.noAnswer.
+    case noAnswer
+}
+
+extension RegistryAnswer: Equatable {}
+
+extension RegistryAnswer {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.RegistryAnswer.
+    public static var lungoFingerprint: String { "20d728670421eb5c1765086f0acf48e629431ce2585e8495d058ef16228f3f32" }
+
+    /// Describes CapDAG.Registry.Standing.RegistryAnswer for polymorphic functions.
+    public static var lungoType: LungoType<RegistryAnswer> {
+        LungoType<RegistryAnswer>(
+            expr: Lungo.inductiveExpr(54),
+            encode: { w, v in
+                switch v {
+                case .listed:
+                    w.u32(0)
+                case .notListed:
+                    w.u32(1)
+                case .noAnswer:
+                    w.u32(2)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .listed
+                case 1: return .notListed
+                case 2: return .noAnswer
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.RegistryAnswer")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Standing.CartridgeFacts.
+public struct CartridgeFacts {
+    public let `copy`: Bool
+    public let faulty: Bool
+    public let quarantined: Bool
+    public let disabled: Bool
+    public let voucher: CartridgeVoucher
+    public let greeting: CartridgeGreeting
+
+    public init(`copy`: Bool, faulty: Bool, quarantined: Bool, disabled: Bool, voucher: CartridgeVoucher, greeting: CartridgeGreeting) {
+        self.`copy` = `copy`
+        self.faulty = faulty
+        self.quarantined = quarantined
+        self.disabled = disabled
+        self.voucher = voucher
+        self.greeting = greeting
+    }
+}
+
+extension CartridgeFacts: Equatable {}
+
+extension CartridgeFacts {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.CartridgeFacts.
+    public static var lungoFingerprint: String { "8d8da1078848d654a15db310380b1bc518a6c99aae471dd6bd03bfed7d5aba9d" }
+
+    /// Describes CapDAG.Registry.Standing.CartridgeFacts for polymorphic functions.
+    public static var lungoType: LungoType<CartridgeFacts> {
+        LungoType<CartridgeFacts>(
+            expr: Lungo.inductiveExpr(55),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.bool.encode(&w, v.`copy`)
+                try Lungo.bool.encode(&w, v.faulty)
+                try Lungo.bool.encode(&w, v.quarantined)
+                try Lungo.bool.encode(&w, v.disabled)
+                try CartridgeVoucher.lungoType.encode(&w, v.voucher)
+                try CartridgeGreeting.lungoType.encode(&w, v.greeting)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.CartridgeFacts") }
+                return CartridgeFacts(`copy`: try Lungo.bool.decode(&r), faulty: try Lungo.bool.decode(&r), quarantined: try Lungo.bool.decode(&r), disabled: try Lungo.bool.decode(&r), voucher: try CartridgeVoucher.lungoType.decode(&r), greeting: try CartridgeGreeting.lungoType.decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Standing.StandingDecision.
+public enum StandingDecision {
+    /// Lean's CapDAG.Registry.Standing.StandingDecision.stands.
+    case stands(standing: Standing)
+    /// Lean's CapDAG.Registry.Standing.StandingDecision.greet.
+    case greet
+}
+
+extension StandingDecision: Equatable {}
+
+extension StandingDecision {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.StandingDecision.
+    public static var lungoFingerprint: String { "2a1d6ae34c668664b16f1ccbff6475376aa81663c1e4e23352e9be982b49a129" }
+
+    /// Describes CapDAG.Registry.Standing.StandingDecision for polymorphic functions.
+    public static var lungoType: LungoType<StandingDecision> {
+        LungoType<StandingDecision>(
+            expr: Lungo.inductiveExpr(56),
+            encode: { w, v in
+                switch v {
+                case .stands(let standing):
+                    w.u32(0)
+                    try Standing.lungoType.encode(&w, standing)
+                case .greet:
+                    w.u32(1)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .stands(standing: try Standing.lungoType.decode(&r))
+                case 1: return .greet
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.StandingDecision")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Standing.RegistryListing.
+public enum RegistryListing {
+    /// Lean's CapDAG.Registry.Standing.RegistryListing.listed.
+    case listed
+    /// Lean's CapDAG.Registry.Standing.RegistryListing.notListed.
+    case notListed
+}
+
+extension RegistryListing: Equatable {}
+
+extension RegistryListing {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.RegistryListing.
+    public static var lungoFingerprint: String { "0cb47407e71d3b5a9f3090aefecad75f88241263973a3fcab4efdf22de5ed43c" }
+
+    /// Describes CapDAG.Registry.Standing.RegistryListing for polymorphic functions.
+    public static var lungoType: LungoType<RegistryListing> {
+        LungoType<RegistryListing>(
+            expr: Lungo.inductiveExpr(57),
+            encode: { w, v in
+                switch v {
+                case .listed:
+                    w.u32(0)
+                case .notListed:
+                    w.u32(1)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .listed
+                case 1: return .notListed
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.RegistryListing")
                 }
             })
     }
@@ -2084,7 +2462,7 @@ extension RunPhase {
     /// Describes CapDAG.Run.Control.RunPhase for polymorphic functions.
     public static var lungoType: LungoType<RunPhase> {
         LungoType<RunPhase>(
-            expr: Lungo.inductiveExpr(49),
+            expr: Lungo.inductiveExpr(58),
             encode: { w, v in
                 switch v {
                 case .running:
@@ -2132,7 +2510,7 @@ extension RunOutcome {
     /// Describes CapDAG.Run.Control.RunOutcome for polymorphic functions.
     public static var lungoType: LungoType<RunOutcome> {
         LungoType<RunOutcome>(
-            expr: Lungo.inductiveExpr(50),
+            expr: Lungo.inductiveExpr(59),
             encode: { w, v in
                 switch v {
                 case .completed:
@@ -2183,7 +2561,7 @@ extension RunAsk {
     /// Describes CapDAG.Run.Control.RunAsk for polymorphic functions.
     public static var lungoType: LungoType<RunAsk> {
         LungoType<RunAsk>(
-            expr: Lungo.inductiveExpr(51),
+            expr: Lungo.inductiveExpr(60),
             encode: { w, v in
                 switch v {
                 case .interrupt:
@@ -2231,7 +2609,7 @@ extension RunNext {
     /// Describes CapDAG.Run.Control.RunNext for polymorphic functions.
     public static var lungoType: LungoType<RunNext> {
         LungoType<RunNext>(
-            expr: Lungo.inductiveExpr(52),
+            expr: Lungo.inductiveExpr(61),
             encode: { w, v in
                 w.u32(0)
                 try RunPhase.lungoType.encode(&w, v.phase)
@@ -2274,7 +2652,7 @@ extension StepState {
     /// Describes CapDAG.Run.Step.StepState for polymorphic functions.
     public static var lungoType: LungoType<StepState> {
         LungoType<StepState>(
-            expr: Lungo.inductiveExpr(53),
+            expr: Lungo.inductiveExpr(62),
             encode: { w, v in
                 switch v {
                 case .waiting:
@@ -2334,7 +2712,7 @@ extension StepReport {
     /// Describes CapDAG.Run.Step.StepReport for polymorphic functions.
     public static var lungoType: LungoType<StepReport> {
         LungoType<StepReport>(
-            expr: Lungo.inductiveExpr(54),
+            expr: Lungo.inductiveExpr(63),
             encode: { w, v in
                 switch v {
                 case .progress(let complete):
@@ -2382,7 +2760,7 @@ extension Constraint {
     /// Describes TaggedUrn.Constraint for polymorphic functions.
     public static var lungoType: LungoType<Constraint> {
         LungoType<Constraint>(
-            expr: Lungo.inductiveExpr(55),
+            expr: Lungo.inductiveExpr(64),
             encode: { w, v in
                 switch v {
                 case .missing:
@@ -2398,6 +2776,198 @@ extension Constraint {
                 case 0: return .missing
                 case 1: return .written(absent: try Lungo.bool.decode(&r), values: try Values.lungoType.decode(&r))
                 case let c: throw LungoMalformed("constructor index \(c) of TaggedUrn.Constraint")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostQuestion.
+public struct HostQuestion {
+    public let cartridge: String
+    public let opened: Bool
+
+    public init(cartridge: String, opened: Bool) {
+        self.cartridge = cartridge
+        self.opened = opened
+    }
+}
+
+extension HostQuestion: Equatable {}
+
+extension HostQuestion {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Announce.HostQuestion.
+    public static var lungoFingerprint: String { "4db59df29b2161254f6951d5fa52a569d8be6ecd079d51aaa4d7e2f164638fa9" }
+
+    /// Describes CapDAG.Bifaci.Announce.HostQuestion for polymorphic functions.
+    public static var lungoType: LungoType<HostQuestion> {
+        LungoType<HostQuestion>(
+            expr: Lungo.inductiveExpr(65),
+            encode: { w, v in
+                w.u32(0)
+                try Lungo.string.encode(&w, v.cartridge)
+                try Lungo.bool.encode(&w, v.opened)
+            },
+            decode: { r in
+                let c = try r.u32()
+                guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Announce.HostQuestion") }
+                return HostQuestion(cartridge: try Lungo.string.decode(&r), opened: try Lungo.bool.decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Hosted.HostedPlace.
+public enum HostedPlace {
+    /// Lean's CapDAG.Bifaci.Hosted.HostedPlace.attached.
+    case attached
+    /// Lean's CapDAG.Bifaci.Hosted.HostedPlace.refused.
+    case refused
+    /// Lean's CapDAG.Bifaci.Hosted.HostedPlace.retired.
+    case retired
+}
+
+extension HostedPlace: Equatable {}
+
+extension HostedPlace {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.HostedPlace.
+    public static var lungoFingerprint: String { "8f47b15e108e670c824dbfc74d9461df721f5d1366c4041edd3b5f0fe22de023" }
+
+    /// Describes CapDAG.Bifaci.Hosted.HostedPlace for polymorphic functions.
+    public static var lungoType: LungoType<HostedPlace> {
+        LungoType<HostedPlace>(
+            expr: Lungo.inductiveExpr(66),
+            encode: { w, v in
+                switch v {
+                case .attached:
+                    w.u32(0)
+                case .refused:
+                    w.u32(1)
+                case .retired:
+                    w.u32(2)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .attached
+                case 1: return .refused
+                case 2: return .retired
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hosted.HostedPlace")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Hosted.HostedProcess.
+public enum HostedProcess {
+    /// Lean's CapDAG.Bifaci.Hosted.HostedProcess.stopped.
+    case stopped
+    /// Lean's CapDAG.Bifaci.Hosted.HostedProcess.starting.
+    case starting
+    /// Lean's CapDAG.Bifaci.Hosted.HostedProcess.running.
+    case running
+}
+
+extension HostedProcess: Equatable {}
+
+extension HostedProcess {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.HostedProcess.
+    public static var lungoFingerprint: String { "fc7e4584cf44c02db6bd9ad4e6c80feadbcf551a80f437cbdb6d700e5a2ac60f" }
+
+    /// Describes CapDAG.Bifaci.Hosted.HostedProcess for polymorphic functions.
+    public static var lungoType: LungoType<HostedProcess> {
+        LungoType<HostedProcess>(
+            expr: Lungo.inductiveExpr(67),
+            encode: { w, v in
+                switch v {
+                case .stopped:
+                    w.u32(0)
+                case .starting:
+                    w.u32(1)
+                case .running:
+                    w.u32(2)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .stopped
+                case 1: return .starting
+                case 2: return .running
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hosted.HostedProcess")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Hosted.HostedAct.
+public enum HostedAct {
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.nothing.
+    case nothing
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.deliver.
+    case deliver
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.start.
+    case start
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.keep.
+    case keep
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.refuseCall.
+    case refuseCall
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.deliverKept.
+    case deliverKept
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.refuseKept.
+    case refuseKept
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.stopAndRefuseKept.
+    case stopAndRefuseKept
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.stop.
+    case stop
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.drain.
+    case drain
+}
+
+extension HostedAct: Equatable {}
+
+extension HostedAct {
+    /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.HostedAct.
+    public static var lungoFingerprint: String { "971f1cc8ca46e17a58cde8316c8945053bec22a37d9356bbc5e2db36777a09e1" }
+
+    /// Describes CapDAG.Bifaci.Hosted.HostedAct for polymorphic functions.
+    public static var lungoType: LungoType<HostedAct> {
+        LungoType<HostedAct>(
+            expr: Lungo.inductiveExpr(68),
+            encode: { w, v in
+                switch v {
+                case .nothing:
+                    w.u32(0)
+                case .deliver:
+                    w.u32(1)
+                case .start:
+                    w.u32(2)
+                case .keep:
+                    w.u32(3)
+                case .refuseCall:
+                    w.u32(4)
+                case .deliverKept:
+                    w.u32(5)
+                case .refuseKept:
+                    w.u32(6)
+                case .stopAndRefuseKept:
+                    w.u32(7)
+                case .stop:
+                    w.u32(8)
+                case .drain:
+                    w.u32(9)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .nothing
+                case 1: return .deliver
+                case 2: return .start
+                case 3: return .keep
+                case 4: return .refuseCall
+                case 5: return .deliverKept
+                case 6: return .refuseKept
+                case 7: return .stopAndRefuseKept
+                case 8: return .stop
+                case 9: return .drain
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hosted.HostedAct")
                 }
             })
     }
@@ -2425,7 +2995,7 @@ extension Pool {
     /// Describes CapDAG.Bifaci.Pools.Pool for polymorphic functions.
     public static var lungoType: LungoType<Pool> {
         LungoType<Pool>(
-            expr: Lungo.inductiveExpr(56),
+            expr: Lungo.inductiveExpr(69),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.name)
@@ -2459,7 +3029,7 @@ extension Rules {
     /// Describes CapDAG.Detect.Rules for polymorphic functions.
     public static var lungoType: LungoType<Rules> {
         LungoType<Rules>(
-            expr: Lungo.inductiveExpr(57),
+            expr: Lungo.inductiveExpr(70),
             encode: { w, v in
                 switch v {
                 case .unruled:
@@ -2500,7 +3070,7 @@ extension WfAsk {
     /// Describes CapDAG.Exec.WfAsk for polymorphic functions.
     public static var lungoType: LungoType<WfAsk> {
         LungoType<WfAsk>(
-            expr: Lungo.inductiveExpr(58),
+            expr: Lungo.inductiveExpr(71),
             encode: { w, v in
                 switch v {
                 case .unknown:
@@ -2556,7 +3126,7 @@ extension Step {
     /// Describes CapDAG.Offer.Step for polymorphic functions.
     public static var lungoType: LungoType<Step> {
         LungoType<Step>(
-            expr: Lungo.inductiveExpr(59),
+            expr: Lungo.inductiveExpr(72),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.cap)
@@ -2596,7 +3166,7 @@ extension Build {
     /// Describes CapDAG.Registry.Install.Build for polymorphic functions.
     public static var lungoType: LungoType<Build> {
         LungoType<Build>(
-            expr: Lungo.inductiveExpr(60),
+            expr: Lungo.inductiveExpr(73),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.string.encode(&w, v.platform)
@@ -2607,6 +3177,126 @@ extension Build {
                 let c = try r.u32()
                 guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Install.Build") }
                 return Build(platform: try Lungo.string.decode(&r), manifest: try Lungo.nat.decode(&r), installable: try Lungo.bool.decode(&r))
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Standing.CartridgeVoucher.
+public enum CartridgeVoucher {
+    /// Lean's CapDAG.Registry.Standing.CartridgeVoucher.nobody.
+    case nobody
+    /// Lean's CapDAG.Registry.Standing.CartridgeVoucher.registry.
+    case registry(held: RegistryListing?)
+}
+
+extension CartridgeVoucher: Equatable {}
+
+extension CartridgeVoucher {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.CartridgeVoucher.
+    public static var lungoFingerprint: String { "82cc025c265b0d9c5f289408b443ae173bba99d7c21f38a92ff1fd3591654711" }
+
+    /// Describes CapDAG.Registry.Standing.CartridgeVoucher for polymorphic functions.
+    public static var lungoType: LungoType<CartridgeVoucher> {
+        LungoType<CartridgeVoucher>(
+            expr: Lungo.inductiveExpr(74),
+            encode: { w, v in
+                switch v {
+                case .nobody:
+                    w.u32(0)
+                case .registry(let held):
+                    w.u32(1)
+                    try Lungo.option(RegistryListing.lungoType).encode(&w, held)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .nobody
+                case 1: return .registry(held: try Lungo.option(RegistryListing.lungoType).decode(&r))
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.CartridgeVoucher")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Standing.CartridgeGreeting.
+public enum CartridgeGreeting {
+    /// Lean's CapDAG.Registry.Standing.CartridgeGreeting.notYet.
+    case notYet
+    /// Lean's CapDAG.Registry.Standing.CartridgeGreeting.greeted.
+    case greeted
+    /// Lean's CapDAG.Registry.Standing.CartridgeGreeting.failed.
+    case failed
+}
+
+extension CartridgeGreeting: Equatable {}
+
+extension CartridgeGreeting {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.CartridgeGreeting.
+    public static var lungoFingerprint: String { "296f3b788a0019463401fd0c25ad827c334eeb3cd9016371a9c123c5416c09f0" }
+
+    /// Describes CapDAG.Registry.Standing.CartridgeGreeting for polymorphic functions.
+    public static var lungoType: LungoType<CartridgeGreeting> {
+        LungoType<CartridgeGreeting>(
+            expr: Lungo.inductiveExpr(75),
+            encode: { w, v in
+                switch v {
+                case .notYet:
+                    w.u32(0)
+                case .greeted:
+                    w.u32(1)
+                case .failed:
+                    w.u32(2)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .notYet
+                case 1: return .greeted
+                case 2: return .failed
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.CartridgeGreeting")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Standing.Standing.
+public enum Standing {
+    /// Lean's CapDAG.Registry.Standing.Standing.attached.
+    case attached
+    /// Lean's CapDAG.Registry.Standing.Standing.heldBack.
+    case heldBack
+    /// Lean's CapDAG.Registry.Standing.Standing.refused.
+    case refused(why: RefusedFor)
+}
+
+extension Standing: Equatable {}
+
+extension Standing {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.Standing.
+    public static var lungoFingerprint: String { "0f38ff9d65960a28a7aff4c5660b919045de6fb3ffd6d2bae291450b2300cbce" }
+
+    /// Describes CapDAG.Registry.Standing.Standing for polymorphic functions.
+    public static var lungoType: LungoType<Standing> {
+        LungoType<Standing>(
+            expr: Lungo.inductiveExpr(76),
+            encode: { w, v in
+                switch v {
+                case .attached:
+                    w.u32(0)
+                case .heldBack:
+                    w.u32(1)
+                case .refused(let why):
+                    w.u32(2)
+                    try RefusedFor.lungoType.encode(&w, why)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .attached
+                case 1: return .heldBack
+                case 2: return .refused(why: try RefusedFor.lungoType.decode(&r))
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.Standing")
+                }
             })
     }
 }
@@ -2634,7 +3324,7 @@ extension RunAct {
     /// Describes CapDAG.Run.Control.RunAct for polymorphic functions.
     public static var lungoType: LungoType<RunAct> {
         LungoType<RunAct>(
-            expr: Lungo.inductiveExpr(61),
+            expr: Lungo.inductiveExpr(77),
             encode: { w, v in
                 switch v {
                 case .none:
@@ -2679,7 +3369,7 @@ extension Values {
     /// Describes TaggedUrn.Values for polymorphic functions.
     public static var lungoType: LungoType<Values> {
         LungoType<Values>(
-            expr: Lungo.inductiveExpr(62),
+            expr: Lungo.inductiveExpr(78),
             encode: { w, v in
                 switch v {
                 case .oneOf(let vs):
@@ -2722,7 +3412,7 @@ extension Taken {
     /// Describes CapDAG.Offer.Taken for polymorphic functions.
     public static var lungoType: LungoType<Taken> {
         LungoType<Taken>(
-            expr: Lungo.inductiveExpr(63),
+            expr: Lungo.inductiveExpr(79),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.node)
@@ -2757,7 +3447,7 @@ extension Given {
     /// Describes CapDAG.Offer.Given for polymorphic functions.
     public static var lungoType: LungoType<Given> {
         LungoType<Given>(
-            expr: Lungo.inductiveExpr(64),
+            expr: Lungo.inductiveExpr(80),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.node)
@@ -2769,6 +3459,153 @@ extension Given {
                 return Given(node: try Lungo.nat.decode(&r), several: try Lungo.bool.decode(&r))
             })
     }
+}
+
+/// Lean's CapDAG.Registry.Standing.RefusedFor.
+public enum RefusedFor {
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.copy.
+    case `copy`
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.faulty.
+    case faulty
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.quarantined.
+    case quarantined
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.disabled.
+    case disabled
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.notListed.
+    case notListed
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.noGreeting.
+    case noGreeting
+}
+
+extension RefusedFor: Equatable {}
+
+extension RefusedFor {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.RefusedFor.
+    public static var lungoFingerprint: String { "91a09ee40115cb1635e96b7871a0fe92c843b3878a68b769c1f2bbbc14713aff" }
+
+    /// Describes CapDAG.Registry.Standing.RefusedFor for polymorphic functions.
+    public static var lungoType: LungoType<RefusedFor> {
+        LungoType<RefusedFor>(
+            expr: Lungo.inductiveExpr(81),
+            encode: { w, v in
+                switch v {
+                case .copy:
+                    w.u32(0)
+                case .faulty:
+                    w.u32(1)
+                case .quarantined:
+                    w.u32(2)
+                case .disabled:
+                    w.u32(3)
+                case .notListed:
+                    w.u32(4)
+                case .noGreeting:
+                    w.u32(5)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .copy
+                case 1: return .faulty
+                case 2: return .quarantined
+                case 3: return .disabled
+                case 4: return .notListed
+                case 5: return .noGreeting
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.RefusedFor")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostAnnounced : CapDAG.Bifaci.Announce.HostView → List String → CapDAG.Bifaci.Announce.HostStep
+public func hostAnnounced(_ v_: HostView, _ attached: [String]) throws -> HostStep {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostAnnounced), typeArgs: [],
+        args: { w in
+            try HostView.lungoType.encode(&w, v_)
+            try Lungo.list(Lungo.string).encode(&w, attached)
+        },
+        returns: .value(HostStep.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostAnswered : CapDAG.Bifaci.Announce.HostView → String → Bool → CapDAG.Bifaci.Announce.HostStep
+public func hostAnswered(_ v_: HostView, _ cartridge: String, _ answered: Bool) throws -> HostStep {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostAnswered), typeArgs: [],
+        args: { w in
+            try HostView.lungoType.encode(&w, v_)
+            try Lungo.string.encode(&w, cartridge)
+            try Lungo.bool.encode(&w, answered)
+        },
+        returns: .value(HostStep.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostMalformed : CapDAG.Bifaci.Announce.HostView → CapDAG.Bifaci.Announce.HostView
+public func hostMalformed(_ v_: HostView) throws -> HostView {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostMalformed), typeArgs: [],
+        args: { w in
+            try HostView.lungoType.encode(&w, v_)
+        },
+        returns: .value(HostView.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostOpened : CapDAG.Bifaci.Announce.HostView
+public func hostOpened() throws -> HostView {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostOpened), typeArgs: [],
+        args: { _ in },
+        returns: .value(HostView.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostReady : CapDAG.Bifaci.Announce.HostView → Bool
+public func hostReady(_ v_: HostView) throws -> Bool {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostReady), typeArgs: [],
+        args: { w in
+            try HostView.lungoType.encode(&w, v_)
+        },
+        returns: .value(Lungo.bool))
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostRoutes : CapDAG.Bifaci.Announce.HostView → List String
+public func hostRoutes(_ v_: HostView) throws -> [String] {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostRoutes), typeArgs: [],
+        args: { w in
+            try HostView.lungoType.encode(&w, v_)
+        },
+        returns: .value(Lungo.list(Lungo.string)))
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostSilent : CapDAG.Bifaci.Announce.HostView → Bool
+public func hostSilent(_ v_: HostView) throws -> Bool {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostSilent), typeArgs: [],
+        args: { w in
+            try HostView.lungoType.encode(&w, v_)
+        },
+        returns: .value(Lungo.bool))
+}
+
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostTick : CapDAG.Bifaci.Announce.HostView → CapDAG.Bifaci.Announce.HostStep
+public func hostTick(_ v_: HostView) throws -> HostStep {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostTick), typeArgs: [],
+        args: { w in
+            try HostView.lungoType.encode(&w, v_)
+        },
+        returns: .value(HostStep.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Announce.provesHost : String → Bool
+public func provesHost(_ code: String) throws -> Bool {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dprovesHost), typeArgs: [],
+        args: { w in
+            try Lungo.string.encode(&w, code)
+        },
+        returns: .value(Lungo.bool))
 }
 
 /// Lean's CapDAG.Bifaci.Credit.Gate.acquire : CapDAG.Bifaci.Credit.Gate → Nat → CapDAG.Bifaci.Credit.Acquire
@@ -3016,6 +3853,27 @@ public func whenUnrouted(_ canProvide: Bool, _ replayed: Bool) throws -> Unroute
             try Lungo.bool.encode(&w, replayed)
         },
         returns: .value(Unrouted.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Hosted.Hosted.hostedOn : CapDAG.Bifaci.Hosted.Hosted → CapDAG.Bifaci.Hosted.HostedEvent → CapDAG.Bifaci.Hosted.HostedTurn
+public func hostedOn(_ h: Hosted, _ a: HostedEvent) throws -> HostedTurn {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dHosted_dHosted_dhostedOn), typeArgs: [],
+        args: { w in
+            try Hosted.lungoType.encode(&w, h)
+            try HostedEvent.lungoType.encode(&w, a)
+        },
+        returns: .value(HostedTurn.lungoType))
+}
+
+/// Lean's CapDAG.Bifaci.Hosted.Hosted.hostedTaken : Bool → CapDAG.Bifaci.Hosted.Hosted
+public func hostedTaken(_ attached: Bool) throws -> Hosted {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dHosted_dHosted_dhostedTaken), typeArgs: [],
+        args: { w in
+            try Lungo.bool.encode(&w, attached)
+        },
+        returns: .value(Hosted.lungoType))
 }
 
 /// Lean's CapDAG.Bifaci.Pools.State.admit : CapDAG.Bifaci.Pools.State → Nat → Option CapDAG.Bifaci.Pools.State
@@ -3911,6 +4769,48 @@ public func serves(_ copies: [Source]) throws -> LungoNat? {
             try Lungo.list(Source.lungoType).encode(&w, copies)
         },
         returns: .value(Lungo.option(Lungo.nat)))
+}
+
+/// Lean's CapDAG.Registry.Standing.listingOf : Bool → Bool → CapDAG.Registry.Standing.RegistryAnswer
+public func listingOf(_ lists: Bool, _ since: Bool) throws -> RegistryAnswer {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dRegistry_dStanding_dlistingOf), typeArgs: [],
+        args: { w in
+            try Lungo.bool.encode(&w, lists)
+            try Lungo.bool.encode(&w, since)
+        },
+        returns: .value(RegistryAnswer.lungoType))
+}
+
+/// Lean's CapDAG.Registry.Standing.standingOf : CapDAG.Registry.Standing.CartridgeFacts → CapDAG.Registry.Standing.StandingDecision
+public func standingOf(_ facts: CartridgeFacts) throws -> StandingDecision {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dRegistry_dStanding_dstandingOf), typeArgs: [],
+        args: { w in
+            try CartridgeFacts.lungoType.encode(&w, facts)
+        },
+        returns: .value(StandingDecision.lungoType))
+}
+
+/// Lean's CapDAG.Registry.Standing.twinsOf : List String → List Nat
+public func twinsOf(_ identities: [String]) throws -> [LungoNat] {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dRegistry_dStanding_dtwinsOf), typeArgs: [],
+        args: { w in
+            try Lungo.list(Lungo.string).encode(&w, identities)
+        },
+        returns: .value(Lungo.list(Lungo.nat)))
+}
+
+/// Lean's CapDAG.Registry.Standing.verdictAfter : Option CapDAG.Registry.Standing.RegistryListing →   CapDAG.Registry.Standing.RegistryAnswer → Option CapDAG.Registry.Standing.RegistryListing
+public func verdictAfter(_ held: RegistryListing?, _ a: RegistryAnswer) throws -> RegistryListing? {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dRegistry_dStanding_dverdictAfter), typeArgs: [],
+        args: { w in
+            try Lungo.option(RegistryListing.lungoType).encode(&w, held)
+            try RegistryAnswer.lungoType.encode(&w, a)
+        },
+        returns: .value(Lungo.option(RegistryListing.lungoType)))
 }
 
 /// Lean's CapDAG.Run.Control.admits : CapDAG.Run.Control.RunPhase → Bool
@@ -5210,6 +6110,506 @@ public let assuranceJSON = #"""
   "facilities": [],
   "assumptions": [],
   "claims": [
+    {
+      "name": "CapDAG.Bifaci.Announce.answer_judges_no_cartridge",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostAnswered"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView) (c : String) (answered : Bool),\n  (v.hostAnswered c answered).view.attached = v.attached",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "a96dbf15034f158957e6049b0a7e5ae1a9c70bbd9e8084cadddc018696410c1c",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 62,
+          "column": 1
+        },
+        "end": {
+          "line": 72,
+          "column": 8
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.every_one_is_asked",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostTick"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView),\n  v.unheard = true → ∀ (c : String), v.unasked = some c → v.hostTick.view.toAsk < v.toAsk",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "44cd4b0b6b45109b50ceae3f81f0c5db86420dd8706cf674b0a33ad37d5e9d8c",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 151,
+          "column": 1
+        },
+        "end": {
+          "line": 167,
+          "column": 15
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.heard_is_not_asked",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostAnnounced"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView) (attached : List String), v.heard = true → (v.hostAnnounced attached).ask = none",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "7e736a253b9919c80ef615733391d7c5003c6710b6460e563f51946005502041",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 94,
+          "column": 1
+        },
+        "end": {
+          "line": 101,
+          "column": 49
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.heard_stays",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostAnnounced"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView) (attached : List String), (v.hostAnnounced attached).view.heard = v.heard",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "4ed7ce127a0c92691eef35dc7a5c8268faa566afe446d0a1b3dace3506eacf11",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 39,
+          "column": 1
+        },
+        "end": {
+          "line": 44,
+          "column": 39
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.initial_routes_nothing",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostOpened"
+      ],
+      "specifications": [],
+      "statement": "CapDAG.Bifaci.Announce.HostView.hostOpened.hostReady = true ∧\n  CapDAG.Bifaci.Announce.HostView.hostOpened.hostRoutes = [] ∧\n    CapDAG.Bifaci.Announce.HostView.hostOpened.hostTick.ask = none",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "1eedb50551a09f2dd766f13c1e4ba5386e1c0f097adcd47d00a99ed35f416084",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 10,
+          "column": 1
+        },
+        "end": {
+          "line": 13,
+          "column": 134
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.last_word_stands",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostAnnounced"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView) (attached : List String),\n  (v.hostAnnounced attached).view.attached = attached ∧ (v.hostAnnounced attached).view.unreadable = false",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "ca3bcda49768def22862acabdb856261e90b7d83358430b4c5fb3ae6538eaf3b",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 31,
+          "column": 1
+        },
+        "end": {
+          "line": 37,
+          "column": 71
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.malformed_routes_nothing",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostMalformed"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView), v.hostMalformed.hostRoutes = []",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "1b4955012029b698e7acfdd3bcdd52e976d28dfb3dff1d9ebb7b9331ded8265d",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 194,
+          "column": 1
+        },
+        "end": {
+          "line": 197,
+          "column": 73
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.never_given_up",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostTick"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView), v.unheard = true → v.waiting = true ∨ v.hostTick.ask.isSome = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "96da583f9219760b13506ceec2de23ce376ded7c1e7d93d9bc969c396093e1cb",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 169,
+          "column": 1
+        },
+        "end": {
+          "line": 186,
+          "column": 63
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.not_ready_iff",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostReady"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView), v.hostReady = false ↔ v.unreadable = true ∨ v.unheard = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "d752735ed745fd5a3d3a748c2397a6bf80735b8b72f8fc402b0b8707ddc675c2",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 188,
+          "column": 1
+        },
+        "end": {
+          "line": 192,
+          "column": 77
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.nothing_attached_is_ready",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostAnnounced"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView), (v.hostAnnounced []).view.hostReady = true ∧ (v.hostAnnounced []).ask = none",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "0e3f60f758428c5f4401370f75194881be640499de955746136f3da3edc4b9f1",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 85,
+          "column": 1
+        },
+        "end": {
+          "line": 92,
+          "column": 51
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.one_answer_is_enough",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostAnswered"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView) (c : String),\n  v.unreadable = false →\n    (∃ q, q ∈ v.asked ∧ q.cartridge = c ∧ q.opened = true) →\n      (v.hostAnswered c true).view.hostReady = true ∧ (v.hostAnswered c true).view.hostRoutes = v.attached",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "ec1a695eaab78733709004ff38a24b51b552cd89fb86c9802686d46c2431e9f0",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 74,
+          "column": 1
+        },
+        "end": {
+          "line": 83,
+          "column": 80
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.proves_iff",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.provesHost"
+      ],
+      "specifications": [],
+      "statement": "∀ (code : String),\n  CapDAG.Bifaci.Announce.provesHost code = true ↔\n    code ∈ [\"CARTRIDGE_UNAVAILABLE\", \"CARTRIDGE_REFUSED\", \"CARTRIDGE_DIED\", \"CARTRIDGE_UNHEALTHY\", \"OOM_KILLED\"]",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "35ad98553e23ab859d575b01fef955f4c1e1b942a3d6bf4af34b87d4bef8c3b0",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 199,
+          "column": 1
+        },
+        "end": {
+          "line": 204,
+          "column": 30
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.routes_last_word",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostRoutes"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView) (attached : List String),\n  v.heard = true → (v.hostAnnounced attached).view.hostRoutes = attached",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "85a3f163cb0af606baec5a5361e1def8e24ef61a51a3e79c75686c25d19cf6af",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 46,
+          "column": 1
+        },
+        "end": {
+          "line": 52,
+          "column": 62
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.routes_only_attached",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostRoutes"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView) (c : String), c ∈ v.hostRoutes → c ∈ v.attached ∧ v.hostReady = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "8f2d09d322c9580a3ecc6767de89083e5f88cc434454944a9273660e48a3310b",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 54,
+          "column": 1
+        },
+        "end": {
+          "line": 60,
+          "column": 12
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.silent_asked_all",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostSilent"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView),\n  v.hostSilent = true → v.unheard = true ∧ v.waiting = false ∧ ∀ (c : String), c ∈ v.attached → v.wasAsked c = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "091449a987b53cd95c10011c4174d69e11efee39dcbb1eb8569a13d05ac666a2",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 206,
+          "column": 1
+        },
+        "end": {
+          "line": 216,
+          "column": 19
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.tick_asks_the_next",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostTick"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView),\n  v.unheard = true →\n    ∀ (c : String),\n      v.unasked = some c →\n        v.hostTick.ask = some c ∧ v.hostTick.view.asked = v.asked ++ [{ cartridge := c, opened := true }]",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "dfc768a53420beebebea32dded4057a00dc76999c835f445757c1bfdcccefb04",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 116,
+          "column": 1
+        },
+        "end": {
+          "line": 121,
+          "column": 51
+        }
+      }
+    },
     {
       "name": "CapDAG.Bifaci.Credit.Gate.opened_spec",
       "relation": "lungo.law",
@@ -6623,6 +8023,354 @@ public let assuranceJSON = #"""
         "end": {
           "line": 25,
           "column": 27
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.attach_disturbs_nothing",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted),\n  h.hostedOn CapDAG.Bifaci.Hosted.HostedEvent.attach =\n    { next := { place := CapDAG.Bifaci.Hosted.HostedPlace.attached, process := h.process, serving := h.serving },\n      act := CapDAG.Bifaci.Hosted.HostedAct.nothing }",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "c80286503cd8b3e15d40c4f32dcabffb0b4cf8d1651057ceb1efcfc857fc0441",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 46,
+          "column": 1
+        },
+        "end": {
+          "line": 49,
+          "column": 74
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.delivers_only_when_usable",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted) (e : CapDAG.Bifaci.Hosted.HostedEvent),\n  (h.hostedOn e).act = CapDAG.Bifaci.Hosted.HostedAct.deliver ∨\n      (h.hostedOn e).act = CapDAG.Bifaci.Hosted.HostedAct.deliverKept →\n    h.place = CapDAG.Bifaci.Hosted.HostedPlace.attached ∧\n      (h.hostedOn e).next.process = CapDAG.Bifaci.Hosted.HostedProcess.running",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "bca851cc9112f21b5fcc4a5ae015777572651d82f4bd846bb510d68d8244c578",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 20,
+          "column": 1
+        },
+        "end": {
+          "line": 27,
+          "column": 30
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.kept_calls_are_answered",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted) (e : CapDAG.Bifaci.Hosted.HostedEvent),\n  h.process = CapDAG.Bifaci.Hosted.HostedProcess.starting →\n    (h.hostedOn e).next.process ≠ CapDAG.Bifaci.Hosted.HostedProcess.starting →\n      (h.hostedOn e).act = CapDAG.Bifaci.Hosted.HostedAct.deliverKept ∨\n        (h.hostedOn e).act = CapDAG.Bifaci.Hosted.HostedAct.refuseKept ∨\n          (h.hostedOn e).act = CapDAG.Bifaci.Hosted.HostedAct.stopAndRefuseKept",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "11acb2c68fa62ce0df6d6d7554fe88470dc9370d583ce8f7e6bb4c406882981f",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 59,
+          "column": 1
+        },
+        "end": {
+          "line": 65,
+          "column": 89
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.late_start_brings_nothing_back",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted) (kept : Nat),\n  h.place ≠ CapDAG.Bifaci.Hosted.HostedPlace.attached →\n    h.process = CapDAG.Bifaci.Hosted.HostedProcess.starting →\n      h.hostedOn (CapDAG.Bifaci.Hosted.HostedEvent.started kept) =\n        { next := { place := h.place, process := CapDAG.Bifaci.Hosted.HostedProcess.stopped, serving := h.serving },\n          act := CapDAG.Bifaci.Hosted.HostedAct.stopAndRefuseKept }",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "45ee800c70f5624a38014b9d23d47d5959269606fe97083ea4a6a989e9a61ecd",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 29,
+          "column": 1
+        },
+        "end": {
+          "line": 36,
+          "column": 63
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.leaves_after_its_calls",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted),\n  h.process = CapDAG.Bifaci.Hosted.HostedProcess.running →\n    0 < h.serving →\n      (h.hostedOn CapDAG.Bifaci.Hosted.HostedEvent.retire).act = CapDAG.Bifaci.Hosted.HostedAct.drain ∧\n        (h.hostedOn (CapDAG.Bifaci.Hosted.HostedEvent.refuse false)).act = CapDAG.Bifaci.Hosted.HostedAct.drain ∧\n          (h.hostedOn (CapDAG.Bifaci.Hosted.HostedEvent.refuse true)).act = CapDAG.Bifaci.Hosted.HostedAct.stop",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "70c2925ae6f74e341ce0096c20e812a88c838543bc6e752823bcb994dbb9896b",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 73,
+          "column": 1
+        },
+        "end": {
+          "line": 80,
+          "column": 43
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.looked_at_again_starts",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted),\n  h.process = CapDAG.Bifaci.Hosted.HostedProcess.stopped →\n    ((h.hostedOn CapDAG.Bifaci.Hosted.HostedEvent.attach).next.hostedOn CapDAG.Bifaci.Hosted.HostedEvent.call).act =\n      CapDAG.Bifaci.Hosted.HostedAct.start",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "c123112a55b0af47f88e8b34d984415c05800f5e372e89e0dab99872a9cac7fa",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 90,
+          "column": 1
+        },
+        "end": {
+          "line": 95,
+          "column": 29
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.never_two_processes",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted) (e : CapDAG.Bifaci.Hosted.HostedEvent),\n  (h.hostedOn e).act = CapDAG.Bifaci.Hosted.HostedAct.start →\n    h.process = CapDAG.Bifaci.Hosted.HostedProcess.stopped ∧\n      h.place = CapDAG.Bifaci.Hosted.HostedPlace.attached ∧\n        (h.hostedOn e).next.process = CapDAG.Bifaci.Hosted.HostedProcess.starting",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "52b79317950c20bc0f4fd8f8b38d0c4fe8775b20445af9072e2c4e1bb27d612a",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 51,
+          "column": 1
+        },
+        "end": {
+          "line": 57,
+          "column": 30
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.only_attach_attaches",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted) (e : CapDAG.Bifaci.Hosted.HostedEvent),\n  h.place ≠ CapDAG.Bifaci.Hosted.HostedPlace.attached →\n    (h.hostedOn e).next.place = CapDAG.Bifaci.Hosted.HostedPlace.attached → e = CapDAG.Bifaci.Hosted.HostedEvent.attach",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "c221cbcf316319ec880bcc1a6b1e84ae841ac14f1a78bd2ad26055dcac0030f5",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 38,
+          "column": 1
+        },
+        "end": {
+          "line": 44,
+          "column": 32
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.refused_takes_no_call",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted),\n  h.place ≠ CapDAG.Bifaci.Hosted.HostedPlace.attached →\n    h.hostedOn CapDAG.Bifaci.Hosted.HostedEvent.call = { next := h, act := CapDAG.Bifaci.Hosted.HostedAct.refuseCall }",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "dd7c94c9138930614250ecb5a39f0fd9cb60d4d3433f494a63e01872d3127c52",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 67,
+          "column": 1
+        },
+        "end": {
+          "line": 71,
+          "column": 45
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.stops_with_its_last_call",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted),\n  h.process = CapDAG.Bifaci.Hosted.HostedProcess.running →\n    h.place ≠ CapDAG.Bifaci.Hosted.HostedPlace.attached →\n      h.serving ≤ 1 →\n        (h.hostedOn CapDAG.Bifaci.Hosted.HostedEvent.ended).act = CapDAG.Bifaci.Hosted.HostedAct.stop ∧\n          (h.hostedOn CapDAG.Bifaci.Hosted.HostedEvent.ended).next.process = CapDAG.Bifaci.Hosted.HostedProcess.stopped",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "3b787fe3e6f53f0077ce7123097468828b4986b30647c8886290e54804e4dcb3",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 82,
+          "column": 1
+        },
+        "end": {
+          "line": 88,
+          "column": 29
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.taken_is_idle",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedTaken"
+      ],
+      "specifications": [],
+      "statement": "∀ (attached : Bool),\n  (CapDAG.Bifaci.Hosted.Hosted.hostedTaken attached).process = CapDAG.Bifaci.Hosted.HostedProcess.stopped ∧\n    (CapDAG.Bifaci.Hosted.Hosted.hostedTaken attached).serving = 0 ∧\n      ((CapDAG.Bifaci.Hosted.Hosted.hostedTaken attached).place = CapDAG.Bifaci.Hosted.HostedPlace.attached ↔\n        attached = true)",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "c12f88b48add85e228f2b430daa94976a1b9e0402a3b0e2cfcce5dd1eb8939e0",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 12,
+          "column": 1
+        },
+        "end": {
+          "line": 18,
+          "column": 47
         }
       }
     },
@@ -11279,6 +13027,283 @@ public let assuranceJSON = #"""
       }
     },
     {
+      "name": "CapDAG.Registry.Standing.an_old_answer_still_lists",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.listingOf"
+      ],
+      "specifications": [],
+      "statement": "∀ (since : Bool), CapDAG.Registry.Standing.listingOf true since = CapDAG.Registry.Standing.RegistryAnswer.listed",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "01ca91f57934b42ed271f1c48031971f2e13b9f813a5f8e26daee055d9de9a66",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 54,
+          "column": 1
+        },
+        "end": {
+          "line": 57,
+          "column": 89
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.attached_iff",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.standingOf"
+      ],
+      "specifications": [],
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts =\n      CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.attached ↔\n    facts.copy = false ∧\n      facts.faulty = false ∧\n        facts.quarantined = false ∧\n          facts.disabled = false ∧\n            (facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.nobody ∨\n                facts.voucher =\n                  CapDAG.Registry.Standing.CartridgeVoucher.registry\n                    (some CapDAG.Registry.Standing.RegistryListing.listed)) ∧\n              facts.greeting = CapDAG.Registry.Standing.CartridgeGreeting.greeted",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "b0ed07caeebf32c3c2da8537ceace53359a51f6e0acf256fce9d4e56e4ce6287",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 18,
+          "column": 1
+        },
+        "end": {
+          "line": 27,
+          "column": 81
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.gone_only_by_a_later_answer",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.listingOf"
+      ],
+      "specifications": [],
+      "statement": "∀ (lists since : Bool),\n  CapDAG.Registry.Standing.listingOf lists since = CapDAG.Registry.Standing.RegistryAnswer.notListed ↔\n    lists = false ∧ since = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "f6edc0bb06e9be473ad126881ba5af27553f464c803fef777e785842f7fe28b2",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 48,
+          "column": 1
+        },
+        "end": {
+          "line": 52,
+          "column": 51
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.greeted_is_decided",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.standingOf"
+      ],
+      "specifications": [],
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  facts.greeting ≠ CapDAG.Registry.Standing.CartridgeGreeting.notYet →\n    ∃ s, CapDAG.Registry.Standing.standingOf facts = CapDAG.Registry.Standing.StandingDecision.stands s",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "318e63263d863939dc70e41838d075427f9786db2abd3f23b31790d50f871174",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 10,
+          "column": 1
+        },
+        "end": {
+          "line": 16,
+          "column": 85
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.greeted_only_when_wanted",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.standingOf"
+      ],
+      "specifications": [],
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts = CapDAG.Registry.Standing.StandingDecision.greet →\n    facts.copy = false ∧\n      facts.faulty = false ∧\n        facts.quarantined = false ∧\n          facts.disabled = false ∧\n            facts.voucher ≠ CapDAG.Registry.Standing.CartridgeVoucher.registry none ∧\n              facts.voucher ≠\n                  CapDAG.Registry.Standing.CartridgeVoucher.registry\n                    (some CapDAG.Registry.Standing.RegistryListing.notListed) ∧\n                CapDAG.Registry.Standing.standingOf\n                    { copy := facts.copy, faulty := facts.faulty, quarantined := facts.quarantined,\n                      disabled := facts.disabled, voucher := facts.voucher,\n                      greeting := CapDAG.Registry.Standing.CartridgeGreeting.greeted } =\n                  CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.attached",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "c465305beb0b2bda8ac488ed24bb2d876a21dfab27c78750f2402677c9428187",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 37,
+          "column": 1
+        },
+        "end": {
+          "line": 46,
+          "column": 85
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.held_back_awaits_registry",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.standingOf"
+      ],
+      "specifications": [],
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts =\n      CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.heldBack →\n    facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.registry none",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "a956b07809f1b2cbfd7fda6e600ddc03de90ef42b4ff2a97c12737f26379a60c",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 29,
+          "column": 1
+        },
+        "end": {
+          "line": 35,
+          "column": 85
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.mem_twinsOf_iff",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.twinsOf"
+      ],
+      "specifications": [],
+      "statement": "∀ (identities : List String) (i : Nat),\n  i ∈ CapDAG.Registry.Standing.twinsOf identities ↔\n    ∃ identity, identities[i]? = some identity ∧ 1 < List.count identity identities",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "9a06b77372bb13c87c6be7ba874fc421f5f920bad08c7b396cdbc0e541e611a5",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 71,
+          "column": 1
+        },
+        "end": {
+          "line": 81,
+          "column": 70
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.no_answer_keeps",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.verdictAfter"
+      ],
+      "specifications": [],
+      "statement": "∀ (held : Option CapDAG.Registry.Standing.RegistryListing),\n  CapDAG.Registry.Standing.verdictAfter held CapDAG.Registry.Standing.RegistryAnswer.noAnswer = held",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "19057e9e13abf70d829ce616b55d224369024a89f2d2be682c5ff023cc854c7f",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 59,
+          "column": 1
+        },
+        "end": {
+          "line": 61,
+          "column": 100
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.no_answer_never_detaches",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.verdictAfter"
+      ],
+      "specifications": [],
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts) (held : Option CapDAG.Registry.Standing.RegistryListing),\n  facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.registry held →\n    CapDAG.Registry.Standing.standingOf facts =\n        CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.attached →\n      CapDAG.Registry.Standing.standingOf\n          { copy := facts.copy, faulty := facts.faulty, quarantined := facts.quarantined, disabled := facts.disabled,\n            voucher :=\n              CapDAG.Registry.Standing.CartridgeVoucher.registry\n                (CapDAG.Registry.Standing.verdictAfter held CapDAG.Registry.Standing.RegistryAnswer.noAnswer),\n            greeting := facts.greeting } =\n        CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.attached",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "1b17c8420a8a11eae0c547930f45411f759e5389b645aab7db18fbbb162140dd",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 63,
+          "column": 1
+        },
+        "end": {
+          "line": 69,
+          "column": 10
+        }
+      }
+    },
+    {
       "name": "CapDAG.Run.Control.admission_closes",
       "relation": "lungo.law",
       "subjects": [
@@ -12994,6 +15019,293 @@ public let assuranceJSON = #"""
   "roles": [],
   "exports": [
     {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostAnnounced",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_string_dec_eq"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.heard_is_not_asked",
+        "CapDAG.Bifaci.Announce.heard_stays",
+        "CapDAG.Bifaci.Announce.last_word_stands",
+        "CapDAG.Bifaci.Announce.nothing_attached_is_ready"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 92,
+          "column": 1
+        },
+        "end": {
+          "line": 97,
+          "column": 71
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostAnswered",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_string_dec_eq"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.answer_judges_no_cartridge",
+        "CapDAG.Bifaci.Announce.one_answer_is_enough"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 102,
+          "column": 1
+        },
+        "end": {
+          "line": 109,
+          "column": 17
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostMalformed",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.malformed_routes_nothing"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 99,
+          "column": 1
+        },
+        "end": {
+          "line": 100,
+          "column": 99
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostOpened",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.initial_routes_nothing"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 54,
+          "column": 1
+        },
+        "end": {
+          "line": 55,
+          "column": 61
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostReady",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.not_ready_iff"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 118,
+          "column": 1
+        },
+        "end": {
+          "line": 119,
+          "column": 97
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostRoutes",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.routes_last_word",
+        "CapDAG.Bifaci.Announce.routes_only_attached"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 121,
+          "column": 1
+        },
+        "end": {
+          "line": 122,
+          "column": 95
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostSilent",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_string_dec_eq"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.silent_asked_all"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 124,
+          "column": 1
+        },
+        "end": {
+          "line": 126,
+          "column": 93
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostTick",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_string_dec_eq"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.every_one_is_asked",
+        "CapDAG.Bifaci.Announce.never_given_up",
+        "CapDAG.Bifaci.Announce.tick_asks_the_next"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 111,
+          "column": 1
+        },
+        "end": {
+          "line": 116,
+          "column": 85
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.provesHost",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_string_dec_eq"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.proves_iff"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 63,
+          "column": 1
+        },
+        "end": {
+          "line": 68,
+          "column": 61
+        }
+      }
+    },
+    {
       "name": "CapDAG.Bifaci.Credit.Gate.acquire",
       "module": "CapDAG.Bifaci.Credit",
       "async": false,
@@ -13788,6 +16100,81 @@ public let assuranceJSON = #"""
         "end": {
           "line": 43,
           "column": 53
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.Hosted.hostedOn",
+      "module": "CapDAG.Bifaci.Hosted",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_sub"
+        ]
+      },
+      "claims": [
+        "CapDAG.Bifaci.Hosted.attach_disturbs_nothing",
+        "CapDAG.Bifaci.Hosted.delivers_only_when_usable",
+        "CapDAG.Bifaci.Hosted.kept_calls_are_answered",
+        "CapDAG.Bifaci.Hosted.late_start_brings_nothing_back",
+        "CapDAG.Bifaci.Hosted.leaves_after_its_calls",
+        "CapDAG.Bifaci.Hosted.looked_at_again_starts",
+        "CapDAG.Bifaci.Hosted.never_two_processes",
+        "CapDAG.Bifaci.Hosted.only_attach_attaches",
+        "CapDAG.Bifaci.Hosted.refused_takes_no_call",
+        "CapDAG.Bifaci.Hosted.stops_with_its_last_call"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Hosted.lean",
+        "start": {
+          "line": 112,
+          "column": 1
+        },
+        "end": {
+          "line": 148,
+          "column": 25
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.Hosted.hostedTaken",
+      "module": "CapDAG.Bifaci.Hosted",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Bifaci.Hosted.taken_is_idle"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Hosted.lean",
+        "start": {
+          "line": 101,
+          "column": 1
+        },
+        "end": {
+          "line": 102,
+          "column": 109
         }
       }
     },
@@ -16887,6 +19274,141 @@ public let assuranceJSON = #"""
         "end": {
           "line": 52,
           "column": 71
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.listingOf",
+      "module": "CapDAG.Registry.Standing",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Registry.Standing.an_old_answer_still_lists",
+        "CapDAG.Registry.Standing.gone_only_by_a_later_answer"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Standing.lean",
+        "start": {
+          "line": 50,
+          "column": 1
+        },
+        "end": {
+          "line": 53,
+          "column": 69
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.standingOf",
+      "module": "CapDAG.Registry.Standing",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Registry.Standing.attached_iff",
+        "CapDAG.Registry.Standing.greeted_is_decided",
+        "CapDAG.Registry.Standing.greeted_only_when_wanted",
+        "CapDAG.Registry.Standing.held_back_awaits_registry"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Standing.lean",
+        "start": {
+          "line": 122,
+          "column": 1
+        },
+        "end": {
+          "line": 135,
+          "column": 50
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.twinsOf",
+      "module": "CapDAG.Registry.Standing",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": [
+          "lean_nat_add",
+          "lean_nat_dec_eq",
+          "lean_nat_dec_le",
+          "lean_nat_sub",
+          "lean_string_dec_eq"
+        ]
+      },
+      "claims": [
+        "CapDAG.Registry.Standing.mem_twinsOf_iff"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Standing.lean",
+        "start": {
+          "line": 137,
+          "column": 1
+        },
+        "end": {
+          "line": 141,
+          "column": 79
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.verdictAfter",
+      "module": "CapDAG.Registry.Standing",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Registry.Standing.no_answer_keeps",
+        "CapDAG.Registry.Standing.no_answer_never_detaches"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Standing.lean",
+        "start": {
+          "line": 55,
+          "column": 1
+        },
+        "end": {
+          "line": 59,
+          "column": 22
         }
       }
     },
