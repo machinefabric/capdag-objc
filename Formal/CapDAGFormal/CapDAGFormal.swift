@@ -3608,6 +3608,16 @@ public func hostTick(_ v_: HostView) throws -> HostStep {
         returns: .value(HostStep.lungoType))
 }
 
+/// Lean's CapDAG.Bifaci.Announce.HostView.hostTimed : CapDAG.Bifaci.Announce.HostView → Bool
+public func hostTimed(_ v_: HostView) throws -> Bool {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostTimed), typeArgs: [],
+        args: { w in
+            try HostView.lungoType.encode(&w, v_)
+        },
+        returns: .value(Lungo.bool))
+}
+
 /// Lean's CapDAG.Bifaci.Announce.provesHost : String → Bool
 public func provesHost(_ code: String) throws -> Bool {
     return try program.invoke(
@@ -6613,11 +6623,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Announce.lean",
         "start": {
-          "line": 229,
+          "line": 245,
           "column": 1
         },
         "end": {
-          "line": 239,
+          "line": 255,
           "column": 19
         }
       }
@@ -6650,6 +6660,37 @@ public let assuranceJSON = #"""
         "end": {
           "line": 144,
           "column": 51
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.untimed_tick_is_nothing",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostTimed"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView), v.hostTimed = false → v.hostTick = { view := v, ask := none }",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "27e374e2b70c25128c64a9ed4451e14adac75f2eccc098f01d97d065af74cdf9",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 229,
+          "column": 1
+        },
+        "end": {
+          "line": 243,
+          "column": 14
         }
       }
     },
@@ -15119,11 +15160,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 94,
+          "line": 96,
           "column": 1
         },
         "end": {
-          "line": 101,
+          "line": 103,
           "column": 83
         }
       }
@@ -15152,11 +15193,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 106,
+          "line": 108,
           "column": 1
         },
         "end": {
-          "line": 113,
+          "line": 115,
           "column": 17
         }
       }
@@ -15182,11 +15223,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 103,
+          "line": 105,
           "column": 1
         },
         "end": {
-          "line": 104,
+          "line": 106,
           "column": 99
         }
       }
@@ -15212,11 +15253,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 55,
+          "line": 57,
           "column": 1
         },
         "end": {
-          "line": 56,
+          "line": 58,
           "column": 61
         }
       }
@@ -15242,11 +15283,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 122,
+          "line": 129,
           "column": 1
         },
         "end": {
-          "line": 123,
+          "line": 130,
           "column": 97
         }
       }
@@ -15273,11 +15314,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 125,
+          "line": 132,
           "column": 1
         },
         "end": {
-          "line": 126,
+          "line": 133,
           "column": 95
         }
       }
@@ -15305,11 +15346,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 128,
+          "line": 135,
           "column": 1
         },
         "end": {
-          "line": 130,
+          "line": 137,
           "column": 93
         }
       }
@@ -15339,12 +15380,42 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 115,
+          "line": 117,
           "column": 1
         },
         "end": {
-          "line": 120,
+          "line": 122,
           "column": 85
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.HostView.hostTimed",
+      "module": "CapDAG.Bifaci.Announce",
+      "async": false,
+      "trust": {
+        "axioms": [],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Bifaci.Announce.untimed_tick_is_nothing"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Announce.lean",
+        "start": {
+          "line": 124,
+          "column": 1
+        },
+        "end": {
+          "line": 127,
+          "column": 78
         }
       }
     },
@@ -15371,11 +15442,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 64,
+          "line": 66,
           "column": 1
         },
         "end": {
-          "line": 69,
+          "line": 71,
           "column": 61
         }
       }

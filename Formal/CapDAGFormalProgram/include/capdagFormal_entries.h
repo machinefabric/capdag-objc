@@ -12,6 +12,7 @@ int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostReady(const
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostRoutes(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostSilent(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostTick(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dHostView_dhostTimed(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dAnnounce_dprovesHost(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dCredit_dGate_dacquire(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dCredit_dGate_dclose(const uint8_t *input, size_t len, lungo_buffer *out);

@@ -1371,6 +1371,10 @@ int32_t capdagFormal_host_silent(const lungo_value *v_, lungo_value **result, lu
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_host_tick(const lungo_value *v_, lungo_value **result, lungo_error **error);
 
+/* CapDAG.Bifaci.Announce.HostView.hostTimed : CapDAG.Bifaci.Announce.HostView → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_host_timed(const lungo_value *v_, lungo_value **result, lungo_error **error);
+
 /* CapDAG.Bifaci.Announce.provesHost : String → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_proves_host(const lungo_value *code, lungo_value **result, lungo_error **error);
