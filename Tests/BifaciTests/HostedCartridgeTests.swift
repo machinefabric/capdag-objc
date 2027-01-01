@@ -85,6 +85,7 @@ final class HostedCartridgeTests: XCTestCase {
         private let lock = NSLock()
         private var announcedStorage: [RelayNotifyCapabilitiesPayload] = []
         private var endedStorage: [(rid: MessageId, err: Frame?)] = []
+        private var lastStorage: [MessageId: UInt64] = [:]
         private var serial: UInt64 = 0
 
         init(_ host: CartridgeHost = .withFullPolicy()) {
@@ -105,7 +106,7 @@ final class HostedCartridgeTests: XCTestCase {
                         }
                     case .end: endedStorage.append((frame.id, nil))
                     case .err: endedStorage.append((frame.id, frame))
-                    default: break
+                    default: lastStorage[frame.id] = frame.seq
                     }
                     lock.unlock()
                 }
@@ -115,6 +116,8 @@ final class HostedCartridgeTests: XCTestCase {
         deinit { try? toHost.fileHandleForWriting.close() }
 
         var announced: [RelayNotifyCapabilitiesPayload] { lock.lock(); defer { lock.unlock() }; return announcedStorage }
+        /// The number of the last frame answered to a call that has not ended.
+        func last(of rid: MessageId) -> UInt64? { lock.lock(); defer { lock.unlock() }; return lastStorage[rid] }
         /// The calls that ended, in order, with the ERR of one that failed.
         var ended: [(rid: MessageId, err: Frame?)] { lock.lock(); defer { lock.unlock() }; return endedStorage }
         func end(of rid: MessageId) -> (rid: MessageId, err: Frame?)? { ended.first { $0.rid == rid } }
@@ -574,5 +577,30 @@ final class HostedCartridgeTests: XCTestCase {
         XCTAssertEqual(running.end(of: call.rid)?.err?.errorCode, "CARTRIDGE_UNAVAILABLE")
         XCTAssertEqual(running.end(of: call.rid)?.err?.errorMessage, "it is being started")
         XCTAssertEqual(cartridge.started, [])
+    }
+
+    // TEST25283: a call whose cartridge dies is told with the next number of its answer: the first where nothing was answered, and the one after the last frame where something was. A relay hands a flow on in order, and would hold any other back for good
+    func test25283_aDeathIsToldWithTheNextNumberOfTheAnswer() throws {
+        let cartridge = try paced("one")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+        let first = try running.call(cartridge.address())
+        eventually("it answers") { running.end(of: first.rid) != nil }
+
+        // Halted, it can answer nothing before it dies.
+        kill(cartridge.started[0], SIGSTOP)
+        let unanswered = try running.call(cartridge.address())
+        eventually("its host has given it the call") { running.host.protocolStats().incomingRxids == 1 }
+        kill(cartridge.started[0], SIGKILL)
+        eventually("the call is told") { running.end(of: unanswered.rid) != nil }
+        XCTAssertEqual(running.end(of: unanswered.rid)?.err?.errorCode, "CARTRIDGE_DIED")
+        XCTAssertNil(running.last(of: unanswered.rid))
+        XCTAssertEqual(running.end(of: unanswered.rid)?.err?.seq, 0)
+
+        let begun = try running.call(cartridge.address(), whole: false)
+        eventually("it has begun to answer") { running.last(of: begun.rid) != nil }
+        kill(cartridge.started[1], SIGKILL)
+        eventually("the call is told") { running.end(of: begun.rid) != nil }
+        XCTAssertEqual(running.end(of: begun.rid)?.err?.seq, running.last(of: begun.rid).map { $0 + 1 })
     }
 }

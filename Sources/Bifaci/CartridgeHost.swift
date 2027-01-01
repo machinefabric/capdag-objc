@@ -1779,6 +1779,15 @@ public final class CartridgeHost: @unchecked Sendable {
         }
     }
 
+    /// The number of the next frame of `flow`, which the host ends itself in its
+    /// cartridge's place: the one after the last the cartridge sent, and the first
+    /// when it sent none. A relay hands a flow on in order, and holds back for good
+    /// what has another number. Caller holds `stateLock`.
+    private func takeNextSeqLocked(_ flow: FlowKey) -> UInt64 {
+        outgoingMaxSeqTouched.removeValue(forKey: flow)
+        return outgoingMaxSeq.removeValue(forKey: flow).map { $0 + 1 } ?? 0
+    }
+
     /// The call `key` has ended at the cartridge that serves it: what was kept
     /// of it is released, and its later frames are stragglers. Caller holds
     /// `stateLock`.
@@ -2367,8 +2376,7 @@ public final class CartridgeHost: @unchecked Sendable {
             if !cartridge.writeFrame(frame) {
                 let flowKey = FlowKey(rid: frame.id, xid: xid)
                 stateLock.lock()
-                let nextSeq = (outgoingMaxSeq.removeValue(forKey: flowKey) ?? 0) + 1
-                outgoingMaxSeqTouched.removeValue(forKey: flowKey)
+                let nextSeq = takeNextSeqLocked(flowKey)
                 outgoingRids.removeValue(forKey: frame.id)
                 outgoingRidsTouched.removeValue(forKey: frame.id)
                 // The synthesized ERR below terminates this request.
@@ -3005,8 +3013,7 @@ public final class CartridgeHost: @unchecked Sendable {
         for (rid, idx) in outgoingRids {
             if idx == cartridgeIdx {
                 let flowKey = FlowKey(rid: rid, xid: nil)
-                let nextSeq = (outgoingMaxSeq.removeValue(forKey: flowKey) ?? 0) + 1
-                outgoingMaxSeqTouched.removeValue(forKey: flowKey)
+                let nextSeq = takeNextSeqLocked(flowKey)
                 failedOutgoing.append((rid: rid, nextSeq: nextSeq))
             }
         }
@@ -3023,8 +3030,7 @@ public final class CartridgeHost: @unchecked Sendable {
         for (key, idx) in incomingRxids {
             if idx == cartridgeIdx {
                 let flowKey = FlowKey(rid: key.rid, xid: key.xid)
-                let nextSeq = (outgoingMaxSeq.removeValue(forKey: flowKey) ?? 0) + 1
-                outgoingMaxSeqTouched.removeValue(forKey: flowKey)
+                let nextSeq = takeNextSeqLocked(flowKey)
                 failedIncoming.append((key: key, xid: key.xid, rid: key.rid, nextSeq: nextSeq))
             }
         }
