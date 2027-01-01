@@ -348,13 +348,15 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         XCTAssertFalse(try Self.advertises(host, "cap:unknown"), "Unregistered cap must not be advertised")
     }
 
-    // TEST6594: capabilities() returns empty JSON initially (no running cartridges)
-    func test6594_capabilitiesEmptyInitially() {
-        let host = CartridgeHost.withFullPolicy()
-        // Capabilities are rebuilt from running cartridges — no running cartridges means empty
-        let caps = host.capabilities
-        XCTAssertTrue(caps.isEmpty || String(data: caps, encoding: .utf8) == "[]",
-            "Capabilities should be empty initially")
+    // TEST6594: what a host announces is there before anything is known of it: no cartridge, and whether it has looked at what is installed
+    func test6594_capabilitiesEmptyInitially() throws {
+        for discovered in [true, false] {
+            let host = CartridgeHost(discovered: discovered)
+            let announced = try RelaySwitch.parseRelayNotifyPayload(host.capabilities)
+            XCTAssertEqual(announced.installedCartridges.map(\.id), [])
+            XCTAssertEqual(announced.capUrns(), [])
+            XCTAssertEqual(announced.discovered, discovered)
+        }
     }
 
     // TEST12712: the host holds the definitions a cartridge advertises to the
