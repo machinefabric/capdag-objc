@@ -524,4 +524,55 @@ final class HostedCartridgeTests: XCTestCase {
             isGone(cartridge, name, leavesItsGroup: leavesItsGroup)
         }
     }
+
+    // TEST25258: one whose folder holds other bytes by now is called while its process runs; once that has ended a call that needs a start is refused in plain words and nothing is started, until the new one is attached
+    func test25258_nothingIsStartedFromAFolderThatHoldsOtherFiles() throws {
+        let cartridge = try paced("one")
+        let running = Running()
+        func replaced() -> RegisteredDirSpec {
+            let found = cartridge.found("old bytes")
+            return RegisteredDirSpec(
+                entryPoint: found.entryPoint, versionDir: found.versionDir, address: found.address, capGroups: found.capGroups, bundled: false,
+                replaced: true)
+        }
+        let old = cartridge.address("old bytes")
+        running.host.syncRoster(Roster(attached: [cartridge.found("old bytes")], refused: []))
+        let first = try running.call(old)
+        eventually("it answers") { running.end(of: first.rid) != nil }
+        XCTAssertTrue(running.host.runs(old))
+
+        running.host.syncRoster(Roster(attached: [replaced()], refused: []))
+        let second = try running.call(old)
+        eventually("its process serves on") { running.end(of: second.rid) != nil }
+        XCTAssertNil(running.end(of: second.rid)?.err)
+        XCTAssertEqual(cartridge.started.count, 1)
+
+        kill(cartridge.started[0], SIGKILL)
+        eventually("its process has ended") { !running.host.runs(old) }
+        let third = try running.call(old)
+        eventually("the call is told") { running.end(of: third.rid) != nil }
+        let told = running.end(of: third.rid)?.err
+        XCTAssertEqual(told?.errorCode, "CARTRIDGE_UNAVAILABLE")
+        XCTAssertEqual(try told?.attributionClass(), .environment)
+        XCTAssertEqual(told?.errorMessage, "one 1.0.0 is being replaced by an update. Try again in a moment.")
+        XCTAssertEqual(cartridge.started.count, 1, "nothing is started")
+        XCTAssertNil(running.announced.last?.installedCartridges.first?.attachmentError, "it stands as it did")
+
+        running.host.syncRoster(Roster(attached: [cartridge.found("new bytes")], refused: []))
+        let fourth = try running.call(cartridge.address("new bytes"))
+        eventually("the new one answers") { running.end(of: fourth.rid) != nil }
+        XCTAssertNil(running.end(of: fourth.rid)?.err)
+    }
+
+    // TEST25274: a call to a cartridge that has not greeted yet is refused as one that cannot be used now, in its record's words
+    func test25274_aCallToOneThatHasNotGreeted() throws {
+        let cartridge = try paced("one")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [], refused: [cartridge.refused(.awaitsGreeting, "it is being started")]))
+        let call = try running.call(cartridge.address())
+        eventually("it is told") { running.end(of: call.rid) != nil }
+        XCTAssertEqual(running.end(of: call.rid)?.err?.errorCode, "CARTRIDGE_UNAVAILABLE")
+        XCTAssertEqual(running.end(of: call.rid)?.err?.errorMessage, "it is being started")
+        XCTAssertEqual(cartridge.started, [])
+    }
 }

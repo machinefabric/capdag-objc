@@ -864,6 +864,9 @@ private class ManagedCartridge {
     /// Whether the roster's own record says that it is refused: the cartridge
     /// is announced by that one.
     var refusedByRoster = false
+    /// Its folder is gone or holds other bytes, whose cartridge has not greeted
+    /// yet: it is called while its process runs, and never started.
+    var replaced = false
     var readerThread: Thread?
     /// The cartridge's stderr, drained CONTINUOUSLY by `stderrThread` while
     /// the process lives (the reference host forwards it line by line). A
@@ -1684,6 +1687,8 @@ public final class CartridgeHost: @unchecked Sendable {
     /// - one attached again keeps the process it has, and one that was refused
     ///   may be started again. Its next start is by the entry and interpreter
     ///   its record names now;
+    /// - one whose folder no longer holds its bytes (`RegisteredDirSpec.replaced`)
+    ///   keeps its process, and is not started again;
     /// - one refused takes no new call and finishes those it serves, for at
     ///   most `retireDrainTimeout`; one its operator disabled is stopped at once;
     /// - one no longer there is retired, and finishes in the same way. The same
@@ -1720,6 +1725,7 @@ public final class CartridgeHost: @unchecked Sendable {
                 if !cartridge.hosted.isRunning { cartridge.capGroups = roster.attached[place].capGroups }
                 cartridge.path = roster.attached[place].entryPoint
                 cartridge.interpreter = roster.attached[place].interpreter
+                cartridge.replaced = roster.attached[place].replaced
                 cartridge.attachmentError = nil
                 attachLocked(idx)
             } else if let record = roster.refused.first(where: { record in
@@ -1740,13 +1746,15 @@ public final class CartridgeHost: @unchecked Sendable {
         }
         for (place, found) in roster.attached.enumerated() where !taken.contains(place) {
             let address = found.address
-            cartridges.append(ManagedCartridge(
+            let cartridge = ManagedCartridge(
                 path: found.entryPoint, interpreter: found.interpreter, cartridgeDir: found.versionDir,
                 identity: InstalledCartridgeRecord(
                     registryURL: address.registryURL, id: address.id, channel: address.channel.asString,
                     version: address.version, sha256: address.sha256, capGroups: [], runtimeStats: nil),
                 capGroups: found.capGroups, bundleSHA256: found.bundled ? address.sha256 : nil,
-                hosted: HostedCartridge(attached: true)))
+                hosted: HostedCartridge(attached: true))
+            cartridge.replaced = found.replaced
+            cartridges.append(cartridge)
         }
         refuseTwinsLocked()
         rebuildCapabilities()
@@ -2218,6 +2226,19 @@ public final class CartridgeHost: @unchecked Sendable {
                 refuse(key, refusal)
                 return
             }
+            // One whose bytes are no longer where they were is called while its
+            // process runs. Nothing is started under its name from a folder that
+            // holds another, so the call ends here and the cartridge stands as it
+            // did.
+            let cartridge = cartridges[idx]
+            if cartridge.replaced, cartridge.hosted.isAttached, !cartridge.hosted.isRunning, !cartridge.hosted.isStarting {
+                noteReleasedRidLocked(frame.id)
+                stateLock.unlock()
+                refuse(key, (
+                    code: "CARTRIDGE_UNAVAILABLE",
+                    message: "\(target.id) \(target.version) is being replaced by an update. Try again in a moment."))
+                return
+            }
             let act = onLocked(idx, .call)
             switch act {
             case .deliver:
@@ -2589,11 +2610,11 @@ public final class CartridgeHost: @unchecked Sendable {
     }
 
     /// What a call to a cartridge refused for `error` is told. One that cannot
-    /// be started, or whose manifest cannot be used, is `CARTRIDGE_UNAVAILABLE`;
+    /// be started, has not greeted yet, or whose manifest cannot be used, is `CARTRIDGE_UNAVAILABLE`;
     /// any other is `CARTRIDGE_REFUSED`. Each in the refusal's words.
     private static func refusal(_ error: CartridgeAttachmentError) -> (code: String, message: String) {
         switch error.kind {
-        case .handshakeFailed, .manifestInvalid, .incompatible, .entryPointMissing:
+        case .handshakeFailed, .manifestInvalid, .incompatible, .entryPointMissing, .awaitsGreeting:
             return (code: "CARTRIDGE_UNAVAILABLE", message: error.message)
         case .identityRejected, .quarantined, .misplaced, .notListed, .disabled, .registryUnverified, .fabricManifestVersionMismatch, .duplicate:
             return (code: "CARTRIDGE_REFUSED", message: error.message)
@@ -4085,6 +4106,16 @@ public final class CartridgeHost: @unchecked Sendable {
                 memoryFootprintMb: cartridge.memoryFootprintMb,
                 memoryRssMb: cartridge.memoryRssMb
             )
+        }
+    }
+
+    /// Whether the cartridge at `address` has a process, one being started
+    /// included.
+    public func runs(_ address: CartridgeAddress) -> Bool {
+        stateLock.withLock {
+            cartridges.contains { cartridge in
+                (cartridge.hosted.isRunning || cartridge.hosted.isStarting) && cartridge.identity.map { address.names($0) } == true
+            }
         }
     }
 

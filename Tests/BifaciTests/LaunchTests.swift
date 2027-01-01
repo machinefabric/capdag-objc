@@ -59,13 +59,11 @@ final class LaunchTests: XCTestCase {
     /// The command has to be `python3 cartridge.py manifest` and never
     /// `python3 manifest cartridge.py`, which would ask the interpreter to run
     /// a file called `manifest`.
-    func test7165_the_entrys_arguments_follow_it() {
+    func test7165_the_entrys_arguments_follow_it() throws {
         let entry = ("proj" as NSString).appendingPathComponent("cartridge.py")
-        let process = Launch.process(entry, arguments: ["manifest"])
-        let argv = process.arguments ?? []
-        XCTAssertEqual(argv.last, "manifest")
-        XCTAssertTrue(
-            argv[argv.count - 2].hasSuffix("cartridge.py"),
-            "the entry must precede its own arguments: \(argv)")
+        let spawned = try Launch.spawn(entry, interpreter: "/bin/echo", arguments: ["manifest"])
+        let said = String(decoding: try spawned.stdout.readToEnd() ?? Data(), as: UTF8.self)
+        _ = awaitCartridgeExit(pid: spawned.pid, limit: 5)
+        XCTAssertEqual(said, "proj/cartridge.py manifest\n", "the interpreter is given the entry, and then the entry's arguments")
     }
 }

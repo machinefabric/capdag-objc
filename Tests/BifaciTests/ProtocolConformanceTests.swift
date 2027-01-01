@@ -1138,24 +1138,15 @@ final class ProtocolConformanceTests: XCTestCase {
         }
     }
 
-    // TEST25220: where an installed cartridge stands, what a registry's answer says of a version, and which artifacts are twins, are the model's for every row of its table
-    func test25220_standingIsTheModels() {
-        func name(_ decision: StandingModel.Decision) -> String {
-            switch decision {
-            case .greet: return "greet"
-            case .stands(.attached): return "attached"
-            case .stands(.heldBack): return "held_back"
-            case .stands(.refused(let why)):
-                switch why {
-                case .copy: return "copy"
-                case .faulty: return "faulty"
-                case .quarantined: return "quarantined"
-                case .disabled: return "disabled"
-                case .notListed: return "not_listed"
-                case .noGreeting: return "no_greeting"
-                }
-            }
-        }
+    // TEST25220: where an installed cartridge stands, whether what stood before it goes on standing, what a registry's answer says of a version, and which artifacts are twins, are the model's for every row of its table
+    func test25220_standingIsTheModels() throws {
+        let named: [(name: String, standing: StandingModel.Standing)] = [
+            ("attached", .attached), ("awaits_registry", .heldBack(awaits: .registry)), ("awaits_greeting", .heldBack(awaits: .greeting)),
+            ("copy", .refused(why: .copy)), ("faulty", .refused(why: .faulty)), ("quarantined", .refused(why: .quarantined)),
+            ("disabled", .refused(why: .disabled)), ("not_listed", .refused(why: .notListed)), ("no_greeting", .refused(why: .noGreeting)),
+        ]
+        func standing(_ value: Any?) -> StandingModel.Standing? { named.first { $0.name == text(value) }?.standing }
+        var kinds: [String: Int] = [:]
         func listing(_ value: Any?) -> StandingModel.Listing? {
             switch text(value) {
             case "listed": return .listed
@@ -1164,13 +1155,20 @@ final class ProtocolConformanceTests: XCTestCase {
             }
         }
         for row in rows("standing") {
+            kinds[text(row["kind"])!, default: 0] += 1
             switch text(row["kind"])! {
             case "decide":
                 let voucher: StandingModel.Voucher = text(row["voucher"]) == "nobody" ? .nobody : .registry(held: listing(row["voucher"]))
                 let greeting: StandingModel.Greeting = text(row["greeting"]) == "greeted" ? .greeted : text(row["greeting"]) == "failed" ? .failed : .notYet
-                XCTAssertEqual(name(StandingModel.of(StandingModel.Facts(
+                XCTAssertEqual(StandingModel.of(StandingModel.Facts(
                     copy: flag(row["copy"]), faulty: flag(row["faulty"]), quarantined: flag(row["quarantined"]),
-                    disabled: flag(row["disabled"]), voucher: voucher, greeting: greeting))), text(row["decision"]), "\(row)")
+                    disabled: flag(row["disabled"]), voucher: voucher, greeting: greeting)), try XCTUnwrap(standing(row["standing"]), "\(row)"), "\(row)")
+            case "stays":
+                XCTAssertEqual(
+                    StandingModel.formerStays(
+                        row["former"] is NSNull ? nil : try XCTUnwrap(standing(row["former"]), "\(row)"), same: flag(row["same"]),
+                        callable: flag(row["callable"]), now: try XCTUnwrap(standing(row["now"]), "\(row)")),
+                    flag(row["stays"]), "\(row)")
             case "answer":
                 let then = StandingModel.verdict(
                     held: listing(row["held"]), StandingModel.listing(lists: flag(row["lists"]), since: flag(row["since"])))
@@ -1180,6 +1178,7 @@ final class ProtocolConformanceTests: XCTestCase {
             default: XCTFail("the model's table has the row \(row)")
             }
         }
+        XCTAssertEqual(Set(kinds.keys), ["decide", "stays", "answer", "twins"])
     }
 
     // TEST7126: a receiver takes a call's frames in order as the model does:

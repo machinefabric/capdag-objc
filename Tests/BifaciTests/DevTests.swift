@@ -358,6 +358,28 @@ final class DevTests: XCTestCase {
         XCTAssertEqual(try readEntryManifest(entry, interpreter: interpreter).name, "from-the-interpreter")
     }
 
+    // TEST25275: reading a manifest ends with its entry: one that never ends is stopped with what it started and says so, one that fails says how, and one that leaves a process holding its output is read all the same
+    func test25275_readingAManifestWaitsForNobody() throws {
+        let root = try makeTempDir("manifest-waits") as NSString
+        let silent = root.appendingPathComponent("silent"), ends = root.appendingPathComponent("ends"), leaves = root.appendingPathComponent("leaves")
+        try program(silent, "echo 'still thinking' >&2\nsleep 300 &\nsleep 300")
+        try program(ends, "echo 'no such module' >&2\nexit 3")
+        let urn = #"cap:tag;in="media:enc=utf8";out="media:enc=utf8;greeting""#
+        let stub = try writeStubEntry(root.appendingPathComponent("tagger"), name: "tagger", alias: "tag", capURN: urn)
+        try program(leaves, "sleep 300 &\nexec python3 '\(stub)' \"$@\"")
+
+        let began = Date()
+        XCTAssertThrowsError(try readEntryManifest(silent, limit: 1)) { error in
+            guard case DevError.manifestTimedOut(silent, 1, "still thinking") = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 5)
+        XCTAssertThrowsError(try readEntryManifest(ends)) { error in
+            guard case DevError.manifestFailed(ends, 3, "no such module") = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertEqual(try readEntryManifest(leaves).name, "tagger")
+        XCTAssertLessThan(Date().timeIntervalSince(began), 20)
+    }
+
     // TEST7157: `dev install` refuses a PUBLISHED manifest. `registry_url`
     // non-null means the cartridge belongs to a registry, and staging it under
     // the dev slug would put a published identity in a slot reserved for local

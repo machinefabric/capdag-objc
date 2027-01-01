@@ -634,13 +634,22 @@ struct HostView {
 /// `CapDAG.Registry.Standing`.
 enum StandingModel {
     typealias Facts = CapDAGFormal.CartridgeFacts
-    typealias Decision = CapDAGFormal.StandingDecision
+    typealias Standing = CapDAGFormal.Standing
     typealias Voucher = CapDAGFormal.CartridgeVoucher
     typealias Greeting = CapDAGFormal.CartridgeGreeting
     typealias Listing = CapDAGFormal.RegistryListing
 
-    static func of(_ facts: CapDAGFormal.CartridgeFacts) -> CapDAGFormal.StandingDecision {
+    static func of(_ facts: CapDAGFormal.CartridgeFacts) -> CapDAGFormal.Standing {
         decided { try CapDAGFormal.standingOf(facts) }
+    }
+
+    /// Whether `former`, what stood of a cartridge, goes on standing beside what it
+    /// would stand as `now`. `same`: that was of the same artifact. `callable`: it
+    /// can still be called, for its process runs or its bytes are where they were.
+    static func formerStays(
+        _ former: CapDAGFormal.Standing?, same: Bool, callable: Bool, now: CapDAGFormal.Standing
+    ) -> Bool {
+        decided { try CapDAGFormal.formerStays(former, same, callable, now) }
     }
 
     /// What a registry's answer says of one version: whether it `lists` it, and

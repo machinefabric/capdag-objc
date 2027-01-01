@@ -71,31 +71,6 @@ public enum Launch {
         }
     }
 
-    /// A `Process` set up to run a cartridge entry with `arguments`, under the
-    /// interpreter its install recorded when it is a script, telling
-    /// it the level this process's host log listens at: the level it sends
-    /// its log at, as LOG frames (CartridgeLog.swift).
-    ///
-    /// One place, so every caller that starts a cartridge — reading a
-    /// manifest, probing its caps, hosting it — starts it the same way. They
-    /// did not: each set `executableURL` to the entry itself.
-    public static func process(_ entry: String, interpreter: String? = nil, arguments: [String] = []) -> Process {
-        let process = Process()
-        process.environment = cartridgeEnvironment()
-        let (program, leading) = launcher(entry, interpreter: interpreter)
-        if program.hasPrefix("/") || leading.isEmpty {
-            process.executableURL = URL(fileURLWithPath: program)
-        } else {
-            // A bare interpreter name is resolved against PATH, which
-            // `executableURL` does not do.
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = [program] + leading + arguments
-            return process
-        }
-        process.arguments = leading + arguments
-        return process
-    }
-
     /// The variable a host names its own process id in, for each cartridge
     /// it starts. The cartridge's runtime watches that process and, when it
     /// ends, stops as it does when its stdin closes (docs 13.1). A cartridge
@@ -152,9 +127,10 @@ public enum Launch {
     ///   cartridge whose host was killed.
     ///
     /// A script is started under `interpreter`, the one its install recorded;
-    /// with none, its first line says what runs it.
-    public static func spawn(_ path: String, interpreter: String? = nil) throws -> SpawnedCartridge {
-        let command = interpreter != nil && scriptInterpreter(path) != nil ? [interpreter!, path] : [path]
+    /// with none, its first line says what runs it. `arguments` follow the entry.
+    public static func spawn(_ path: String, interpreter: String? = nil, arguments: [String] = []) throws -> SpawnedCartridge {
+        let (program, leading) = interpreter == nil ? (path, []) : launcher(path, interpreter: interpreter)
+        let command = [program] + leading + arguments
         let inputPipe = Pipe()   // host writes → cartridge reads (stdin)
         let outputPipe = Pipe()  // cartridge writes → host reads (stdout)
         let errorPipe = Pipe()   // cartridge writes → host reads (stderr)

@@ -45,6 +45,8 @@ public enum DevError: Error, CustomStringConvertible {
     case manifestSpawn(entry: String, reason: String)
     case manifestFailed(entry: String, code: Int32, stderr: String)
     case manifestParse(entry: String, reason: String)
+    /// The entry did not end by itself when it was asked for its manifest.
+    case manifestTimedOut(entry: String, seconds: Int, stderr: String)
     /// The dev cap names media the host's fabric publishes no definition of:
     /// one line for each such shape.
     case unpublishedMedia(lines: [String])
@@ -91,6 +93,10 @@ public enum DevError: Error, CustomStringConvertible {
             return "the cartridge entry '\(entry)' exited \(code) when asked for its manifest: \(stderr)"
         case .manifestParse(let entry, let reason):
             return "the cartridge entry '\(entry)' printed a manifest capdag cannot parse: \(reason)"
+        case .manifestTimedOut(let entry, let seconds, let stderr):
+            return "the cartridge entry '\(entry)' had not ended \(seconds) s after it was asked for its manifest, "
+                + "so it was stopped. `\(entry) manifest` must print the manifest and exit."
+                + (stderr.isEmpty ? "" : " It wrote: \(stderr)")
         case .unpublishedMedia(let lines):
             return lines.joined(separator: "\n")
         case .mediaUnchecked(let capURN, let reason):
@@ -279,33 +285,38 @@ public func projectEntry(_ projectDir: String) throws -> String {
 /// which language wrote it.
 ///
 /// A script entry is run under `interpreter`, the one that has its runtime
-/// (`projectInterpreter` for a project, the recorded one for an install).
-public func readEntryManifest(_ entry: String, interpreter: String? = nil) throws -> Manifest {
-    // Through the launcher: a scaffolded Python cartridge is a `.py`. See
-    // `Launch`.
-    let process = Launch.process(entry, interpreter: interpreter, arguments: ["manifest"])
-    let stdout = Pipe()
-    let stderr = Pipe()
-    process.standardOutput = stdout
-    process.standardError = stderr
-
+/// (`projectInterpreter` for a project, the recorded one for an install), or with
+/// none under the one PATH holds. It has `limit` to answer, the time a cartridge
+/// has to start, and is then stopped with what it started.
+public func readEntryManifest(
+    _ entry: String, interpreter: String? = nil, limit: TimeInterval = CARTRIDGE_START_TIMEOUT
+) throws -> Manifest {
+    let spawned: Launch.SpawnedCartridge
     do {
-        try process.run()
+        spawned = try Launch.spawn(entry, interpreter: interpreter ?? Launch.pathInterpreter(entry), arguments: ["manifest"])
     } catch {
         throw DevError.manifestSpawn(entry: entry, reason: "\(error)")
     }
-    let out = stdout.fileHandleForReading.readDataToEndOfFile()
-    let err = stderr.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-
-    guard process.terminationStatus == 0 else {
-        throw DevError.manifestFailed(
-            entry: entry,
-            code: process.terminationStatus,
-            stderr: String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    let (stdout, stderr) = (PipeDrain(spawned.stdout), PipeDrain(spawned.stderr))
+    // It is asked by its argument, and is told nothing more.
+    try? spawned.stdin.close()
+    defer {
+        try? spawned.stdout.close()
+        try? spawned.stderr.close()
+    }
+    let end = awaitCartridgeExit(pid: spawned.pid, limit: limit)
+    let said = String(decoding: stderr.read(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    switch end {
+    case .exited(0): break
+    case .exited(let status):
+        let signal = status & 0x7F
+        throw DevError.manifestFailed(entry: entry, code: signal == 0 ? (status >> 8) & 0xFF : signal, stderr: said)
+    case .killed: throw DevError.manifestTimedOut(entry: entry, seconds: Int(limit), stderr: said)
+    case .unknown(let why): throw DevError.manifestSpawn(entry: entry, reason: why)
+    case .noProcess: preconditionFailure("BUG: a started entry has no process")
     }
     do {
-        return try JSONDecoder().decode(Manifest.self, from: out)
+        return try JSONDecoder().decode(Manifest.self, from: stdout.read())
     } catch {
         throw DevError.manifestParse(entry: entry, reason: "\(error)")
     }

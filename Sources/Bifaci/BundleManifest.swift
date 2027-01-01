@@ -62,7 +62,7 @@ public let bundleManifestFile = "bundle.json"
 public let bundleManifestSigFile = "bundle.json.sig"
 
 /// One cartridge a build ships.
-public struct BundledCartridge: Codable, Equatable {
+public struct BundledCartridge: Codable, Equatable, Sendable {
     public let name: String
     public let version: String
     /// `release` or `nightly`. Stated so a manifest cannot vouch for a

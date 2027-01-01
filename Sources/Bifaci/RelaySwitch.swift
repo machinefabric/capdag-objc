@@ -2728,6 +2728,10 @@ public enum CartridgeAttachmentErrorKind: String, Codable, Hashable, Sendable {
     /// entitlement) and pushed to the XPC service as a verdict map; the XPC
     /// service is sandboxed and cannot fetch registries directly.
     case registryUnverified = "registry_unverified"
+    /// Nothing refuses it, and it has not greeted its host yet: it is being
+    /// started for the first time, to say what it can do, and is held back until
+    /// it has. It is decided then, by itself, and no other cartridge waits for it.
+    case awaitsGreeting = "awaits_greeting"
     /// The cartridge was built against a different fabric registry
     /// manifest version than this host is pinned to. Both host and
     /// cartridge bake their fabric manifest version at build time from

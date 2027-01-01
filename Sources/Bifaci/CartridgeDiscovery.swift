@@ -2,14 +2,15 @@
 //  CartridgeDiscovery.swift
 //  Bifaci
 //
-//  Shared cartridge discovery: the on-disk scan + identity validation +
-//  HELLO probe that classifies each installed cartridge version directory as
-//  attachable (`directory`) or `incompatible`. A bundled cartridge is not
-//  probed: its build's signed bundle manifest records what the probe would
-//  learn, and its bytes are held to that manifest when a host starts it.
+//  Shared cartridge discovery: a look at what is installed, which reads the
+//  folder, starts nobody and decides where each cartridge stands (`Look`), and
+//  the picture a host announces of it (`Picture`), in which each one that has to
+//  greet first is decided as it has (`CartridgeGreeting.swift`). A bundled
+//  cartridge is not greeted: its build's signed bundle manifest records what it
+//  would say, and its bytes are held to that manifest when a host starts it.
 //  Mirrors `capdag/src/cartridge_discovery.rs`.
 //
-//  Managed layout (relative to the root passed to `discoverCartridges`):
+//  Managed layout (relative to the root passed to `Look.at`):
 //  `{root}/{slug}/{channel}/{name}/{version}/cartridge.json`.
 //
 
@@ -68,8 +69,8 @@ public struct DiscoveryIdentity {
 
 /// A discovered cartridge version directory, classified.
 ///
-/// - `directory` — passed every check, and its caps are known: from its HELLO
-///   probe, or, for a bundled cartridge, from its build's signed bundle
+/// - `directory` — passed every check, and its caps are known: from its
+///   greeting, or, for a bundled cartridge, from its build's signed bundle
 ///   manifest. `sha256` is its directory's hash, part of its identity; of a
 ///   `bundled` cartridge the one that manifest records: discovery reads none of
 ///   its bytes, and a host holds its directory to it each time it starts the
@@ -107,6 +108,43 @@ public enum DiscoveredCartridge: Sendable {
         switch self {
         case .directory(_, _, let dir, _, _, _, _, _, _, _), .incompatible(let dir, _, _, _, _, _, _, _): return dir
         }
+    }
+
+    /// Its full identity, its directory's hash included.
+    public var address: CartridgeAddress {
+        switch self {
+        case .directory(_, _, _, let id, let channel, let registryURL, let version, _, let sha256, _),
+             .incompatible(_, let id, let channel, let registryURL, let version, let sha256, _, _):
+            return CartridgeAddress(registryURL: registryURL, channel: channel, id: id, version: version, sha256: sha256)
+        }
+    }
+
+    /// Where it stands, in the model's words.
+    fileprivate var standing: StandingModel.Standing {
+        guard case .incompatible(_, _, _, _, _, _, _, let error) = self else { return .attached }
+        switch error.kind {
+        case .registryUnverified: return .heldBack(awaits: .registry)
+        case .awaitsGreeting: return .heldBack(awaits: .greeting)
+        case .handshakeFailed: return .refused(why: .noGreeting)
+        case .duplicate: return .refused(why: .copy)
+        case .quarantined: return .refused(why: .quarantined)
+        case .disabled: return .refused(why: .disabled)
+        case .notListed: return .refused(why: .notListed)
+        case .incompatible, .manifestInvalid, .identityRejected, .entryPointMissing, .misplaced, .fabricManifestVersionMismatch:
+            return .refused(why: .faulty)
+        }
+    }
+
+    /// It, not attached, for `error`.
+    fileprivate func refused(_ error: CartridgeAttachmentError) -> DiscoveredCartridge {
+        let declared: [String]
+        switch self {
+        case .directory(_, _, _, _, _, _, _, let capGroups, _, _): declared = capURNs(capGroups)
+        case .incompatible(_, _, _, _, _, _, let caps, _): declared = caps
+        }
+        return .incompatible(
+            versionDir: versionDir, id: address.id, channel: address.channel, registryURL: address.registryURL, version: address.version,
+            sha256: address.sha256, declaredCaps: declared, error: error)
     }
 }
 
@@ -191,20 +229,6 @@ public protocol DiscoveryPolicy: Sendable {
     func disabled(_ cartridge: FoundCartridge) -> String?
     /// What its registry has said of it.
     func listing(_ cartridge: FoundCartridge) -> Listing
-
-    /// Whether `entryPoint` is to be started while no other is. For a host that
-    /// may itself be brought down by a cartridge it greets, and has to be able
-    /// to say by which.
-    func greetsAlone(_ entryPoint: String) -> Bool
-    /// `entryPoint` is about to be started, and has been greeted or given up.
-    func greets(_ entryPoint: String)
-    func greeted(_ entryPoint: String)
-}
-
-extension DiscoveryPolicy {
-    public func greetsAlone(_ entryPoint: String) -> Bool { false }
-    public func greets(_ entryPoint: String) {}
-    public func greeted(_ entryPoint: String) {}
 }
 
 /// The policy of a tree nobody decides about: what is on disk, and the greeting,
@@ -215,37 +239,6 @@ public struct OpenPolicy: DiscoveryPolicy {
     public func quarantined(_ cartridge: FoundCartridge, entryPoint: String) -> String? { nil }
     public func disabled(_ cartridge: FoundCartridge) -> String? { nil }
     public func listing(_ cartridge: FoundCartridge) -> Listing { .listed }
-}
-
-/// The cartridges that have greeted this host, by the SHA-256 of their
-/// directory, with what each said it can do: a discovery starts none of them
-/// again. One that failed is not remembered, and is tried at every discovery.
-public final class Greetings: @unchecked Sendable {
-    private let lock = NSLock()
-    private var held: [String: (entryPoint: String, interpreter: String?, capGroups: [CapGroup])] = [:]
-
-    public init() {}
-
-    /// What the cartridge of these bytes said when it greeted, started the same
-    /// way: how it is started is in `cartridge.json`, which the hash leaves out.
-    func of(_ sha256: String, entryPoint: String, interpreter: String?) -> [CapGroup]? {
-        lock.lock()
-        defer { lock.unlock() }
-        return held[sha256].flatMap { $0.entryPoint == entryPoint && $0.interpreter == interpreter ? $0.capGroups : nil }
-    }
-
-    /// The caps the cartridge of these bytes declared when it greeted.
-    func declared(_ sha256: String) -> [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return held[sha256].map { capURNs($0.capGroups) } ?? []
-    }
-
-    func remember(_ sha256: String, entryPoint: String, interpreter: String?, capGroups: [CapGroup]) {
-        lock.lock()
-        defer { lock.unlock() }
-        held[sha256] = (entryPoint, interpreter, capGroups)
-    }
 }
 
 /// The caps of `groups`.
@@ -449,12 +442,15 @@ public func heldVersionDir(_ versionDirs: [String], in folder: RegistryFolder, p
 
 // MARK: - Probe
 
+/// Why a cartridge did not greet. Its words name no folder (`Greeted.failed`).
+struct DidNotGreet: Error, CustomStringConvertible { let description: String }
+
 /// Probe a cartridge binary for its capability surface.
 ///
 /// Spawns the binary, performs the bifaci HELLO handshake, parses the
 /// manifest, returns its full `cap_groups`, then kills the process. A binary
 /// that fails to spawn, fails HELLO, or returns an unparseable manifest is an
-/// error — the caller surfaces it as `handshakeFailed`. So is one that is alive
+/// error (`DidNotGreet`). So is one that is alive
 /// and has not greeted within `limit`, by default the time a host gives a
 /// start: it is stopped. A script is started under `interpreter`, the one its
 /// install recorded.
@@ -468,11 +464,11 @@ public func probeCartridgeCapGroups(
     do {
         spawned = try Launch.spawn(path, interpreter: interpreter)
     } catch {
-        throw CartridgeDiscoveryError.readDirFailed(path: path, underlying: "Failed to spawn cartridge \(path): \(error)")
+        throw DidNotGreet(description: "it could not be started: \(error)")
     }
     // Its stderr is never this process's: whoever ran it owns that stream.
     // It is drained, and its end quoted if the probe fails.
-    let stderr = ProbeStderr(spawned.stderr)
+    let stderr = PipeDrain(spawned.stderr, keeping: PipeDrain.quoted)
     let reader = FrameReader(handle: spawned.stdout)
     let writer = FrameWriter(handle: spawned.stdin)
 
@@ -491,9 +487,9 @@ public func probeCartridgeCapGroups(
 
     // A failure is said once the process has ended, with what it wrote on
     // stderr by then.
-    func failed(_ message: String, asked: Bool = true) -> CartridgeDiscoveryError {
+    func failed(_ message: String, asked: Bool = true) -> DidNotGreet {
         stop(asked: asked)
-        return CartridgeDiscoveryError.readDirFailed(path: path, underlying: stderr.quote(message))
+        return DidNotGreet(description: stderr.quote(message))
     }
 
     let greeting = CartridgeStartStep { try performHandshakeWithManifest(reader: reader, writer: writer) }
@@ -501,13 +497,12 @@ public func probeCartridgeCapGroups(
         // One that says nothing may not heed a request to end.
         signalCartridge(spawned.pid, SIGKILL)
         greeting.waitOnceStopped()
-        throw failed(
-            "cartridge \(path) was started but did not greet its host within \(Int(limit)) s, so it was stopped", asked: false)
+        throw failed("it was started but did not greet its host within \(Int(limit)) s, so it was stopped", asked: false)
     }
     let manifestData: Data
     switch greeting.outcome! {
     case .success(let result): manifestData = result.manifest
-    case .failure(let error): throw failed("cartridge \(path) HELLO failed: \(error)")
+    case .failure(let error): throw failed("HELLO failed: \(error)")
     }
 
     do {
@@ -516,61 +511,63 @@ public func probeCartridgeCapGroups(
         return manifest.capGroups
     } catch {
         let preview = String(data: manifestData.prefix(500), encoding: .utf8) ?? "<non-utf8>"
-        throw failed("cartridge \(path) invalid manifest (\(error)): \(preview)")
+        throw failed("its manifest cannot be read (\(error)): \(preview)")
     }
 }
 
-/// What a probed cartridge writes on stderr: drained on a thread of its own
-/// for the probe's whole life, its end kept (`limit` bytes) to quote when the
-/// probe fails.
-final class ProbeStderr: @unchecked Sendable {
-    static let limit = 4096
+/// What a cartridge started for one answer writes on a pipe: read on a thread of
+/// its own for the process's whole life, so that a full pipe never blocks it, and
+/// its end kept (`limit` bytes), or all of it.
+final class PipeDrain: @unchecked Sendable {
+    /// How much of the end of a cartridge's stderr is quoted.
+    static let quoted = 4096
     /// How long the drain is given to read the last lines a stopped cartridge
-    /// wrote.
+    /// wrote. What it started may hold the pipe open: what was read by then is
+    /// what there is.
     static let grace: DispatchTimeInterval = .milliseconds(500)
 
     private let lock = NSLock()
-    private var tail = Data()
+    private var kept = Data()
     private let drained = DispatchSemaphore(value: 0)
 
-    init(_ handle: FileHandle) {
+    init(_ handle: FileHandle, keeping limit: Int? = nil) {
         let thread = Thread { [self] in
             while true {
                 let chunk: Data = autoreleasepool { (try? handle.read(upToCount: 65_536)) ?? Data() }
                 if chunk.isEmpty { break }
-                lock.lock()
-                tail.append(chunk)
-                if tail.count > Self.limit {
-                    tail = tail.suffix(Self.limit)
+                lock.withLock {
+                    kept.append(chunk)
+                    if let limit, kept.count > limit { kept = kept.suffix(limit) }
                 }
-                lock.unlock()
             }
             drained.signal()
         }
-        thread.name = "probeCartridgeCapGroups.stderr"
+        thread.name = "PipeDrain"
         thread.start()
     }
 
-    /// `message`, followed by what the cartridge wrote on stderr when it
-    /// wrote anything. Call it once the process has ended.
+    /// What was written. Call it once the process has ended.
+    func read() -> Data {
+        // Signalled once: put back for any later reader.
+        if drained.wait(timeout: .now() + Self.grace) == .success { drained.signal() }
+        return lock.withLock { kept }
+    }
+
+    /// `message`, followed by what the cartridge wrote when it wrote anything.
+    /// Call it once the process has ended.
     func quote(_ message: String) -> String {
-        _ = drained.wait(timeout: .now() + Self.grace)
-        lock.lock()
-        let text = String(decoding: tail, as: UTF8.self)
-        let count = tail.count
-        lock.unlock()
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return message
-        }
+        let said = read()
+        let text = String(decoding: said, as: UTF8.self)
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return message }
         var trimmed = text
         while let last = trimmed.last, last.isWhitespace { trimmed.removeLast() }
-        return "\(message)\n--- cartridge stderr (last \(count) bytes) ---\n\(trimmed)"
+        return "\(message)\n--- cartridge stderr (last \(said.count) bytes) ---\n\(trimmed)"
     }
 }
 
 // MARK: - Discovery
 
-/// How many cartridges are hashed, and how many greeted, at the same time.
+/// How many cartridges are hashed at the same time.
 private let together = 8
 
 /// Run `work` over the places `0..<count`, `together` at a time.
@@ -605,12 +602,14 @@ private final class Places<T>: @unchecked Sendable {
 }
 
 /// A cartridge the scan came to, with what its folder says of it.
-private struct Scanned {
+private struct Scanned: Sendable {
     let versionDir: String
     let id: String
     let channel: CartridgeChannel
     let registryURL: String?
     let version: String
+    /// The install that was read, as it was before anything of it was.
+    let install: InstallMark
     let onDisk: Result<OnDisk, CartridgeRefused>
 
     /// Its full identity, its directory's hash being `sha256`.
@@ -621,7 +620,7 @@ private struct Scanned {
 
 /// A cartridge with no fault on disk. `recorded`: a bundled one's record in its
 /// build's signed bundle manifest.
-private struct OnDisk {
+private struct OnDisk: Sendable {
     let cartridge: CartridgeJson
     let recorded: BundledCartridge?
 }
@@ -629,142 +628,375 @@ private struct OnDisk {
 /// The attachment error a cartridge is refused with.
 private struct CartridgeRefused: Error { let error: CartridgeAttachmentError }
 
-/// Discover every cartridge under `{cartridgesRoot}/{slug}/{channel}/`, and
-/// decide where each stands. Of each cartridge the version the host takes is
-/// validated against `identity`, asked of `policy`, and greeted when neither
-/// refuses it and `greetings` does not hold it already; the result is the full
-/// classified roster (`Roster.of`). An empty/absent scan root is not an error —
-/// it yields an empty roster. A real I/O failure reading an existing scan root
-/// IS an error. Blocking.
+/// WHAT ONE LOOK FOUND: every cartridge under `{root}/{slug}/{channel}/`, the one
+/// version of each that the host takes, and where it stands by what is on disk,
+/// what the host's owner knows, and who has greeted. It starts nobody, so it is
+/// over at once: whoever has to greet first is held back, and named in `toGreet`.
+public struct Look: Sendable {
+    fileprivate let found: [Considered]
+
+    /// Look at `cartridgesRoot`. An empty or absent root is not an error: nothing
+    /// is installed. A root or a folder in it that cannot be read is one. Blocking.
+    @available(macOS 10.15.4, iOS 13.4, *)
+    public static func at(
+        _ cartridgesRoot: String, identity: DiscoveryIdentity, policy: DiscoveryPolicy = OpenPolicy(), greetings: Greetings
+    ) throws -> Look {
+        let scanned = try scanCartridges(cartridgesRoot, identity: identity)
+
+        // Each one's hash, which is part of what it is. A bundled cartridge's is the
+        // one its build recorded.
+        let hashes = Places<Result<String, Error>>(scanned.count)
+        each(scanned.count) { place in
+            hashes[place] = Result {
+                try (try? scanned[place].onDisk.get())?.recorded?.sha256 ?? computeCartridgeDirectoryHash(atPath: scanned[place].versionDir)
+            }
+        }
+        let found = zip(zip(scanned, hashes.all), originals(scanned, hashes.all)).map { found, original -> Considered in
+            let (scanned, hashed) = found
+            var unhashed: String?
+            if case .failure(let why) = hashed { unhashed = "\(why)" }
+            return Considered(
+                scanned: scanned, sha256: (try? hashed.get()) ?? "", unhashed: unhashed, original: original, policy: policy, greetings: greetings)
+        }
+        return Look(found: found)
+    }
+
+    /// Who is to be greeted.
+    public var toGreet: [ToGreet] { found.compactMap(\.toGreet) }
+
+    /// Of what stood in `picture`, what could go on standing in the place of one
+    /// this look holds back for its greeting, with whether its bytes are still
+    /// where they were. Reads the folders of those. Blocking.
+    public func formers(_ picture: Picture?) -> Formers {
+        var there: Set<Place> = []
+        for one in found where one.toGreet != nil {
+            for former in picture?.formers(of: one) ?? [] {
+                let place = Place(former)
+                let now = place.versionDir == one.scanned.versionDir
+                    ? one.sha256 : try? computeCartridgeDirectoryHash(atPath: place.versionDir)
+                if now == place.sha256 { there.insert(place) }
+            }
+        }
+        return Formers(there: there)
+    }
+
+    /// The picture of what this look found, in place of `standing`, whose `formers`
+    /// were read. What was attached of a cartridge goes on standing until its new
+    /// artifact has greeted, for as long as it can be called, and one that failed
+    /// to greet stays refused while it is tried again (the model's `formerStays`).
+    /// `runs`: whether the cartridge has a process.
+    public func picture(after standing: Picture? = nil, formers: Formers = .none, runs: (CartridgeAddress) -> Bool = { _ in false }) -> Picture {
+        Picture(ones: found.map { one in
+            var one = one
+            guard one.toGreet != nil else { return one }
+            one.former = standing?.formers(of: one).lazy.map { Former(cartridge: $0, replaced: !formers.there.contains(Place($0))) }.first {
+                StandingModel.formerStays(
+                    $0.cartridge.standing, same: $0.cartridge.address == one.stands.address,
+                    callable: !$0.replaced || runs($0.cartridge.address), now: one.stands.standing)
+            }
+            return one
+        })
+    }
+}
+
+/// A folder, and the bytes that stood in it.
+private struct Place: Hashable, Sendable {
+    let versionDir: String
+    let sha256: String
+
+    init(_ cartridge: DiscoveredCartridge) {
+        versionDir = cartridge.versionDir
+        sha256 = cartridge.address.sha256
+    }
+}
+
+/// What a look read of the cartridges that stood before it.
+public struct Formers: Sendable {
+    /// Those whose bytes are still where they were.
+    fileprivate let there: Set<Place>
+
+    /// Nothing stood before.
+    public static let none = Formers(there: [])
+}
+
+/// What stands in the place of a cartridge that has not greeted yet.
+private struct Former: Sendable {
+    var cartridge: DiscoveredCartridge
+    /// Its folder is gone or holds other bytes: it is called while its process
+    /// runs, and never started.
+    let replaced: Bool
+}
+
+/// A cartridge a look came to, with everything the look read of it, and where it
+/// stands by that.
+private struct Considered: Sendable {
+    let scanned: Scanned
+    /// Empty when the directory cannot be read.
+    private(set) var sha256: String
+    private let unhashed: String?
+    /// The folder of the installed cartridge this one is a copy of.
+    private let original: String?
+
+    /// Where it stands by itself.
+    private(set) var stands: DiscoveredCartridge
+    /// Set exactly when it is held back for its greeting.
+    private(set) var toGreet: ToGreet?
+    /// What stands in its place meanwhile.
+    var former: Former?
+
+    init(scanned: Scanned, sha256: String, unhashed: String?, original: String?, policy: DiscoveryPolicy, greetings: Greetings) {
+        self.scanned = scanned
+        self.sha256 = sha256
+        self.unhashed = unhashed
+        self.original = original
+        (stands, toGreet) = Self.decide(scanned, sha256: sha256, unhashed: unhashed, original: original, policy: policy, greetings: greetings)
+    }
+
+    /// What is announced: the cartridge, or what stands in its place.
+    var announced: DiscoveredCartridge { former?.cartridge ?? stands }
+
+    /// Its greeting has ended, and `now` is the hash of its folder since: decide
+    /// where it stands. Nothing stands in its place any more once it is decided.
+    mutating func decide(policy: DiscoveryPolicy, greetings: Greetings, now: String?) {
+        if let now { sha256 = now }
+        (stands, toGreet) = Self.decide(scanned, sha256: sha256, unhashed: unhashed, original: original, policy: policy, greetings: greetings)
+        if toGreet == nil { former = nil }
+    }
+
+    mutating func refuse(_ error: CartridgeAttachmentError) {
+        stands = stands.refused(error)
+        toGreet = nil
+    }
+
+    /// Where a cartridge stands, and how it is greeted when it is held back for
+    /// that, decided by the proved model (`CapDAG.Registry.Standing.standingOf`).
+    private static func decide(
+        _ found: Scanned, sha256: String, unhashed: String?, original: String?, policy: DiscoveryPolicy, greetings: Greetings
+    ) -> (DiscoveredCartridge, ToGreet?) {
+        let asked = FoundCartridge(
+            versionDir: found.versionDir, id: found.id, channel: found.channel, registryURL: found.registryURL,
+            version: found.version, sha256: sha256, arrivedUnixSeconds: arrived(found.versionDir))
+
+        // Everything asked is asked here, and the model says what decides.
+        let copy = policy.copyOfOwn(asked) ?? original.map {
+            "\(asked.id) \(asked.version) is installed in \($0), and there is a copy of it in \(asked.versionDir). Remove the copy."
+        }
+        var sound: OnDisk?
+        var fault: CartridgeAttachmentError?
+        switch (found.onDisk, unhashed) {
+        case (.failure(let refused), _): fault = refused.error
+        case (.success, let why?):
+            fault = .now(kind: .entryPointMissing, message: "Cartridge directory not hashable at '\(asked.versionDir)': \(why)")
+        case (.success(let onDisk), nil): sound = onDisk
+        }
+        let entryPoint = sound?.cartridge.resolveEntryPoint(asked.versionDir)
+        let quarantined = entryPoint.flatMap { policy.quarantined(asked, entryPoint: $0) }
+        let disabled = policy.disabled(asked)
+        let listing = policy.listing(asked)
+        let key = sound.map { GreetingKey(sha256: sha256, entry: $0.cartridge.entry, interpreter: $0.cartridge.interpreter) }
+        let greeted = sound?.recorded.map { Greeted.said($0.capGroups) } ?? key.flatMap { greetings.of($0) }
+        let voucher: StandingModel.Voucher
+        switch listing {
+        case .listed: voucher = .registry(held: .listed)
+        case .notListed: voucher = .registry(held: .notListed)
+        case .noAnswer: voucher = .registry(held: nil)
+        }
+        let greeting: StandingModel.Greeting
+        switch greeted {
+        case .said: greeting = .greeted
+        case .failed: greeting = .failed
+        case nil: greeting = .notYet
+        }
+        let standing = StandingModel.of(StandingModel.Facts(
+            copy: copy != nil, faulty: fault != nil, quarantined: quarantined != nil, disabled: disabled != nil,
+            voucher: voucher, greeting: greeting))
+
+        /// The words of what the model refuses for, which it was told of.
+        func said(_ words: String?) -> String {
+            guard let words else { preconditionFailure("BUG: the model refuses \(asked.versionDir) for what it was not told") }
+            return words
+        }
+        var toGreet: ToGreet?
+        let error: CartridgeAttachmentError
+        switch standing {
+        case .attached:
+            guard let sound, let entryPoint, case .said(let capGroups) = greeted else { preconditionFailure("BUG: attached without a greeting") }
+            return (.directory(
+                entryPoint: entryPoint, interpreter: sound.cartridge.interpreter, versionDir: asked.versionDir, id: asked.id,
+                channel: asked.channel, registryURL: asked.registryURL, version: asked.version, capGroups: capGroups, sha256: sha256,
+                bundled: sound.recorded != nil), nil)
+        case .heldBack(awaits: .registry):
+            guard case .noAnswer(let why) = listing else { preconditionFailure("BUG: held back though its registry has answered") }
+            error = .now(kind: .registryUnverified, message: why)
+        case .heldBack(awaits: .greeting):
+            toGreet = ToGreet(key: key!, versionDir: asked.versionDir, entryPoint: entryPoint!, install: found.install)
+            error = .now(kind: .awaitsGreeting, message: "It is being started for the first time, to see what it can do.")
+        case .refused(let reason):
+            switch reason {
+            case .copy: error = .now(kind: .duplicate, message: said(copy))
+            case .faulty:
+                guard let fault else { preconditionFailure("BUG: refused for a fault it does not have") }
+                error = fault
+            case .quarantined: error = .now(kind: .quarantined, message: said(quarantined))
+            case .disabled: error = .now(kind: .disabled, message: said(disabled))
+            case .notListed:
+                guard case .notListed(let why) = listing else { preconditionFailure("BUG: refused as not listed, which it is") }
+                error = .now(kind: .notListed, message: why)
+            case .noGreeting:
+                guard case .failed(let why, let at) = greeted else { preconditionFailure("BUG: refused for a greeting that did not fail") }
+                error = CartridgeAttachmentError(kind: .handshakeFailed, message: why, detectedAtUnixSeconds: at)
+            }
+        }
+        var declared = greetings.declared(sha256)
+        if case .said(let capGroups) = greeted { declared = capURNs(capGroups) }
+        return (.incompatible(
+            versionDir: asked.versionDir, id: asked.id, channel: asked.channel, registryURL: asked.registryURL,
+            version: asked.version, sha256: sha256, declaredCaps: declared, error: error), toGreet)
+    }
+}
+
+/// WHAT IS INSTALLED, WHOLE, each with where it stands: what a host announces. A
+/// look makes it, and between two looks it changes only as a greeting ends or a
+/// person disables a cartridge.
+public struct Picture: Sendable {
+    private var ones: [Considered]
+
+    fileprivate init(ones: [Considered]) {
+        self.ones = ones
+        refuseTwins()
+    }
+
+    /// What is announced. In the place of one that has not greeted yet stands its
+    /// former, where that goes on being called.
+    public var cartridges: [DiscoveredCartridge] { ones.map(\.announced) }
+
+    /// What the look itself found, whoever stands in its place.
+    public var found: [DiscoveredCartridge] { ones.map(\.stands) }
+
+    /// Who is still to be greeted.
+    public var toGreet: [ToGreet] { ones.compactMap(\.toGreet) }
+
+    /// What a host is told of it.
+    public var roster: Roster {
+        Roster.of(cartridges, replaced: Set(ones.compactMap { $0.former?.replaced == true ? $0.announced.address : nil }))
+    }
+
+    /// The greeting of `one` has ended, and is kept under `sha256`: decide about
+    /// every cartridge that waited for it, by what `policy` says now.
+    public mutating func decide(_ one: ToGreet, sha256: String, policy: DiscoveryPolicy, greetings: Greetings) {
+        for at in ones.indices where ones[at].toGreet?.key == one.key {
+            ones[at].decide(policy: policy, greetings: greetings, now: ones[at].scanned.versionDir == one.versionDir ? sha256 : nil)
+        }
+        refuseTwins()
+    }
+
+    /// Decide about everyone whose greeting has ended since the look read who had.
+    public mutating func decide(policy: DiscoveryPolicy, greetings: Greetings) {
+        for at in ones.indices where ones[at].toGreet.map({ greetings.of($0.key) != nil }) == true {
+            ones[at].decide(policy: policy, greetings: greetings, now: nil)
+        }
+        refuseTwins()
+    }
+
+    /// Refuse, for `error` and from now on, each cartridge `which` names that is
+    /// attached or waits to greet.
+    public mutating func refuse(_ error: CartridgeAttachmentError, which: (DiscoveredCartridge) -> Bool) {
+        for at in ones.indices {
+            let waited = ones[at].toGreet != nil
+            if (ones[at].stands.standing == .attached || waited) && which(ones[at].stands) { ones[at].refuse(error) }
+            guard let former = ones[at].former else { continue }
+            if former.cartridge.standing == .attached && which(former.cartridge) {
+                // Said until the next look, so that its host stops it at once.
+                ones[at].former?.cartridge = former.cartridge.refused(error)
+            } else if ones[at].toGreet == nil {
+                ones[at].former = nil
+            }
+        }
+    }
+
+    /// Give each cartridge that is held back for its registry the reason `why` has
+    /// by now; nil leaves it the one it has.
+    public mutating func restate(_ why: (DiscoveredCartridge) -> String?) {
+        for at in ones.indices {
+            guard case .incompatible(_, _, _, _, _, _, _, let error) = ones[at].stands, error.kind == .registryUnverified,
+                  let now = why(ones[at].stands), now != error.message else { continue }
+            ones[at].refuse(.now(kind: .registryUnverified, message: now))
+        }
+    }
+
+    /// Let no former stand any more that can no longer be called: its bytes are
+    /// gone, and it has no process.
+    public mutating func dropFormers(runs: (CartridgeAddress) -> Bool) {
+        for at in ones.indices {
+            guard let former = ones[at].former, former.replaced, !runs(former.cartridge.address) else { continue }
+            ones[at].former = nil
+        }
+    }
+
+    /// Forget what is kept of every cartridge that is not in this picture, those
+    /// that stand in another's place included.
+    public func forgetGone(_ greetings: Greetings) {
+        greetings.retain(Set((found + cartridges).map(\.address.sha256)))
+    }
+
+    /// Who could go on standing in the place of `one`: what was announced of the
+    /// same cartridge (registry, channel, id), of whatever version, an attached
+    /// one first.
+    fileprivate func formers(of one: Considered) -> [DiscoveredCartridge] {
+        let address = one.stands.address
+        let same = ones.flatMap { [$0.announced, $0.stands] }.filter {
+            $0.address.registryURL == address.registryURL && $0.address.channel == address.channel && $0.address.id == address.id
+        }
+        return same.filter { $0.standing == .attached } + same.filter { $0.standing != .attached }
+    }
+
+    /// Refuse the twins among what the look attaches.
+    private mutating func refuseTwins() {
+        let attached = ones.indices.filter { ones[$0].stands.standing == .attached }
+        for twin in twins(attached.map { ones[$0].stands.address.description }, place: { ones[attached[$0]].stands.versionDir }) {
+            ones[attached[twin.at]].refuse(.now(kind: .duplicate, message: twin.message))
+        }
+    }
+}
+
+/// Discover every cartridge under `cartridgesRoot`, for whoever wants one whole
+/// answer: a look, and then the greeting of each that has to, together, for no
+/// longer than one may take. One that has not greeted by then is still held back.
+/// Blocking.
 @available(macOS 10.15.4, iOS 13.4, *)
 public func discoverCartridges(
     _ cartridgesRoot: String, identity: DiscoveryIdentity, policy: DiscoveryPolicy = OpenPolicy(),
-    greetings: Greetings = Greetings(), limit: TimeInterval = CARTRIDGE_START_TIMEOUT
+    greetings: Greetings = Greetings(), watch: GreetingWatch = Unwatched(), limit: TimeInterval = CARTRIDGE_START_TIMEOUT
 ) throws -> [DiscoveredCartridge] {
-    let scanned = try scanCartridges(cartridgesRoot, identity: identity)
-
-    // Each one's hash, which is part of what it is. A bundled cartridge's is the
-    // one its build recorded.
-    let hashes = Places<Result<String, Error>>(scanned.count)
-    let dirs = scanned.map(\.versionDir)
-    let recorded = scanned.map { found in (try? found.onDisk.get())?.recorded?.sha256 }
-    each(scanned.count) { place in
-        hashes[place] = Result { try recorded[place] ?? computeCartridgeDirectoryHash(atPath: dirs[place]) }
-    }
-
-    // Decided, but for those that have to greet first. The roster keeps the
-    // scan's order.
-    let roster = Places<DiscoveredCartridge>(scanned.count)
-    var toGreet: [(place: Int, versionDir: String, cartridge: CartridgeJson, sha256: String)] = []
-    for ((place, found), original) in zip(scanned.enumerated(), originals(scanned, hashes.all)) {
-        switch decide(found, hashed: hashes[place]!, original: original, policy: policy, greetings: greetings) {
-        case .stands(let classified): roster[place] = classified
-        case .greetFirst(let cartridge, let sha256): toGreet.append((place, found.versionDir, cartridge, sha256))
+    let held = Held(try Look.at(cartridgesRoot, identity: identity, policy: policy, greetings: greetings).picture())
+    let deadline = DispatchTime.now() + limit + CARTRIDGE_STOP_GRACE
+    let greeter = Greeter(greetings: greetings, watch: watch, limit: limit) { one, end in
+        held.lock.withLock {
+            switch end {
+            case .kept(let sha256): held.picture.decide(one, sha256: sha256, policy: policy, greetings: greetings)
+            case .replaced: held.replaced.insert(one.versionDir)
+            }
         }
+        held.ended.signal()
     }
-
-    // Greeted side by side, each within `limit`, so that cartridges that never
-    // answer are waited for together and not one after another; those to be
-    // greeted alone before the others.
-    func greet(_ one: (place: Int, versionDir: String, cartridge: CartridgeJson, sha256: String)) {
-        let entryPoint = one.cartridge.resolveEntryPoint(one.versionDir)
-        policy.greets(entryPoint)
-        roster[one.place] = greetCartridge(
-            versionDir: one.versionDir, cj: one.cartridge, sha256: one.sha256, greetings: greetings, limit: limit)
-        policy.greeted(entryPoint)
+    while true {
+        let waiting = held.lock.withLock { held.picture.toGreet.filter { !held.replaced.contains($0.versionDir) } }
+        if waiting.isEmpty { break }
+        greeter.greet(waiting)
+        if held.ended.wait(timeout: deadline) == .timedOut { break }
     }
-    let alone = toGreet.filter { policy.greetsAlone($0.cartridge.resolveEntryPoint($0.versionDir)) }
-    alone.forEach(greet)
-    let others = toGreet.filter { one in !alone.contains { $0.place == one.place } }
-    let greetOne = UncheckedGreeting { greet(others[$0]) }
-    each(others.count) { greetOne.work($0) }
-    return refuseTwins(roster.all)
+    return held.lock.withLock { held.picture.cartridges }
 }
 
-/// A piece of work that touches only what guards itself (`Places`, `Greetings`,
-/// a `Sendable` policy).
-private struct UncheckedGreeting: @unchecked Sendable { let work: (Int) -> Void }
+/// The picture `discoverCartridges` waits for.
+private final class Held: @unchecked Sendable {
+    let lock = NSLock()
+    let ended = DispatchSemaphore(value: 0)
+    var picture: Picture
+    /// Where another install landed meanwhile.
+    var replaced: Set<String> = []
 
-/// What is decided of a cartridge before it is started.
-private enum Decided {
-    case stands(DiscoveredCartridge)
-    case greetFirst(CartridgeJson, sha256: String)
-}
-
-/// Where a cartridge stands, by what is on disk, what `policy` says and who has
-/// greeted, decided by the proved model (`CapDAG.Registry.Standing.standingOf`).
-/// `original` is the folder of the installed cartridge this one is a copy of.
-private func decide(
-    _ found: Scanned, hashed: Result<String, Error>, original: String?, policy: DiscoveryPolicy, greetings: Greetings
-) -> Decided {
-    let asked = FoundCartridge(
-        versionDir: found.versionDir, id: found.id, channel: found.channel, registryURL: found.registryURL,
-        version: found.version, sha256: (try? hashed.get()) ?? "", arrivedUnixSeconds: arrived(found.versionDir))
-
-    // Everything asked is asked here, and the model says what decides.
-    let copy = policy.copyOfOwn(asked) ?? original.map {
-        "\(asked.id) \(asked.version) is installed in \($0), and there is a copy of it in \(asked.versionDir). Remove the copy."
-    }
-    var sound: OnDisk?
-    var fault: CartridgeAttachmentError?
-    switch (found.onDisk, hashed) {
-    case (.failure(let refused), _): fault = refused.error
-    case (.success, .failure(let why)):
-        fault = .now(kind: .entryPointMissing, message: "Cartridge directory not hashable at '\(asked.versionDir)': \(why)")
-    case (.success(let onDisk), .success): sound = onDisk
-    }
-    let entryPoint = sound?.cartridge.resolveEntryPoint(asked.versionDir)
-    let quarantined = entryPoint.flatMap { policy.quarantined(asked, entryPoint: $0) }
-    let disabled = policy.disabled(asked)
-    let listing = policy.listing(asked)
-    let known = sound.flatMap { onDisk in
-        onDisk.recorded?.capGroups ?? entryPoint.flatMap { greetings.of(asked.sha256, entryPoint: $0, interpreter: onDisk.cartridge.interpreter) }
-    }
-    let voucher: StandingModel.Voucher
-    switch listing {
-    case .listed: voucher = .registry(held: .listed)
-    case .notListed: voucher = .registry(held: .notListed)
-    case .noAnswer: voucher = .registry(held: nil)
-    }
-    let decision = StandingModel.of(StandingModel.Facts(
-        copy: copy != nil, faulty: fault != nil, quarantined: quarantined != nil, disabled: disabled != nil,
-        voucher: voucher, greeting: known == nil ? .notYet : .greeted))
-
-    /// The words of what the model refuses for, which it was told of.
-    func said(_ words: String?) -> String {
-        guard let words else { preconditionFailure("BUG: the model refuses \(asked.versionDir) for what it was not told") }
-        return words
-    }
-    let error: CartridgeAttachmentError
-    switch decision {
-    case .greet:
-        return .greetFirst(sound!.cartridge, sha256: asked.sha256)
-    case .stands(.attached):
-        return .stands(.directory(
-            entryPoint: entryPoint!, interpreter: sound!.cartridge.interpreter, versionDir: asked.versionDir, id: asked.id, channel: asked.channel,
-            registryURL: asked.registryURL, version: asked.version, capGroups: known!, sha256: asked.sha256,
-            bundled: sound!.recorded != nil))
-    case .stands(.heldBack):
-        guard case .noAnswer(let why) = listing else { preconditionFailure("BUG: held back though its registry has answered") }
-        error = .now(kind: .registryUnverified, message: why)
-    case .stands(.refused(let reason)):
-        switch reason {
-        case .copy: error = .now(kind: .duplicate, message: said(copy))
-        case .faulty:
-            guard let fault else { preconditionFailure("BUG: refused for a fault it does not have") }
-            error = fault
-        case .quarantined: error = .now(kind: .quarantined, message: said(quarantined))
-        case .disabled: error = .now(kind: .disabled, message: said(disabled))
-        case .notListed:
-            guard case .notListed(let why) = listing else { preconditionFailure("BUG: refused as not listed, which it is") }
-            error = .now(kind: .notListed, message: why)
-        case .noGreeting: preconditionFailure("BUG: one not started yet has not failed to greet")
-        }
-    }
-    return .stands(.incompatible(
-        versionDir: asked.versionDir, id: asked.id, channel: asked.channel, registryURL: asked.registryURL,
-        version: asked.version, sha256: asked.sha256,
-        declaredCaps: known.map(capURNs) ?? greetings.declared(asked.sha256), error: error))
+    init(_ picture: Picture) { self.picture = picture }
 }
 
 /// Whether `versionDir` is under the folder a cartridge `id` is installed in,
@@ -799,47 +1031,6 @@ func twins(_ cartridges: [String], place: (Int) -> String) -> [(at: Int, message
         let places = found.filter { cartridges[$0] == cartridges[at] }.map(place)
         return (at, "cartridge \(cartridges[at]) is on this host \(places.count) times (\(places.joined(separator: ", "))): "
             + "a call is addressed to a cartridge by its identity, so none of them is attached; remove all but one")
-    }
-}
-
-/// Refuse the twins among what a discovery attaches.
-private func refuseTwins(_ roster: [DiscoveredCartridge]) -> [DiscoveredCartridge] {
-    var roster = roster
-    let attached = roster.indices.compactMap { at -> (at: Int, address: CartridgeAddress)? in
-        guard case .directory(_, _, _, let id, let channel, let registryURL, let version, _, let sha256, _) = roster[at] else { return nil }
-        return (at, CartridgeAddress(registryURL: registryURL, channel: channel, id: id, version: version, sha256: sha256))
-    }
-    for twin in twins(attached.map(\.address.description), place: { roster[attached[$0].at].versionDir }) {
-        let (at, address) = attached[twin.at]
-        guard case .directory(_, _, let versionDir, _, _, _, _, let capGroups, _, _) = roster[at] else {
-            preconditionFailure("BUG: only an attached cartridge is a twin")
-        }
-        roster[at] = .incompatible(
-            versionDir: versionDir, id: address.id, channel: address.channel, registryURL: address.registryURL,
-            version: address.version, sha256: address.sha256, declaredCaps: capURNs(capGroups),
-            error: .now(kind: .duplicate, message: twin.message))
-    }
-    return roster
-}
-
-/// Start the cartridge in `versionDir` for what it can do, and classify it by
-/// whether it says so. What it said is remembered.
-@available(macOS 10.15.4, iOS 13.4, *)
-private func greetCartridge(
-    versionDir: String, cj: CartridgeJson, sha256: String, greetings: Greetings, limit: TimeInterval
-) -> DiscoveredCartridge {
-    let entryPoint = cj.resolveEntryPoint(versionDir)
-    do {
-        let capGroups = try probeCartridgeCapGroups(path: entryPoint, interpreter: cj.interpreter, limit: limit)
-        greetings.remember(sha256, entryPoint: entryPoint, interpreter: cj.interpreter, capGroups: capGroups)
-        return .directory(
-            entryPoint: entryPoint, interpreter: cj.interpreter, versionDir: versionDir, id: cj.name, channel: cj.channel, registryURL: cj.registryURL,
-            version: cj.version, capGroups: capGroups, sha256: sha256, bundled: false)
-    } catch {
-        return .incompatible(
-            versionDir: versionDir, id: cj.name, channel: cj.channel, registryURL: cj.registryURL, version: cj.version,
-            sha256: sha256, declaredCaps: [],
-            error: .now(kind: .handshakeFailed, message: "HELLO handshake / cap discovery probe failed: \(error)"))
     }
 }
 
@@ -938,10 +1129,11 @@ private func scanChannelRoot(
         }
         let folderName = (nameDir as NSString).lastPathComponent
         let folderVersion = (versionDir as NSString).lastPathComponent
+        let install = InstallMark(versionDir)
         func faulty(registryURL: String?, _ kind: CartridgeAttachmentErrorKind, _ message: String) -> Scanned {
             Scanned(
                 versionDir: versionDir, id: folderName, channel: identity.channel, registryURL: registryURL,
-                version: folderVersion, onDisk: .failure(CartridgeRefused(error: .now(kind: kind, message: message))))
+                version: folderVersion, install: install, onDisk: .failure(CartridgeRefused(error: .now(kind: kind, message: message))))
         }
 
         // A folder with no charter that opens makes every cartridge in it
@@ -993,7 +1185,7 @@ private func scanChannelRoot(
         }
         scanned.append(Scanned(
             versionDir: versionDir, id: cj.name, channel: cj.channel, registryURL: cj.registryURL, version: cj.version,
-            onDisk: onDisk))
+            install: install, onDisk: onDisk))
     }
 }
 
@@ -1013,9 +1205,13 @@ public struct RegisteredDirSpec: Sendable {
     /// It is a bundled cartridge, whose directory is held to its hash each time
     /// it is started.
     public let bundled: Bool
+    /// Its folder is gone or holds other bytes, and the new ones have not greeted
+    /// yet: it is called while its process runs, and never started.
+    public let replaced: Bool
 
     public init(
-        entryPoint: String, interpreter: String? = nil, versionDir: String, address: CartridgeAddress, capGroups: [CapGroup], bundled: Bool
+        entryPoint: String, interpreter: String? = nil, versionDir: String, address: CartridgeAddress, capGroups: [CapGroup], bundled: Bool,
+        replaced: Bool = false
     ) {
         self.entryPoint = entryPoint
         self.interpreter = interpreter
@@ -1023,6 +1219,7 @@ public struct RegisteredDirSpec: Sendable {
         self.address = address
         self.capGroups = capGroups
         self.bundled = bundled
+        self.replaced = replaced
     }
 }
 
@@ -1042,17 +1239,17 @@ public struct Roster: Sendable {
         self.refused = refused
     }
 
-    /// The roster of what a discovery found.
-    public static func of(_ discovered: [DiscoveredCartridge]) -> Roster {
+    /// The roster of what a discovery found. `replaced`: those of them whose bytes
+    /// are no longer where they were.
+    public static func of(_ discovered: [DiscoveredCartridge], replaced: Set<CartridgeAddress> = []) -> Roster {
         var attached: [RegisteredDirSpec] = []
         var refused: [InstalledCartridgeRecord] = []
         for cartridge in discovered {
             switch cartridge {
-            case .directory(let entryPoint, let interpreter, let versionDir, let id, let channel, let registryURL, let version, let capGroups, let sha256, let bundled):
+            case .directory(let entryPoint, let interpreter, let versionDir, _, _, _, _, let capGroups, _, let bundled):
                 attached.append(RegisteredDirSpec(
-                    entryPoint: entryPoint, interpreter: interpreter, versionDir: versionDir,
-                    address: CartridgeAddress(registryURL: registryURL, channel: channel, id: id, version: version, sha256: sha256),
-                    capGroups: capGroups, bundled: bundled))
+                    entryPoint: entryPoint, interpreter: interpreter, versionDir: versionDir, address: cartridge.address,
+                    capGroups: capGroups, bundled: bundled, replaced: replaced.contains(cartridge.address)))
             case .incompatible(_, let id, let channel, let registryURL, let version, let sha256, let declaredCaps, let error):
                 refused.append(InstalledCartridgeRecord(
                     registryURL: registryURL, id: id, channel: channel.asString, version: version, sha256: sha256,
