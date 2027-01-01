@@ -744,6 +744,8 @@ public enum HostedEvent {
     case call
     /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.ended.
     case ended
+    /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.keptCancelled.
+    case keptCancelled
     /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.started.
     case started(kept: LungoNat)
     /// Lean's CapDAG.Bifaci.Hosted.HostedEvent.startFailed.
@@ -764,7 +766,7 @@ extension HostedEvent: Equatable {}
 
 extension HostedEvent {
     /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.HostedEvent.
-    public static var lungoFingerprint: String { "031a2e008f46df00c4a94785534eafabe27aff7e22f9f6bd1f17cd722131005c" }
+    public static var lungoFingerprint: String { "30a60eaae2974e76e14c55711d00e00960b092204ee8b81e7890827c9b70957a" }
 
     /// Describes CapDAG.Bifaci.Hosted.HostedEvent for polymorphic functions.
     public static var lungoType: LungoType<HostedEvent> {
@@ -776,35 +778,38 @@ extension HostedEvent {
                     w.u32(0)
                 case .ended:
                     w.u32(1)
-                case .started(let kept):
+                case .keptCancelled:
                     w.u32(2)
+                case .started(let kept):
+                    w.u32(3)
                     try Lungo.nat.encode(&w, kept)
                 case .startFailed:
-                    w.u32(3)
-                case .died:
                     w.u32(4)
-                case .attach:
+                case .died:
                     w.u32(5)
-                case .refuse(let atOnce):
+                case .attach:
                     w.u32(6)
+                case .refuse(let atOnce):
+                    w.u32(7)
                     try Lungo.bool.encode(&w, atOnce)
                 case .retire:
-                    w.u32(7)
-                case .expired:
                     w.u32(8)
+                case .expired:
+                    w.u32(9)
                 }
             },
             decode: { r in
                 switch try r.u32() {
                 case 0: return .call
                 case 1: return .ended
-                case 2: return .started(kept: try Lungo.nat.decode(&r))
-                case 3: return .startFailed
-                case 4: return .died
-                case 5: return .attach
-                case 6: return .refuse(atOnce: try Lungo.bool.decode(&r))
-                case 7: return .retire
-                case 8: return .expired
+                case 2: return .keptCancelled
+                case 3: return .started(kept: try Lungo.nat.decode(&r))
+                case 4: return .startFailed
+                case 5: return .died
+                case 6: return .attach
+                case 7: return .refuse(atOnce: try Lungo.bool.decode(&r))
+                case 8: return .retire
+                case 9: return .expired
                 case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hosted.HostedEvent")
                 }
             })
@@ -826,7 +831,7 @@ extension HostedTurn: Equatable {}
 
 extension HostedTurn {
     /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.HostedTurn.
-    public static var lungoFingerprint: String { "26b3f2b181fb5440656e25fda490eea98f094a66a0921ed6fbf80937304e0b12" }
+    public static var lungoFingerprint: String { "b445321e33c63f262f4dcaf0d328e16797947c9c36ac1f196c54473848c9f185" }
 
     /// Describes CapDAG.Bifaci.Hosted.HostedTurn for polymorphic functions.
     public static var lungoType: LungoType<HostedTurn> {
@@ -2911,6 +2916,8 @@ public enum HostedAct {
     case refuseCall
     /// Lean's CapDAG.Bifaci.Hosted.HostedAct.deliverKept.
     case deliverKept
+    /// Lean's CapDAG.Bifaci.Hosted.HostedAct.endKept.
+    case endKept
     /// Lean's CapDAG.Bifaci.Hosted.HostedAct.refuseKept.
     case refuseKept
     /// Lean's CapDAG.Bifaci.Hosted.HostedAct.stopAndRefuseKept.
@@ -2925,7 +2932,7 @@ extension HostedAct: Equatable {}
 
 extension HostedAct {
     /// The layout fingerprint of Lean's CapDAG.Bifaci.Hosted.HostedAct.
-    public static var lungoFingerprint: String { "971f1cc8ca46e17a58cde8316c8945053bec22a37d9356bbc5e2db36777a09e1" }
+    public static var lungoFingerprint: String { "6541057506d52347d3ebb9f35f09ac201072a5ce877b67147119723e45d4227b" }
 
     /// Describes CapDAG.Bifaci.Hosted.HostedAct for polymorphic functions.
     public static var lungoType: LungoType<HostedAct> {
@@ -2945,14 +2952,16 @@ extension HostedAct {
                     w.u32(4)
                 case .deliverKept:
                     w.u32(5)
-                case .refuseKept:
+                case .endKept:
                     w.u32(6)
-                case .stopAndRefuseKept:
+                case .refuseKept:
                     w.u32(7)
-                case .stop:
+                case .stopAndRefuseKept:
                     w.u32(8)
-                case .drain:
+                case .stop:
                     w.u32(9)
+                case .drain:
+                    w.u32(10)
                 }
             },
             decode: { r in
@@ -2963,10 +2972,11 @@ extension HostedAct {
                 case 3: return .keep
                 case 4: return .refuseCall
                 case 5: return .deliverKept
-                case 6: return .refuseKept
-                case 7: return .stopAndRefuseKept
-                case 8: return .stop
-                case 9: return .drain
+                case 6: return .endKept
+                case 7: return .refuseKept
+                case 8: return .stopAndRefuseKept
+                case 9: return .stop
+                case 10: return .drain
                 case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Bifaci.Hosted.HostedAct")
                 }
             })
@@ -8043,7 +8053,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "c80286503cd8b3e15d40c4f32dcabffb0b4cf8d1651057ceb1efcfc857fc0441",
+      "fingerprint": "5f9e7f6891a5bf05b79e25ee5fa32b71f95ba7bfab83dbe073bdfab454a391c7",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
@@ -8054,6 +8064,37 @@ public let assuranceJSON = #"""
         "end": {
           "line": 49,
           "column": 74
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Hosted.cancel_ends_one_kept_call",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Hosted.Hosted.hostedOn"
+      ],
+      "specifications": [],
+      "statement": "∀ (h : CapDAG.Bifaci.Hosted.Hosted),\n  h.process = CapDAG.Bifaci.Hosted.HostedProcess.starting →\n    h.hostedOn CapDAG.Bifaci.Hosted.HostedEvent.keptCancelled =\n      { next := h, act := CapDAG.Bifaci.Hosted.HostedAct.endKept }",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "9d3282fd6d0a94d82ed3969f3c41a16b289449fb2cd75be29a9e96519493c6ab",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Hosted.lean",
+        "start": {
+          "line": 67,
+          "column": 1
+        },
+        "end": {
+          "line": 72,
+          "column": 29
         }
       }
     },
@@ -8075,7 +8116,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "bca851cc9112f21b5fcc4a5ae015777572651d82f4bd846bb510d68d8244c578",
+      "fingerprint": "07b0a28c54bb6f106a653a5197a3fd62aa3802c60a0bfb4bd306acbda9c252be",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
@@ -8107,7 +8148,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "11acb2c68fa62ce0df6d6d7554fe88470dc9370d583ce8f7e6bb4c406882981f",
+      "fingerprint": "ab78b8938e3477e953429d158b7640128db2d225d435eb8bc0d74970bf2fbc7f",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
@@ -8138,7 +8179,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "45ee800c70f5624a38014b9d23d47d5959269606fe97083ea4a6a989e9a61ecd",
+      "fingerprint": "e76b9fbb21d2738d51ee1cff0d7dd25a4494b9bc0dcc6b988ea66ecf2c40ca74",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
@@ -8170,16 +8211,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "70c2925ae6f74e341ce0096c20e812a88c838543bc6e752823bcb994dbb9896b",
+      "fingerprint": "723718417d35a55845196d66867d7f3b7a8e2b3ceb8d8c3abf280e0d5c31c34d",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
         "start": {
-          "line": 73,
+          "line": 80,
           "column": 1
         },
         "end": {
-          "line": 80,
+          "line": 87,
           "column": 43
         }
       }
@@ -8201,16 +8242,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "c123112a55b0af47f88e8b34d984415c05800f5e372e89e0dab99872a9cac7fa",
+      "fingerprint": "afbce9322e0d1587e96252ff10fbae5ee2daa753dfceeb2411e6ca6c9054cab0",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
         "start": {
-          "line": 90,
+          "line": 97,
           "column": 1
         },
         "end": {
-          "line": 95,
+          "line": 102,
           "column": 29
         }
       }
@@ -8233,7 +8274,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "52b79317950c20bc0f4fd8f8b38d0c4fe8775b20445af9072e2c4e1bb27d612a",
+      "fingerprint": "d23a30b20a0c117683123a91fa10c70d17a4ea4f2653d90b97bb9f233a63ff95",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
@@ -8265,7 +8306,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "c221cbcf316319ec880bcc1a6b1e84ae841ac14f1a78bd2ad26055dcac0030f5",
+      "fingerprint": "b41373ab249eab22a3a27e1ea83065b7ef617b47feafb947aa5d15eef4b89a29",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
@@ -8296,16 +8337,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "dd7c94c9138930614250ecb5a39f0fd9cb60d4d3433f494a63e01872d3127c52",
+      "fingerprint": "148164556eb0c7b4edcebc4879450e5ac212f3cc19dc38781c5e4b9b3c8c0ef9",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
         "start": {
-          "line": 67,
+          "line": 74,
           "column": 1
         },
         "end": {
-          "line": 71,
+          "line": 78,
           "column": 45
         }
       }
@@ -8329,16 +8370,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "3b787fe3e6f53f0077ce7123097468828b4986b30647c8886290e54804e4dcb3",
+      "fingerprint": "11a2ca5c2ee7cb161556793ba0d0b88a30d0fe0b29e15d138d0ff4c402a68f0f",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Hosted.lean",
         "start": {
-          "line": 82,
+          "line": 89,
           "column": 1
         },
         "end": {
-          "line": 88,
+          "line": 95,
           "column": 29
         }
       }
@@ -16122,6 +16163,7 @@ public let assuranceJSON = #"""
       },
       "claims": [
         "CapDAG.Bifaci.Hosted.attach_disturbs_nothing",
+        "CapDAG.Bifaci.Hosted.cancel_ends_one_kept_call",
         "CapDAG.Bifaci.Hosted.delivers_only_when_usable",
         "CapDAG.Bifaci.Hosted.kept_calls_are_answered",
         "CapDAG.Bifaci.Hosted.late_start_brings_nothing_back",
@@ -16139,11 +16181,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Hosted.lean",
         "start": {
-          "line": 112,
+          "line": 118,
           "column": 1
         },
         "end": {
-          "line": 148,
+          "line": 158,
           "column": 25
         }
       }
@@ -16169,11 +16211,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Hosted.lean",
         "start": {
-          "line": 101,
+          "line": 107,
           "column": 1
         },
         "end": {
-          "line": 102,
+          "line": 108,
           "column": 109
         }
       }
@@ -19376,7 +19418,7 @@ public let assuranceJSON = #"""
           "column": 1
         },
         "end": {
-          "line": 141,
+          "line": 142,
           "column": 79
         }
       }
