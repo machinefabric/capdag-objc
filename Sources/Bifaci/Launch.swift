@@ -43,28 +43,47 @@ public enum Launch {
     /// The program that runs `entry`, and the arguments that precede the
     /// entry's own.
     ///
-    /// A compiled entry runs itself. A script entry runs under the interpreter
-    /// its extension names.
-    public static func launcher(_ entry: String) -> (program: String, leading: [String]) {
-        let suffix = URL(fileURLWithPath: entry).pathExtension.lowercased()
-        guard let interpreter = interpreters[suffix] else {
-            return (entry, [])
-        }
-        return (interpreter, [entry])
+    /// A compiled entry runs itself. A script entry runs under `interpreter`
+    /// when one is given: the absolute path its install recorded
+    /// (`CartridgeJson.interpreter`), which is how a Python cartridge whose
+    /// runtime is in its project's venv runs from any shell and under any host.
+    /// With none, it runs under the interpreter its extension names, found on
+    /// PATH.
+    public static func launcher(_ entry: String, interpreter: String? = nil) -> (program: String, leading: [String]) {
+        guard let named = scriptInterpreter(entry) else { return (entry, []) }
+        return (interpreter ?? named, [entry])
     }
 
-    /// A `Process` set up to run a cartridge entry with `arguments`, telling
+    /// The interpreter a SCRIPT entry's extension names (`python3` for a
+    /// `.py`), or nil for an entry that is a program itself.
+    public static func scriptInterpreter(_ entry: String) -> String? {
+        interpreters[URL(fileURLWithPath: entry).pathExtension.lowercased()]
+    }
+
+    /// The absolute path of the interpreter a script entry runs under when its
+    /// install recorded none, as PATH resolves it. Nil for a compiled entry, and
+    /// for a script whose interpreter no PATH directory holds.
+    public static func pathInterpreter(_ entry: String) -> String? {
+        guard let named = scriptInterpreter(entry), let path = ProcessInfo.processInfo.environment["PATH"] else { return nil }
+        return path.split(separator: ":").map { (String($0) as NSString).appendingPathComponent(named) }.first {
+            var isFolder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: $0, isDirectory: &isFolder) && !isFolder.boolValue
+        }
+    }
+
+    /// A `Process` set up to run a cartridge entry with `arguments`, under the
+    /// interpreter its install recorded when it is a script, telling
     /// it the level this process's host log listens at: the level it sends
     /// its log at, as LOG frames (CartridgeLog.swift).
     ///
     /// One place, so every caller that starts a cartridge — reading a
     /// manifest, probing its caps, hosting it — starts it the same way. They
     /// did not: each set `executableURL` to the entry itself.
-    public static func process(_ entry: String, arguments: [String] = []) -> Process {
+    public static func process(_ entry: String, interpreter: String? = nil, arguments: [String] = []) -> Process {
         let process = Process()
         process.environment = cartridgeEnvironment()
-        let (program, leading) = launcher(entry)
-        if leading.isEmpty {
+        let (program, leading) = launcher(entry, interpreter: interpreter)
+        if program.hasPrefix("/") || leading.isEmpty {
             process.executableURL = URL(fileURLWithPath: program)
         } else {
             // A bare interpreter name is resolved against PATH, which
@@ -73,7 +92,7 @@ public enum Launch {
             process.arguments = [program] + leading + arguments
             return process
         }
-        process.arguments = arguments
+        process.arguments = leading + arguments
         return process
     }
 
@@ -131,7 +150,11 @@ public enum Launch {
     /// - told this process's id in `hostPidEnv`, which its runtime watches:
     ///   this system has no parent-death signal, and the watch is what ends a
     ///   cartridge whose host was killed.
-    public static func spawn(_ path: String) throws -> SpawnedCartridge {
+    ///
+    /// A script is started under `interpreter`, the one its install recorded;
+    /// with none, its first line says what runs it.
+    public static func spawn(_ path: String, interpreter: String? = nil) throws -> SpawnedCartridge {
+        let command = interpreter != nil && scriptInterpreter(path) != nil ? [interpreter!, path] : [path]
         let inputPipe = Pipe()   // host writes → cartridge reads (stdin)
         let outputPipe = Pipe()  // cartridge writes → host reads (stdout)
         let errorPipe = Pipe()   // cartridge writes → host reads (stderr)
@@ -139,7 +162,7 @@ public enum Launch {
         var pid: pid_t = 0
 
         // Build argv (null-terminated for posix_spawn)
-        let argv: [UnsafeMutablePointer<CChar>?] = [strdup(path), nil]
+        let argv: [UnsafeMutablePointer<CChar>?] = command.map { strdup($0) } + [nil]
         defer { argv.compactMap { $0 }.forEach { free($0) } }
 
         // File actions for pipe redirection
@@ -174,7 +197,7 @@ public enum Launch {
         let envp: [UnsafeMutablePointer<CChar>?] = cartridgeEnvironment().map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { envp.compactMap { $0 }.forEach { free($0) } }
 
-        let spawnResult = posix_spawn(&pid, path, &fileActions, &spawnAttr, argv, envp)
+        let spawnResult = posix_spawn(&pid, command[0], &fileActions, &spawnAttr, argv, envp)
         guard spawnResult == 0 else {
             throw SpawnError.spawnFailed(path: path, reason: String(cString: strerror(spawnResult)))
         }

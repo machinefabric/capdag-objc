@@ -743,7 +743,7 @@ final class ProtocolSwitchTests: XCTestCase {
             return ["urn": urn, "title": "test", "aliases": ["test"], "args": [] as [Any]]
         }
         let manifestBytes = try JSONSerialization.data(withJSONObject: [
-            "installed_cartridges": [[
+            "discovered": true, "installed_cartridges": [[
                 "registry_url": NSNull(),
                 "channel": "release",
                 "id": "test-cartridge",
@@ -775,23 +775,32 @@ final class ProtocolSwitchTests: XCTestCase {
     private func handleIdentityVerification(reader: FrameReader, writer: FrameWriter) throws {
         var nonce = Data()
         var reqId: MessageId? = nil
+        var xid: MessageId? = nil
         let streamId = "identity-verify"
         while true {
             guard let frame = try reader.read() else { return }
             switch frame.frameType {
             case .req:
                 reqId = frame.id
+                xid = frame.routingId
             case .streamStart, .streamEnd:
                 break
             case .chunk:
                 if let p = frame.payload { nonce.append(p) }
             case .end:
                 guard let id = reqId else { return }
-                try writer.write(Frame.streamStart(reqId: id, streamId: streamId, mediaUrn: "media:"))
-                let checksum = Frame.computeChecksum(nonce)
-                try writer.write(Frame.chunk(reqId: id, streamId: streamId, seq: 0, payload: nonce, chunkIndex: 0, checksum: checksum))
-                try writer.write(Frame.streamEnd(reqId: id, streamId: streamId, chunkCount: 1))
-                try writer.write(Frame.end(id: id))
+                // On the question's own flow and numbered, as a host sends it.
+                let seq = SeqAssigner()
+                for var frame in [
+                    Frame.streamStart(reqId: id, streamId: streamId, mediaUrn: "media:"),
+                    Frame.chunk(reqId: id, streamId: streamId, seq: 0, payload: nonce, chunkIndex: 0, checksum: Frame.computeChecksum(nonce)),
+                    Frame.streamEnd(reqId: id, streamId: streamId, chunkCount: 1),
+                    Frame.end(id: id),
+                ] {
+                    frame.routingId = xid
+                    seq.assign(&frame)
+                    try writer.write(frame)
+                }
                 return
             case .policy where reqId == nil:
                 // The switch's policy comes first (12.2 §Policy).
@@ -845,12 +854,16 @@ final class ProtocolSwitchTests: XCTestCase {
             try! self.sendNotify(writer: writer, capabilities: [], limits: Limits())
             try! self.handleIdentityVerification(reader: reader, writer: writer)
         }
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
         defer {
             switch_.shutdown()
             try? pair1.write.close()
             try? pair2.read.close()
         }
+
+        // The switch's question of the host was a request too, and has ended.
+        let asked = switch_.protocolStats().requests.totalRegistered
+        XCTAssertEqual(asked, 1)
 
         // Three requests, three terminal paths.
         let endKey = RequestKey(xid: .uint(1), rid: .newUUID())
@@ -884,7 +897,7 @@ final class ProtocolSwitchTests: XCTestCase {
             stats.requests.active.isEmpty,
             "terminal frames must release ALL state for every (xid,rid) (L7); still active: \(stats.requests.active.map { $0.rid })"
         )
-        XCTAssertEqual(stats.requests.totalRegistered, 3)
+        XCTAssertEqual(stats.requests.totalRegistered, asked + 3)
         let endCount = stats.requests.terminatedByKind["end"] ?? 0
         XCTAssertGreaterThanOrEqual(endCount, 1, "the END-terminated request must be counted; got \(stats.requests.terminatedByKind)")
         let terminatedTotal = stats.requests.terminatedByKind.values.reduce(0, +)
@@ -935,7 +948,7 @@ final class ProtocolSwitchTests: XCTestCase {
             try! self.sendNotify(writer: writer, capabilities: [], limits: low)
         }
 
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "mA", read: pairA1.read, write: pairA2.write),
             SocketPair(id: "mB", read: pairB1.read, write: pairB2.write),
         ], policy: HostPolicy(network: .full))
@@ -1013,7 +1026,7 @@ final class ProtocolSwitchTests: XCTestCase {
             }
         }
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
         XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
 
         // A LIVE engine-origin request whose consumer is GONE: the external
@@ -1082,8 +1095,7 @@ final class ProtocolSwitchTests: XCTestCase {
             routingGcRunsTotal: 2,
             routingGcEvictedTotal: 7
         )
-        let payload = RelayNotifyCapabilitiesPayload(installedCartridges: [])
-            .withHostProtocolStats(stats)
+        let payload = RelayNotifyCapabilitiesPayload(discovered: true, installedCartridges: [], hostProtocolStats: stats)
         let bytes = try JSONEncoder().encode(payload)
 
         let parsed = try RelaySwitch.parseRelayNotifyPayload(bytes)
@@ -1101,7 +1113,7 @@ final class ProtocolSwitchTests: XCTestCase {
 
         // A payload WITHOUT stats (initial capability advertisement) still
         // parses — the field is a per-republish refresh, not a requirement.
-        let bare = RelayNotifyCapabilitiesPayload(installedCartridges: [])
+        let bare = RelayNotifyCapabilitiesPayload(discovered: true, installedCartridges: [])
         let bareBytes = try JSONEncoder().encode(bare)
         let bareParsed = try RelaySwitch.parseRelayNotifyPayload(bareBytes)
         XCTAssertNil(bareParsed.hostProtocolStats)
@@ -1116,8 +1128,9 @@ final class ProtocolSwitchTests: XCTestCase {
         func payload(_ caps: [CapDefinition]) throws -> Data {
             let group = String(data: try JSONEncoder().encode(CapGroup(name: "default", caps: caps)), encoding: .utf8)!
             let json = """
-            {"installed_cartridges":[{"registry_url":null,"channel":"nightly","id":"cart","version":"1.0.0",\
-            "sha256":"\(String(repeating: "aa", count: 32))","cap_groups":[\(group)],"lifecycle":"operational"}]}
+            {"discovered":true,"installed_cartridges":[{"registry_url":null,"channel":"nightly","id":"cart","version":"1.0.0",\
+            "sha256":"\(String(repeating: "aa", count: 32))","cap_groups":[\(group)],\
+            "runtime_stats":{"running":false,"pools":{},"active_request_count":0,"peer_request_count":0,"memory_footprint_mb":0,"memory_rss_mb":0,"restart_count":0}}]}
             """
             return json.data(using: .utf8)!
         }
@@ -1377,7 +1390,7 @@ final class ProtocolSwitchTests: XCTestCase {
         }
         XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // Parent (engine-origin, has a waiting channel) + child peer call.
         let parentKey = RequestKey(xid: .uint(1), rid: .newUUID())
@@ -1463,7 +1476,7 @@ final class ProtocolSwitchTests: XCTestCase {
         }
         XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
         let parentKey = RequestKey(xid: .uint(1), rid: .newUUID())
         let childKey = RequestKey(xid: .uint(2), rid: .newUUID())
         let parentChannel = BlockingQueue<Frame>()
@@ -1533,7 +1546,7 @@ final class ProtocolSwitchTests: XCTestCase {
         }
         XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
         let key = RequestKey(xid: .uint(1), rid: .newUUID())
         try switch_.requests.register(key, RequestState(
             routing: RoutingEntry(sourceMasterIdx: nil, destinationMasterIdx: 0),
@@ -1578,7 +1591,7 @@ final class ProtocolSwitchTests: XCTestCase {
         }
         XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         let key = RequestKey(xid: .uint(5), rid: .newUUID())
         let channel = BlockingQueue<Frame>()

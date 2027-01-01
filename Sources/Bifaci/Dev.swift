@@ -50,6 +50,12 @@ public enum DevError: Error, CustomStringConvertible {
     case unpublishedMedia(lines: [String])
     /// Whether the dev cap's media are published could not be checked.
     case mediaUnchecked(capURN: String, reason: String)
+    /// The project has a venv, and the venv has no interpreter where a venv
+    /// keeps it.
+    case venvWithoutInterpreter(venv: String, interpreter: String)
+    /// A script entry, in a project with no venv, on a machine where no PATH
+    /// directory holds the interpreter its extension names.
+    case noInterpreter(entry: String, interpreter: String)
 
     public var description: String {
         switch self {
@@ -89,6 +95,13 @@ public enum DevError: Error, CustomStringConvertible {
             return lines.joined(separator: "\n")
         case .mediaUnchecked(let capURN, let reason):
             return "whether the media cap '\(capURN)' names are published could not be checked: \(reason)"
+        case .venvWithoutInterpreter(let venv, let interpreter):
+            return "the project's venv '\(venv)' has no interpreter at '\(interpreter)': make it again with "
+                + "`\(venvCreationCommand)`"
+        case .noInterpreter(let entry, let interpreter):
+            return "the cartridge entry '\(entry)' is run by \(interpreter), and the project has no venv "
+                + "(\(projectVenv)) and no PATH directory holds \(interpreter): make the venv with "
+                + "`\(venvCreationCommand)` and install capdag in it"
         }
     }
 }
@@ -264,10 +277,13 @@ public func projectEntry(_ projectDir: String) throws -> String {
 /// Every cartridge in every language prints the same wire shape, which is what
 /// lets capdag read a Go project's manifest from Swift without knowing or caring
 /// which language wrote it.
-public func readEntryManifest(_ entry: String) throws -> Manifest {
+///
+/// A script entry is run under `interpreter`, the one that has its runtime
+/// (`projectInterpreter` for a project, the recorded one for an install).
+public func readEntryManifest(_ entry: String, interpreter: String? = nil) throws -> Manifest {
     // Through the launcher: a scaffolded Python cartridge is a `.py`. See
     // `Launch`.
-    let process = Launch.process(entry, arguments: ["manifest"])
+    let process = Launch.process(entry, interpreter: interpreter, arguments: ["manifest"])
     let stdout = Pipe()
     let stderr = Pipe()
     process.standardOutput = stdout
@@ -293,6 +309,41 @@ public func readEntryManifest(_ entry: String) throws -> Manifest {
     } catch {
         throw DevError.manifestParse(entry: entry, reason: "\(error)")
     }
+}
+
+// MARK: - The interpreter that has a project's runtime
+
+/// The folder of a project's own venv: where `capdag dev new`'s next steps make
+/// it, and where `capdag dev install` looks for the interpreter that has the
+/// cartridge's runtime.
+public let projectVenv = ".venv"
+
+/// The command that makes a project's venv, as `capdag dev new` prints it.
+private let venvCreationCommand = "python3 -m venv \(projectVenv)"
+
+/// The interpreter a project's `entry` runs under, as an absolute path, when the
+/// entry is a script: the one in the project's venv (`projectVenv`) when it has
+/// one, else the one PATH holds. Nil for a compiled entry, which runs itself.
+///
+/// This is the interpreter that has the cartridge's runtime installed, so
+/// `capdag dev install` reads the manifest with it and records it
+/// (`CartridgeJson.interpreter`): every host then starts the cartridge under it,
+/// whatever shell or app starts it.
+public func projectInterpreter(projectDir: String, entry: String) throws -> String? {
+    guard let named = Launch.scriptInterpreter(entry) else { return nil }
+    let venv = URL(fileURLWithPath: projectDir).appendingPathComponent(projectVenv).path
+    guard FileManager.default.fileExists(atPath: venv) else {
+        guard let found = Launch.pathInterpreter(entry) else { throw DevError.noInterpreter(entry: entry, interpreter: named) }
+        return found
+    }
+    // Its links are not followed: a venv's interpreter is a link to the base
+    // interpreter, and it is the venv's path that makes it the venv's.
+    let interpreter = (venv as NSString).appendingPathComponent("bin/python")
+    var isFolder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: interpreter, isDirectory: &isFolder), !isFolder.boolValue else {
+        throw DevError.venvWithoutInterpreter(venv: venv, interpreter: interpreter)
+    }
+    return interpreter
 }
 
 // MARK: - dev install — stage a project under the `dev` slug
@@ -386,6 +437,7 @@ public func stageDevCartridge(
     // install — a compiled cartridge's entry lives under its build directory
     // (.build/release/<name>), and the two are the same relative path.
     let entryPath = try projectEntry(projectDir)
+    let interpreter = try projectInterpreter(projectDir: projectDir, entry: entryPath)
     let projectPrefix = (projectDir as NSString).standardizingPath
     guard entryPath.hasPrefix(projectPrefix) || entryPath.hasPrefix(projectDir) else {
         throw DevError.io("the discovered entry '\(entryPath)' is not inside '\(projectDir)'")
@@ -440,7 +492,8 @@ public func stageDevCartridge(
         entry: relativeEntry,
         installedAt: installTimestampNow(),
         installedFrom: .dev,
-        fabricManifestVersion: fabricManifestVersion)
+        fabricManifestVersion: fabricManifestVersion,
+        interpreter: interpreter)
     do {
         try cj.writeToDir(versionDir)
     } catch {
@@ -482,7 +535,7 @@ public func findDevCapByAlias(
             throw DevError.io(
                 "the dev install at '\(versionDir)' has an unreadable cartridge.json: \(error)")
         }
-        let manifest = try readEntryManifest(cj.resolveEntryPoint(versionDir))
+        let manifest = try readEntryManifest(cj.resolveEntryPoint(versionDir), interpreter: cj.interpreter)
         for group in manifest.capGroups {
             for cap in group.caps where cap.hasAlias(alias) {
                 return (cap, versionDir)

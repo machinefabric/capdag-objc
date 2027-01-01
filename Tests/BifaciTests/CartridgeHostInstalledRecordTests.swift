@@ -295,7 +295,6 @@ final class CartridgeHostInstalledRecordTests: XCTestCase {
         XCTAssertNil(rec.registryURL, "dev build → null registry_url")
         XCTAssertFalse(rec.sha256.isEmpty, "sha256 taken over manifest bytes")
         // Attached ⇒ HELLO + identity verification already succeeded ⇒ operational.
-        XCTAssertEqual(rec.lifecycle, .operational)
 
         // An unparseable manifest yields no record (honestly absent, not a
         // fabricated id) — the producer must surface the gap, not hide it.
@@ -366,12 +365,12 @@ final class CartridgeHostInstalledRecordTests: XCTestCase {
         XCTAssertEqual(records[0].runtimeStats?.protocolDropsTotal, 45)
     }
 
-    // TEST7089: A cartridge whose HELLO permanently failed stays IN the
+    // TEST7089: A cartridge that could not be greeted stays IN the
     // inventory advertisement carrying a handshake_failed attachment error
     // and no cap groups — failure is named, never silently absent; a
     // roster-retired cartridge disappears entirely. (The reference drives
     // hello_failed directly and merges daemon-provided static inventory
-    // records; on this host both flow through `syncDiscoveryOutcomes` —
+    // records; on this host both flow through `syncRoster` —
     // the macOS discovery authority.)
     func test7089_helloFailedStaysInInventoryWithError() throws {
         let staleDir = try makeManagedCartridgeAnchor(name: "stalecart", version: "1.0.0")
@@ -392,17 +391,10 @@ final class CartridgeHostInstalledRecordTests: XCTestCase {
         XCTAssertEqual(records.count, 1)
         XCTAssertNil(records[0].attachmentError)
 
-        // HELLO permanently fails (e.g. a pre-v3 binary rejected by the
+        // HELLO fails (e.g. a pre-v3 binary rejected by the
         // version check): the record STAYS, carrying the failure — the UI
         // must always be able to name why a cartridge is not serving.
-        host.syncDiscoveryOutcomes([
-            .failed(
-                path: stalePath,
-                cartridgeDir: staleDir.path,
-                kind: .handshakeFailed,
-                message: "HELLO handshake failed"
-            ),
-        ])
+        host.syncRoster(Roster(attached: [], refused: [try refusedRecord(staleDir.path, .handshakeFailed, "HELLO handshake failed")]))
         records = host.installedCartridgeRecordsForTest()
         XCTAssertEqual(
             records.count, 1,
@@ -422,34 +414,14 @@ final class CartridgeHostInstalledRecordTests: XCTestCase {
         // A discovery-rejected cartridge (registry verdict) rides the
         // advertisement too — the objc counterpart of the reference's
         // static inventory records.
-        host.syncDiscoveryOutcomes([
-            .failed(
-                path: stalePath,
-                cartridgeDir: staleDir.path,
-                kind: .handshakeFailed,
-                message: "HELLO handshake failed"
-            ),
-            .failed(
-                path: rejectedPath,
-                cartridgeDir: rejectedDir.path,
-                kind: .incompatible,
-                message: "version not listed in registry"
-            ),
-        ])
+        host.syncRoster(Roster(attached: [], refused: [try refusedRecord(staleDir.path, .handshakeFailed, "HELLO handshake failed"), try refusedRecord(rejectedDir.path, .incompatible, "version not listed in registry")]))
         records = host.installedCartridgeRecordsForTest()
         XCTAssertEqual(records.count, 2, "rejected cartridges merge into every advertisement")
         XCTAssertTrue(records.contains { $0.id == "rejectedcart" })
 
         // Roster retirement is NOT a failure: a removed cartridge disappears
         // from the inventory entirely (there is nothing to report).
-        host.syncDiscoveryOutcomes([
-            .failed(
-                path: rejectedPath,
-                cartridgeDir: rejectedDir.path,
-                kind: .incompatible,
-                message: "version not listed in registry"
-            ),
-        ])
+        host.syncRoster(Roster(attached: [], refused: [try refusedRecord(rejectedDir.path, .incompatible, "version not listed in registry")]))
         records = host.installedCartridgeRecordsForTest()
         XCTAssertEqual(records.count, 1, "retired installs vanish from the inventory")
         XCTAssertEqual(records[0].id, "rejectedcart")
@@ -469,14 +441,9 @@ final class CartridgeHostInstalledRecordTests: XCTestCase {
 
         for kind in [CartridgeAttachmentErrorKind.misplaced, .duplicate] {
             let host = CartridgeHost.withFullPolicy()
-            host.syncDiscoveryOutcomes([
-                .discovered(
-                    path: original.appendingPathComponent("pdfcart").path,
-                    cartridgeDir: original.path, capGroups: [], bundleSHA256: nil),
-                .failed(
-                    path: copy.appendingPathComponent("pdfcart").path,
-                    cartridgeDir: copy.path, kind: kind, message: "a copy of it"),
-            ])
+            host.syncRoster(Roster(
+                attached: [try registered(original.appendingPathComponent("pdfcart").path, original.path, [])],
+                refused: [try refusedRecord(copy.path, kind, "a copy of it")]))
             let records = host.installedCartridgeRecordsForTest()
             XCTAssertEqual(records.count, 2)
             XCTAssertEqual(records.filter { $0.attachmentError == nil }.count, 1, "the original is attached")

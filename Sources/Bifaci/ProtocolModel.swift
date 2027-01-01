@@ -574,3 +574,120 @@ enum InstalledVersionModel {
         }
     }
 }
+
+/// What a switch makes of what one host announces, by the model's
+/// `CapDAG.Bifaci.Announce`: which of its cartridges calls go to, whether the
+/// host answers, and which cartridge to ask next. A cartridge is named by its
+/// `CartridgeAddress` in its text.
+struct HostView {
+    private var view = decided { try CapDAGFormal.hostOpened() }
+
+    private mutating func take(_ step: CapDAGFormal.HostStep) -> String? {
+        view = step.view
+        return step.ask
+    }
+
+    /// The host announced: it attaches these, in its order, and no other. The
+    /// cartridge to ask now, if there is one.
+    mutating func announced(_ attached: [String]) -> String? {
+        take(decided { try CapDAGFormal.hostAnnounced(view, attached) })
+    }
+
+    /// The host announced something that cannot be read.
+    mutating func malformed() {
+        view = decided { try CapDAGFormal.hostMalformed(view) }
+    }
+
+    /// What came of the question put to `cartridge`; the one to ask now.
+    mutating func answered(_ cartridge: String, _ answered: Bool) -> String? {
+        take(decided { try CapDAGFormal.hostAnswered(view, cartridge, answered) })
+    }
+
+    /// Time passed without an answer; the one to ask now.
+    mutating func tick() -> String? {
+        take(decided { try CapDAGFormal.hostTick(view) })
+    }
+
+    /// Whether calls go to the host.
+    var isReady: Bool { decided { try CapDAGFormal.hostReady(view) } }
+
+    /// Whether every attached cartridge was asked and none answered.
+    var isSilent: Bool { decided { try CapDAGFormal.hostSilent(view) } }
+
+    /// The cartridges calls go to.
+    var routes: [String] { decided { try CapDAGFormal.hostRoutes(view) } }
+
+    /// Whether an answer of `cartridge` is still waited for.
+    func waitsFor(_ cartridge: String) -> Bool {
+        view.asked.contains { $0.cartridge == cartridge && $0.opened }
+    }
+
+    /// Whether an error with this code is a host's answer: its refusal of the
+    /// one cartridge asked.
+    static func proves(_ code: String) -> Bool { decided { try CapDAGFormal.provesHost(code) } }
+}
+
+/// Where an installed cartridge stands with its host, by the model's
+/// `CapDAG.Registry.Standing`.
+enum StandingModel {
+    typealias Facts = CapDAGFormal.CartridgeFacts
+    typealias Decision = CapDAGFormal.StandingDecision
+    typealias Voucher = CapDAGFormal.CartridgeVoucher
+    typealias Greeting = CapDAGFormal.CartridgeGreeting
+    typealias Listing = CapDAGFormal.RegistryListing
+
+    static func of(_ facts: CapDAGFormal.CartridgeFacts) -> CapDAGFormal.StandingDecision {
+        decided { try CapDAGFormal.standingOf(facts) }
+    }
+
+    /// What a registry's answer says of one version: whether it `lists` it, and
+    /// whether it was given `since` the cartridge was installed.
+    static func listing(lists: Bool, since: Bool) -> CapDAGFormal.RegistryAnswer {
+        decided { try CapDAGFormal.listingOf(lists, since) }
+    }
+
+    /// What is held of a registry's word after a check of it.
+    static func verdict(held: CapDAGFormal.RegistryListing?, _ answer: CapDAGFormal.RegistryAnswer) -> CapDAGFormal.RegistryListing? {
+        decided { try CapDAGFormal.verdictAfter(held, answer) }
+    }
+
+    /// The places of the artifacts that share their full identity with another.
+    static func twins(_ identities: [String]) -> [Int] {
+        decided { try CapDAGFormal.twinsOf(identities) }.map { Int(count($0)) }
+    }
+}
+
+/// One cartridge at its host — where it stands, its process and the calls it
+/// serves — by the model's `CapDAG.Bifaci.Hosted`.
+struct HostedCartridge {
+    private(set) var state: CapDAGFormal.Hosted
+
+    /// A cartridge the host has just taken up: attached, or refused.
+    init(attached: Bool) {
+        state = decided { try CapDAGFormal.hostedTaken(attached) }
+    }
+
+    /// One that came connected: attached, and its process runs.
+    static func connected() -> HostedCartridge {
+        var hosted = HostedCartridge(attached: true)
+        hosted.state = CapDAGFormal.Hosted(place: .attached, process: .running, serving: LungoNat(0))
+        return hosted
+    }
+
+    /// One event; what the host does.
+    mutating func on(_ event: CapDAGFormal.HostedEvent) -> CapDAGFormal.HostedAct {
+        let turn = decided { try CapDAGFormal.hostedOn(state, event) }
+        state = turn.next
+        return turn.act
+    }
+
+    /// Its process started and is ready, and `kept` calls waited for it.
+    mutating func started(kept: Int) -> CapDAGFormal.HostedAct { on(.started(kept: LungoNat(UInt64(kept)))) }
+
+    var isRunning: Bool { if case .running = state.process { return true } else { return false } }
+    var isStarting: Bool { if case .starting = state.process { return true } else { return false } }
+    var isAttached: Bool { if case .attached = state.place { return true } else { return false } }
+    var isRetired: Bool { if case .retired = state.place { return true } else { return false } }
+    /// The calls its running process serves.
+    var serving: UInt64 { count(state.serving) }
+}

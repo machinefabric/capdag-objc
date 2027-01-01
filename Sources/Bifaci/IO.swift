@@ -532,11 +532,23 @@ public func writeFrame(_ frame: Frame, toFD fd: Int32, limits: Limits, buffer: i
     buffer.removeAll(keepingCapacity: true)
 }
 
+/// `length` bytes of `handle`, or as many as there were before its end. A handle
+/// that was closed while it was read is an error of the read: the call that
+/// raises it as an exception would end the process, and with it every other
+/// cartridge of a host that closes the output of one it has stopped.
+private func readBytes(_ handle: FileHandle, _ length: Int) throws -> Data {
+    do {
+        return try handle.read(upToCount: length) ?? Data()
+    } catch {
+        throw FrameError.ioError("read failed: \(error.localizedDescription)")
+    }
+}
+
 /// Read a length-prefixed CBOR frame
 /// Returns nil on clean EOF
 public func readFrame(from handle: FileHandle, limits: Limits) throws -> Frame? {
     // Read 4-byte length prefix
-    let lengthData = handle.readData(ofLength: 4)
+    let lengthData = try readBytes(handle, 4)
 
     if lengthData.isEmpty {
         return nil  // Clean EOF
@@ -555,7 +567,7 @@ public func readFrame(from handle: FileHandle, limits: Limits) throws -> Frame? 
     }
 
     // Read payload
-    let payloadData = handle.readData(ofLength: length)
+    let payloadData = try readBytes(handle, length)
     guard payloadData.count == length else {
         throw FrameError.unexpectedEof
     }

@@ -116,7 +116,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
 
     private func expectIncompatible(_ out: [DiscoveredCartridge], _ kind: CartridgeAttachmentErrorKind, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(out.count, 1, "expected exactly one discovered entry", file: file, line: line)
-        guard case let .incompatible(_, _, _, _, _, error) = out.first else {
+        guard case let .incompatible(_, _, _, _, _, _, _, error) = out.first else {
             return XCTFail("expected Incompatible(\(kind)), got \(String(describing: out.first))", file: file, line: line)
         }
         XCTAssertEqual(error.kind, kind, "wrong attachment-error kind: \(error.message)", file: file, line: line)
@@ -139,13 +139,13 @@ final class CartridgeDiscoveryTests: XCTestCase {
             cartridgeRegistryVersion: CSBakedCartridgeRegistryVersion,
             bundle: .none("this directory is not a build's bundle")
         )
-        try installFixture(root: root, slug: "dev", channelFolder: "nightly", name: "devcart", version: "1.0.0", cartridgeJSON: devCartridgeJSON("nightly", 1), entry: "cart")
-        try installFixture(root: root, slug: rslug, channelFolder: "nightly", name: "regcart", version: "1.0.0", cartridgeJSON: registryCartridgeJSON(url, "nightly", 1), entry: "cart")
+        try installFixture(root: root, slug: "dev", channelFolder: "nightly", name: "cart", version: "1.0.0", cartridgeJSON: devCartridgeJSON("nightly", 1), entry: "cart")
+        try installFixture(root: root, slug: rslug, channelFolder: "nightly", name: "cart", version: "1.0.0", cartridgeJSON: registryCartridgeJSON(url, "nightly", 1), entry: "cart")
 
         let out = try discoverCartridges(root, identity: host)
         XCTAssertEqual(out.count, 2, "both slugs must be scanned, got: \(out)")
         for c in out {
-            guard case let .incompatible(_, _, _, _, _, error) = c else {
+            guard case let .incompatible(_, _, _, _, _, _, _, error) = c else {
                 return XCTFail("expected probe-stage Incompatible, got \(c)")
             }
             XCTAssertEqual(error.kind, .handshakeFailed, "both reached the probe (not registry-pin-rejected): \(error.message)")
@@ -193,7 +193,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         try installFixture(root: unchartered, slug: cartridgesSlug, channelFolder: "nightly", name: "cart", version: "1.0.0", cartridgeJSON: json, entry: "cart")
         let bare = try discoverCartridges(unchartered, identity: nightlyDevIdentity())
         expectIncompatible(bare, .misplaced)
-        if case let .incompatible(_, _, _, _, _, error) = bare.first {
+        if case let .incompatible(_, _, _, _, _, _, _, error) = bare.first {
             XCTAssertTrue(error.message.contains("no charter that reads"), error.message)
         }
 
@@ -239,7 +239,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
 
         let out = try discoverCartridges(root, identity: nightlyDevIdentity())
         expectIncompatible(out, .misplaced)
-        guard case let .incompatible(_, _, _, _, _, error) = out.first else {
+        guard case let .incompatible(_, _, _, _, _, _, _, error) = out.first else {
             return XCTFail("expected Incompatible, got \(String(describing: out.first))")
         }
         XCTAssertTrue(error.message.contains("bundled cartridge integrity"),
@@ -314,7 +314,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         ])
         let refused = try discoverCartridges(root, identity: bundledIdentity(other))
         expectIncompatible(refused, .misplaced)
-        guard case let .incompatible(_, _, _, _, _, error) = refused.first else {
+        guard case let .incompatible(_, _, _, _, _, _, _, error) = refused.first else {
             return XCTFail("expected Incompatible, got \(String(describing: refused.first))")
         }
         XCTAssertTrue(error.message.contains("bundled cartridge integrity"),
@@ -335,11 +335,12 @@ final class CartridgeDiscoveryTests: XCTestCase {
 
         let out = try discoverCartridges(root, identity: bundledIdentity(recorded(String(repeating: "f", count: 64), 1)))
         XCTAssertEqual(out.count, 1)
-        guard case let .directory(entryPoint, versionDir, _, _, _, _, capGroups, bundleSHA256) = out.first else {
+        guard case let .directory(entryPoint, _, versionDir, _, _, _, _, capGroups, sha256, bundled) = out.first else {
             return XCTFail("expected the bundled cartridge admitted from its manifest, got \(String(describing: out.first))")
         }
         XCTAssertEqual(capGroups, recordedCapGroups(), "the caps must be the recorded ones")
-        XCTAssertEqual(bundleSHA256, String(repeating: "f", count: 64))
+        XCTAssertEqual(sha256, String(repeating: "f", count: 64))
+        XCTAssertTrue(bundled)
         XCTAssertEqual(versionDir, dir)
         XCTAssertEqual(entryPoint, (dir as NSString).appendingPathComponent("cart"))
     }
@@ -358,7 +359,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
 
         let out = try discoverCartridges(root, identity: bundledIdentity(recorded(String(repeating: "a", count: 64), 2)))
         expectIncompatible(out, .fabricManifestVersionMismatch)
-        guard case let .incompatible(_, _, _, _, _, error) = out.first else {
+        guard case let .incompatible(_, _, _, _, _, _, _, error) = out.first else {
             return XCTFail("expected Incompatible, got \(String(describing: out.first))")
         }
         XCTAssertTrue(
@@ -389,7 +390,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         let out = try discoverCartridges(root, identity: nightlyDevIdentity())
         // 1.174.414 is the one shown, and it is stamped for another manifest,
         // so the cartridge is refused rather than 1.99.0 being probed.
-        guard out.count == 1, case let .incompatible(_, _, _, _, version, error) = out[0] else {
+        guard out.count == 1, case let .incompatible(_, _, _, _, version, _, _, error) = out[0] else {
             return XCTFail("expected the newest version, refused; got \(out)")
         }
         XCTAssertEqual(version, "1.174.414")
@@ -414,7 +415,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
                                    version: version, cartridgeJSON: json, entry: "cart")
             }
             let out = try discoverCartridges(root, identity: nightlyDevIdentity())
-            guard out.count == 1, case let .incompatible(_, _, _, _, version, error) = out[0] else {
+            guard out.count == 1, case let .incompatible(_, _, _, _, version, _, _, error) = out[0] else {
                 XCTFail("expected one cartridge that does not attach; got \(out)")
                 return nil
             }
@@ -498,12 +499,201 @@ final class CartridgeDiscoveryTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(began), limit * 3, "waited for together")
         XCTAssertEqual(found.count, 5)
         for cartridge in found {
-            guard case .incompatible(_, let id, _, _, _, let error) = cartridge else {
+            guard case .incompatible(_, let id, _, _, _, _, _, let error) = cartridge else {
                 return XCTFail("none of them runs: \(cartridge)")
             }
             XCTAssertEqual(error.kind, .handshakeFailed)
             let stopped = error.message.contains("did not greet its host within 2 s, so it was stopped")
             XCTAssertEqual(stopped, silent.contains(id), "\(id): \(error.message)")
         }
+    }
+
+    // MARK: - What a host's owner knows
+
+    /// A policy a test states, which notes who is greeted, and with how many
+    /// others at once.
+    private final class StatedPolicy: DiscoveryPolicy, @unchecked Sendable {
+        var copies: [String: String] = [:]
+        var quarantine: [String: String] = [:]
+        var disabledIds: [String: String] = [:]
+        var listings: [String: Listing] = [:]
+        var alone: Set<String> = []
+        private let lock = NSLock()
+        private var now = 0
+        private(set) var most = 0
+        private(set) var greetedIds: [String] = []
+
+        func copyOfOwn(_ cartridge: FoundCartridge) -> String? { copies[cartridge.id] }
+        func quarantined(_ cartridge: FoundCartridge, entryPoint: String) -> String? { quarantine[cartridge.id] }
+        func disabled(_ cartridge: FoundCartridge) -> String? { disabledIds[cartridge.id] }
+        func listing(_ cartridge: FoundCartridge) -> Listing { listings[cartridge.id] ?? .listed }
+        private func id(_ entryPoint: String) -> String {
+            (((entryPoint as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        }
+        func greetsAlone(_ entryPoint: String) -> Bool { alone.contains(id(entryPoint)) }
+        func greets(_ entryPoint: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            now += 1
+            most = max(most, now)
+            greetedIds.append(id(entryPoint))
+            if alone.contains(id(entryPoint)) { XCTAssertEqual(now, 1, "\(entryPoint) is greeted alone") }
+        }
+        func greeted(_ entryPoint: String) { lock.lock(); now -= 1; lock.unlock() }
+    }
+
+    /// Lay a dev cartridge `name` down whose entry does what `does` says, and
+    /// notes each start in a file beside the tree.
+    private func place(_ name: String, in root: String, _ does: String = "", folder: String? = nil) throws {
+        let json = devCartridgeJSON("nightly", 1).replacingOccurrences(of: "\"name\":\"cart\"", with: "\"name\":\"\(name)\"")
+        try installFixture(root: root, slug: "dev", channelFolder: "nightly", name: folder ?? name, version: "1.0.0", cartridgeJSON: json, entry: "cart")
+        let entry = "\(root)/dev/v\(CSBakedCartridgeRegistryVersion)/nightly/\(folder ?? name)/1.0.0/cart"
+        try "#!/bin/sh\necho \(name) >> '\(root)-starts'\n\(does)\n".write(toFile: entry, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entry)
+    }
+
+    private func starts(_ root: String) -> [String] {
+        ((try? String(contentsOfFile: "\(root)-starts", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init).sorted()
+    }
+
+    private var greeter: String {
+        let bundle = Bundle.allBundles.first { $0.bundlePath.hasSuffix(".xctest") }!
+        return "exec '\(bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("capdag-lifecycle-cartridge").path)'"
+    }
+
+    // TEST25229: a cartridge that is a copy of the app's own, quarantined, disabled, not listed, or held back for want of an answer is never started, and says its policy's words under its own kind, while one nobody refuses is greeted and attached with its caps and its hash
+    func test25229_whatIsRefusedBeforeAGreetingIsNeverStarted() throws {
+        let root = try makeTempRoot()
+        defer { for path in [root, "\(root)-starts"] { try? FileManager.default.removeItem(atPath: path) } }
+        for name in ["copied", "crashed", "disabled", "unlisted", "unanswered", "runs"] { try place(name, in: root, greeter) }
+        let policy = StatedPolicy()
+        policy.copies["copied"] = "the app brings it"
+        policy.quarantine["crashed"] = "it crashed its host"
+        policy.disabledIds["disabled"] = "its operator disabled it"
+        policy.listings["unlisted"] = .notListed("its registry does not list it")
+        policy.listings["unanswered"] = .noAnswer("its registry was not asked")
+
+        let roster = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity(), policy: policy))
+        XCTAssertEqual(starts(root), ["runs"])
+        let said = Dictionary(uniqueKeysWithValues: roster.refused.map { ($0.id, $0.attachmentError!) })
+        XCTAssertEqual(said.mapValues(\.kind), [
+            "copied": .duplicate, "crashed": .quarantined, "disabled": .disabled, "unlisted": .notListed, "unanswered": .registryUnverified,
+        ])
+        XCTAssertEqual(said["unanswered"]?.message, "its registry was not asked")
+        let runs = try XCTUnwrap(roster.attached.first)
+        XCTAssertEqual(roster.attached.count, 1)
+        XCTAssertFalse(runs.capGroups.flatMap(\.caps).isEmpty)
+        XCTAssertEqual(runs.address.sha256, try computeCartridgeDirectoryHash(atPath: runs.versionDir))
+    }
+
+    // TEST25230: a cartridge that has greeted is not started again by a later look, also once it is disabled, when its caps are still known; the same version with other bytes is, and so is one that failed to greet
+    func test25230_oneThatHasGreetedIsNotStartedAgain() throws {
+        let root = try makeTempRoot()
+        defer { for path in [root, "\(root)-starts"] { try? FileManager.default.removeItem(atPath: path) } }
+        try place("runs", in: root, greeter)
+        try place("breaks", in: root, "exit 3")
+        let greetings = Greetings()
+        let policy = StatedPolicy()
+        func look() throws -> Roster {
+            Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity(), policy: policy, greetings: greetings))
+        }
+        let first = try look()
+        let second = try look()
+        XCTAssertEqual(starts(root), ["breaks", "breaks", "runs"])
+        XCTAssertEqual(first.attached.map(\.address), second.attached.map(\.address))
+        XCTAssertEqual(second.refused.map(\.attachmentError?.kind), [.handshakeFailed])
+
+        policy.disabledIds["runs"] = "disabled"
+        let declared = try XCTUnwrap(try look().refused.first { $0.id == "runs" }).declaredCaps
+        XCTAssertEqual(declared, first.attached[0].capGroups.flatMap { $0.caps.map(\.urn) })
+        policy.disabledIds = [:]
+        try place("runs", in: root, "# other bytes\n" + greeter)
+        let third = try look()
+        XCTAssertNotEqual(third.attached.map(\.address.sha256), first.attached.map(\.address.sha256))
+        XCTAssertEqual(starts(root).filter { $0 == "runs" }.count, 2)
+    }
+
+    // TEST25231: eight cartridges are greeted together, and one that is to be greeted alone is started while no other is
+    func test25231_eightTogetherAndSomeAlone() throws {
+        let root = try makeTempRoot()
+        defer { for path in [root, "\(root)-starts"] { try? FileManager.default.removeItem(atPath: path) } }
+        for number in 0..<12 { try place("cart\(number)", in: root, "sleep 0.5") }
+        let policy = StatedPolicy()
+        policy.alone = ["cart3", "cart7"]
+        XCTAssertEqual(try discoverCartridges(root, identity: nightlyDevIdentity(), policy: policy).count, 12)
+        XCTAssertEqual(policy.most, 8)
+        XCTAssertEqual(policy.greetedIds.prefix(2).sorted(), ["cart3", "cart7"])
+        XCTAssertEqual(starts(root).count, 12)
+    }
+
+    // TEST25232: a copy of an installed cartridge in a folder of another name is a duplicate that names both folders, and the original is attached; the same folder name with no original is misplaced
+    func test25232_aCopyUnderAnotherNameIsSaidToBeOne() throws {
+        let root = try makeTempRoot()
+        defer { for path in [root, "\(root)-starts"] { try? FileManager.default.removeItem(atPath: path) } }
+        try place("runs", in: root, greeter)
+        try place("runs", in: root, greeter, folder: "runs-again")
+        let roster = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity()))
+        XCTAssertEqual(roster.attached.map { (($0.versionDir as NSString).deletingLastPathComponent as NSString).lastPathComponent }, ["runs"])
+        let copy = try XCTUnwrap(roster.refused.first?.attachmentError)
+        XCTAssertEqual(copy.kind, .duplicate)
+        for folder in ["/runs/1.0.0", "/runs-again/1.0.0"] { XCTAssertTrue(copy.message.contains(folder), copy.message) }
+
+        try FileManager.default.removeItem(atPath: "\(root)/dev/v\(CSBakedCartridgeRegistryVersion)/nightly/runs")
+        let alone = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity()))
+        XCTAssertEqual(alone.refused.map(\.attachmentError?.kind), [.misplaced])
+    }
+
+    // TEST25233: an answer of a registry says for good that it lists a version, and that it does not only when it was given after the cartridge was installed: an older one is no answer, and the cartridge is held back
+    func test25233_anOldAnswerDoesNotSayNotListed() {
+        func found(_ arrived: Int64?) -> FoundCartridge {
+            FoundCartridge(versionDir: "/c", id: "c", channel: .release, registryURL: "https://r.example", version: "1", sha256: "a", arrivedUnixSeconds: arrived)
+        }
+        func said(_ listed: Bool, given: Int64, arrived: Int64?) -> Listing {
+            Listing.of(listed: listed, givenAtUnixSeconds: given, for: found(arrived), notListed: "no", noAnswer: "not since")
+        }
+        XCTAssertEqual(said(true, given: 5, arrived: 10), .listed)
+        XCTAssertEqual(said(true, given: 15, arrived: 10), .listed)
+        XCTAssertEqual(said(false, given: 5, arrived: 10), .noAnswer("not since"))
+        XCTAssertEqual(said(false, given: 10, arrived: 10), .noAnswer("not since"))
+        XCTAssertEqual(said(false, given: 15, arrived: 10), .notListed("no"))
+    }
+
+    // TEST25249: a version folder with no record is looked past while another version is installed beside it, which goes on running, and alone it is refused and says that its record is missing
+    func test25249_aVersionWithNoRecord() throws {
+        let root = try makeTempRoot()
+        defer { for path in [root, "\(root)-starts"] { try? FileManager.default.removeItem(atPath: path) } }
+        try place("runs", in: root, greeter)
+        let name = "\(root)/dev/v\(CSBakedCartridgeRegistryVersion)/nightly/runs"
+        try FileManager.default.createDirectory(atPath: "\(name)/2.0.0", withIntermediateDirectories: true)
+        XCTAssertEqual(Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity())).attached.map(\.address.version), ["1.0.0"])
+        try FileManager.default.removeItem(atPath: "\(name)/1.0.0")
+        let alone = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity())).refused
+        XCTAssertEqual(alone.map(\.attachmentError?.kind), [.manifestInvalid])
+        XCTAssertEqual(alone.map(\.id), ["runs"])
+        XCTAssertTrue(alone.first?.attachmentError?.message.contains("\(name)/2.0.0 has no cartridge.json") == true)
+    }
+
+    // TEST25113: a cartridge whose entry lies outside its version folder, by its path or through a link, is refused and never started: its hash would not cover the program that runs
+    func test25113_anEntryOutsideItsFolderIsNeverStarted() throws {
+        let root = try makeTempRoot()
+        let outside = "\(root)-outside"
+        defer { for path in [root, outside, "\(root)-starts"] { try? FileManager.default.removeItem(atPath: path) } }
+        try "#!/bin/sh\necho outside >> '\(root)-starts'\n".write(toFile: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: outside)
+        func dir(_ name: String) -> String { "\(root)/dev/v\(CSBakedCartridgeRegistryVersion)/nightly/\(name)/1.0.0" }
+        for name in ["linked", "pathed"] { try place(name, in: root) }
+        try FileManager.default.removeItem(atPath: dir("linked") + "/cart")
+        try FileManager.default.createSymbolicLink(atPath: dir("linked") + "/cart", withDestinationPath: outside)
+        let record = dir("pathed") + "/cartridge.json"
+        let up = "../../../../../../\((outside as NSString).lastPathComponent)"
+        try String(contentsOfFile: record, encoding: .utf8)
+            .replacingOccurrences(of: "\"entry\":\"cart\"", with: "\"entry\":\"\(up)\"")
+            .write(toFile: record, atomically: true, encoding: .utf8)
+        let refused = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity())).refused
+        XCTAssertEqual(refused.map(\.attachmentError?.kind), [.manifestInvalid, .manifestInvalid])
+        for cartridge in refused {
+            XCTAssertTrue(cartridge.attachmentError?.message.contains("escapes version directory") == true, cartridge.attachmentError?.message ?? "")
+        }
+        XCTAssertEqual(starts(root), [])
     }
 }

@@ -49,7 +49,7 @@ final class CborRelaySwitchTests: XCTestCase {
             ]
         }
         let manifestBytes = try JSONSerialization.data(withJSONObject: [
-            "installed_cartridges": [[
+            "discovered": true, "installed_cartridges": [[
                 "registry_url": NSNull(),
                 "channel": "release",
                 "id": "test-cartridge",
@@ -87,12 +87,14 @@ final class CborRelaySwitchTests: XCTestCase {
     private func handleIdentityVerification(reader: FrameReader, writer: FrameWriter) throws {
         var nonce = Data()
         var reqId: MessageId? = nil
+        var xid: MessageId? = nil
         let streamId = "identity-verify"
         while true {
             guard let frame = try reader.read() else { return }
             switch frame.frameType {
             case .req:
                 reqId = frame.id
+                xid = frame.routingId
             case .streamStart:
                 break
             case .chunk:
@@ -102,11 +104,18 @@ final class CborRelaySwitchTests: XCTestCase {
             case .end:
                 guard let id = reqId else { return }
                 // Echo nonce back: STREAM_START + CHUNK(nonce) + STREAM_END + END
-                try writer.write(Frame.streamStart(reqId: id, streamId: streamId, mediaUrn: "media:"))
-                let checksum = Frame.computeChecksum(nonce)
-                try writer.write(Frame.chunk(reqId: id, streamId: streamId, seq: 0, payload: nonce, chunkIndex: 0, checksum: checksum))
-                try writer.write(Frame.streamEnd(reqId: id, streamId: streamId, chunkCount: 1))
-                try writer.write(Frame.end(id: id))
+                // On the question's own flow and numbered, as a host sends it.
+                let seq = SeqAssigner()
+                for var frame in [
+                    Frame.streamStart(reqId: id, streamId: streamId, mediaUrn: "media:"),
+                    Frame.chunk(reqId: id, streamId: streamId, seq: 0, payload: nonce, chunkIndex: 0, checksum: Frame.computeChecksum(nonce)),
+                    Frame.streamEnd(reqId: id, streamId: streamId, chunkCount: 1),
+                    Frame.end(id: id),
+                ] {
+                    frame.routingId = xid
+                    seq.assign(&frame)
+                    try writer.write(frame)
+                }
                 return
             case .policy where reqId == nil:
                 // The switch's policy comes first (12.2 §Policy).
@@ -153,7 +162,7 @@ final class CborRelaySwitchTests: XCTestCase {
         // Create RelaySwitch with properly connected sockets
         // engine reads from pair1 (where slave writes)
         // engine writes to pair2 (where slave reads)
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // Send REQ
         let req = Frame.req(
@@ -215,7 +224,7 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "server", read: server1.read, write: server2.write),
             SocketPair(id: "caller", read: caller1.read, write: caller2.write),
         ], policy: HostPolicy(network: .full))
@@ -302,7 +311,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let reqs = Received()
         let reqSeen = DispatchSemaphore(value: 0)
         let roster = try JSONSerialization.data(withJSONObject: [
-            "installed_cartridges": [cartridge("stamper-a", firstSha, all: 1), cartridge("stamper-b", secondSha, all: 8)]
+            "discovered": true, "installed_cartridges": [cartridge("stamper-a", firstSha, all: 1), cartridge("stamper-b", secondSha, all: 8)]
         ])
         DispatchQueue.global().async {
             var reader = FrameReader(handle: toMaster.read, limits: Limits())
@@ -318,7 +327,7 @@ final class CborRelaySwitchTests: XCTestCase {
         }
         XCTAssertEqual(notified.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "master", read: toEngine.read, write: toMaster.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "master", read: toEngine.read, write: toMaster.write)], policy: HostPolicy(network: .full))
         defer { switch_.shutdown() }
 
         try switch_.sendToMaster(Frame.req(id: MessageId.newUUID(), capUrn: served, payload: Data(), contentType: "application/cbor"))
@@ -343,178 +352,118 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(reqSeen.wait(timeout: .now()), .timedOut, "no second call reaches the master")
     }
 
-    // TEST7424: whether a host is ready, and which of its cartridges is checked
-    // next. The first attached one is, in attach order, past those the host
-    // refused (a twin of one identity among them); one that did not pass is not
-    // attached, and the next is checked. The host is ready with the first that
-    // passes, and with none left to check; it is not when it answered no check.
-    func test7424_aHostIsCheckedByItsAttachedCartridgesInTurn() throws {
-        func record(_ id: String, _ sha256: String, refused: CartridgeAttachmentErrorKind?) -> InstalledCartridgeRecord {
-            InstalledCartridgeRecord(
-                registryURL: nil,
-                id: id,
-                channel: "release",
-                version: "1.0.0",
-                sha256: sha256,
-                capGroups: [],
-                attachmentError: refused.map {
-                    CartridgeAttachmentError(kind: $0, message: "\(id) is refused", detectedAtUnixSeconds: 0)
-                },
-                runtimeStats: nil,
-                lifecycle: .operational
-            )
-        }
-        let twin = record("twin", String(repeating: "a", count: 64), refused: .duplicate)
-        let first = record("first", String(repeating: "b", count: 64), refused: nil)
-        let second = record("second", String(repeating: "c", count: 64), refused: nil)
-
-        let checkFirst = HostReadiness.check(try CartridgeAddress.of(first))
-        let checkSecond = HostReadiness.check(try CartridgeAddress.of(second))
-
-        var host = [twin, twin, first, second]
-        XCTAssertEqual(try hostReadiness(host, checked: []), checkFirst, "the first attached, past the refused twins")
-        XCTAssertEqual(try hostReadiness([second, first], checked: []), checkSecond, "attach order decides")
-        XCTAssertEqual(try hostReadiness(host, checked: [.passed]), .ready, "one that passes is enough")
-        XCTAssertEqual(try hostReadiness([twin, twin], checked: []), .ready, "nothing attached is not checked")
-
-        var failed = FailedChecks()
-        for outcome in [CheckOutcome.failed, .silent] {
-            failed.add(try CartridgeAddress.of(first), why: "it answered wrongly")
-            host = try failed.marked(host)
-            XCTAssertEqual(try hostReadiness(host, checked: [outcome]), checkSecond, "the next, whatever the first came to")
-        }
-        XCTAssertEqual(host[2].attachmentError?.message, "it answered wrongly")
-        XCTAssertEqual(host[0].attachmentError?.message, "twin is refused", "the host's own reason stands")
-        failed.add(try CartridgeAddress.of(second), why: "it answered wrongly too")
-        host = try failed.marked(host)
-        XCTAssertEqual(try hostReadiness(host, checked: [.silent, .failed]), .ready, "none is left")
-        XCTAssertEqual(try hostReadiness(host, checked: [.silent, .silent]), .unanswered)
-
-        XCTAssertNotNil(try failed.marked([first])[0].attachmentError, "it stays failed while its host lists it")
-        XCTAssertNil(try failed.marked([second])[0].attachmentError, "one that was removed and comes back is checked anew")
-    }
-
-    private static func ownCap(_ id: String) -> String {
-        "cap:in=\"media:void\";test-\(id);out=\"media:void\""
-    }
-
-    /// The cartridges a host was asked for, in order.
-    private final class Asked: @unchecked Sendable {
-        private let lock = NSLock()
-        private var ids: [String] = []
-        func add(_ id: String) { lock.lock(); ids.append(id); lock.unlock() }
-        var all: [String] { lock.lock(); defer { lock.unlock() }; return ids }
-    }
-
-    /// A connected host holding the cartridges `ids`, in this attach order,
-    /// each serving identity and a cap of its own name. It answers an identity
-    /// probe with an echo for the cartridges of `runs` and with the ERR of a
-    /// broken one for the others, and goes on listing every one as attached. It
-    /// says what it holds as it joins (`joinsWith`) or right after.
-    private func hostOf(_ ids: [String], runs: Set<String>, joinsWith: Bool) -> (SocketPair, Asked) {
-        let pair1 = FileHandle.socketPair()
-        let pair2 = FileHandle.socketPair()
-        let asked = Asked()
-        let rows = ids.enumerated().map { number, id in
-            let caps = [CSCapIdentity as String, Self.ownCap(id)]
-            return [
-                "registry_url": NSNull(), "channel": "release", "id": id, "version": "1.0.0",
-                "sha256": String(format: "%064x", number), "lifecycle": "operational",
-                "runtime_stats": [
-                    "running": true, "pools": Self.testPoolStatesJSON(capUrns: caps),
-                    "active_request_count": 0, "peer_request_count": 0,
-                    "memory_footprint_mb": 0, "memory_rss_mb": 0, "restart_count": 0,
-                ] as [String: Any],
-                "cap_groups": [["name": "test", "adapter_urns": [String](), "caps": caps.map {
-                    ["urn": $0, "title": "test", "aliases": ["test"], "args": [Any]()] as [String: Any]
-                }] as [String: Any]],
-            ] as [String: Any]
-        }
-        func holds(_ rows: [[String: Any]]) -> Data {
-            try! JSONSerialization.data(withJSONObject: ["installed_cartridges": rows])
-        }
-        let says = joinsWith ? [holds(rows)] : [holds([]), holds(rows)]
-        DispatchQueue.global().async {
-            let reader = FrameReader(handle: pair2.read)
-            let writer = FrameWriter(handle: pair1.write)
-            let seq = SeqAssigner()
-            for held in says {
-                try? writer.write(Frame.relayNotify(manifest: held, limits: Limits()))
-            }
-            var call: Frame?
-            var nonce = Data()
-            while let frame = try? reader.read() {
-                switch frame.frameType {
-                case .req:
-                    call = frame
-                    nonce = Data()
-                case .chunk:
-                    nonce.append(frame.payload ?? Data())
-                case .end:
-                    guard var asking = call, let target = try? takeTargetCartridge(&asking) else {
-                        return XCTFail("a probe names its cartridge")
-                    }
-                    asked.add(target.id)
-                    let answer: [Frame] = runs.contains(target.id)
-                        ? [
-                            Frame.streamStart(reqId: asking.id, streamId: "echo", mediaUrn: "media:"),
-                            Frame.chunk(reqId: asking.id, streamId: "echo", seq: 0, payload: nonce, chunkIndex: 0, checksum: Frame.computeChecksum(nonce)),
-                            Frame.streamEnd(reqId: asking.id, streamId: "echo", chunkCount: 1),
-                            Frame.end(id: asking.id),
-                        ]
-                        : [Frame.err(id: asking.id, code: "BROKEN", attributionClass: .environment, message: "\(target.id) is broken")]
-                    for var reply in answer {
-                        reply.routingId = asking.routingId
-                        seq.assign(&reply)
-                        try? writer.write(reply)
-                    }
-                default:
-                    break
-                }
-            }
-        }
-        return (SocketPair(id: "host", read: pair1.read, write: pair2.write), asked)
-    }
-
-    // TEST25061: a cartridge that does not pass the check made of a host as it
-    // joins does not keep the host's others from running: the next attached one
-    // is checked, and the first that passes makes the host ready. Each that did
-    // not is listed with its reason and never routed to.
-    func test25061_aHostIsReadyWithTheFirstOfItsCartridgesThatRuns() throws {
-        let (pair, asked) = hostOf(["one", "two", "three", "four"], runs: ["three", "four"], joinsWith: true)
-        let switch_ = try RelaySwitch(sockets: [], policy: HostPolicy(network: .full))
+    // TEST7424: an announcement is what is so: calls go to what the last one attaches, whatever the host announced before, and a refused cartridge's record stands as the host gave it
+    func test7424_theLastAnnouncementIsWhatIsSo() throws {
+        let host = PlayedHost(answers: ["first": .echo])
+        try host.announce([PlayedHost.attached("first"), PlayedHost.refused("second", .handshakeFailed, "second is broken")])
+        let switch_ = try RelaySwitch.joined(sockets: [host.socket], policy: HostPolicy(network: .full))
         defer { switch_.shutdown() }
-        _ = try switch_.addMaster(pair)
+        XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap("first")), 0)
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("second")))
+        let refusal = switch_.installedCartridges().first { $0.id == "second" }?.attachmentError
+        XCTAssertEqual(refusal, CartridgeAttachmentError(kind: .handshakeFailed, message: "second is broken", detectedAtUnixSeconds: 7))
 
-        XCTAssertEqual(switch_.getMasterHealth().first?.healthy, true)
-        XCTAssertEqual(asked.all, ["one", "two", "three"], "in attach order, until one passes")
-        let rows = Dictionary(uniqueKeysWithValues: switch_.installedCartridges().map { ($0.id, $0) })
-        for broken in ["one", "two"] {
-            XCTAssertTrue(rows[broken]?.attachmentError?.message.contains("\(broken) is broken") == true)
-            XCTAssertNil(try switch_.routableMaster(forCap: Self.ownCap(broken)))
-        }
-        for running in ["three", "four"] {
-            XCTAssertNil(rows[running]?.attachmentError)
-            XCTAssertEqual(try switch_.routableMaster(forCap: Self.ownCap(running)), 0)
+        try host.announce([PlayedHost.refused("first", .disabled, "first is disabled"), PlayedHost.attached("second")])
+        try eventually("the second is routed to") { try switch_.routableMaster(forCap: PlayedHost.cap("second")) == 0 }
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("first")))
+        XCTAssertEqual(host.asked, ["first"], "a host heard once on a connection is not asked again")
+    }
+
+    // TEST25061: a host whose first cartridge is refused when it is asked serves the others: the refusal is the host's answer, whichever of its words it is, and nothing is written down against the cartridge
+    func test25061_aRefusalOfACartridgeIsItsHostsAnswer() throws {
+        for code in ["CARTRIDGE_UNAVAILABLE", "CARTRIDGE_REFUSED", "CARTRIDGE_DIED", "CARTRIDGE_UNHEALTHY", "OOM_KILLED"] {
+            let host = PlayedHost(answers: ["one": .error(code), "two": .echo])
+            try host.announce([PlayedHost.attached("one"), PlayedHost.attached("two")])
+            let switch_ = try RelaySwitch.joined(sockets: [host.socket], policy: HostPolicy(network: .full))
+            defer { switch_.shutdown() }
+            XCTAssertEqual(host.asked, ["one"], code)
+            XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap("two")), 0, code)
+            XCTAssertTrue(switch_.installedCartridges().allSatisfy { $0.attachmentError == nil }, "the host attaches it, until it says otherwise")
         }
     }
 
-    // TEST25062: the same of a host whose cartridges come after it has joined,
-    // checked at run time.
-    func test25062_aRunningHostIsReadyWithTheFirstOfItsNewCartridgesThatRuns() throws {
-        let (pair, _) = hostOf(["one", "two"], runs: ["two"], joinsWith: false)
-        let switch_ = try RelaySwitch(sockets: [], policy: HostPolicy(network: .full))
+    // TEST25062: a cartridge attached after a host joined with nothing is asked and routed to, without a new connection, and what the host attaches next is routed to at once
+    func test25062_anAttachmentAfterAnEmptyStartIsAskedAndRouted() throws {
+        let host = PlayedHost(answers: ["one": .echo])
+        try host.announce([], discovered: false)
+        let switch_ = try RelaySwitch.joined(sockets: [host.socket], policy: HostPolicy(network: .full))
         defer { switch_.shutdown() }
-        _ = try switch_.addMaster(pair)
+        XCTAssertEqual(switch_.getMasterHealth().map(\.discovered), [false])
+        XCTAssertEqual(host.asked, [], "a host with nothing attached is asked nothing")
+        try host.announce([PlayedHost.attached("one")])
+        try eventually("the first is routed to") { try switch_.routableMaster(forCap: PlayedHost.cap("one")) == 0 }
+        XCTAssertEqual(switch_.getMasterHealth().map(\.discovered), [true])
+        try host.announce([PlayedHost.attached("one"), PlayedHost.attached("two")])
+        try eventually("the second is routed to") { try switch_.routableMaster(forCap: PlayedHost.cap("two")) == 0 }
+        XCTAssertEqual(host.asked, ["one"])
+    }
 
-        let deadline = Date().addingTimeInterval(15)
-        while try switch_.routableMaster(forCap: Self.ownCap("two")) == nil {
-            guard Date() < deadline else { return XCTFail("the host never became ready") }
-            Thread.sleep(forTimeInterval: 0.02)
+    // TEST25214: a first cartridge that hangs holds nothing up past the time to the next question: the next is asked as well, its echo makes the host ready, and every cartridge is routed to
+    func test25214_aHangingFirstCartridgeHoldsUpNoOther() throws {
+        let host = PlayedHost(answers: ["hangs": .silence, "runs": .echo])
+        try host.announce([PlayedHost.attached("hangs"), PlayedHost.attached("runs")])
+        let switch_ = try RelaySwitch(
+            sockets: [host.socket], policy: HostPolicy(network: .full), patience: HostPatience(next: 0.2, silence: 60))
+        defer { switch_.shutdown() }
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("runs")), "joining waits for no answer")
+        try switch_.waitUntilReady(within: 5)
+        XCTAssertEqual(host.asked, ["hangs", "runs"])
+        for id in ["hangs", "runs"] { XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap(id)), 0) }
+    }
+
+    // TEST25215: a host that answers only that its calls break the protocol, or that it has no such cartridge, is not ready and says every reason; asked again later it may still answer
+    func test25215_aHostThatAnswersOnlyErrorsIsNotReadyAndSaysWhy() throws {
+        let host = PlayedHost(answers: ["one": .error("PROTOCOL_VIOLATION"), "two": .error("CARTRIDGE_NOT_FOUND")])
+        try host.announce([PlayedHost.attached("one"), PlayedHost.attached("two")])
+        let switch_ = try RelaySwitch(
+            sockets: [host.socket], policy: HostPolicy(network: .full), patience: HostPatience(next: 0.3, silence: 60))
+        defer { switch_.shutdown() }
+        eventually("it is asked through both, and again") { host.asked.count >= 3 }
+        XCTAssertEqual(Array(host.asked.prefix(3)), ["one", "two", "one"])
+        let health = try XCTUnwrap(switch_.getMasterHealth().first)
+        XCTAssertFalse(health.healthy)
+        for why in ["one says PROTOCOL_VIOLATION", "two says CARTRIDGE_NOT_FOUND"] {
+            XCTAssertTrue(health.lastError?.contains(why) == true, "\(String(describing: health.lastError))")
         }
-        let one = switch_.installedCartridges().first { $0.id == "one" }
-        XCTAssertTrue(one?.attachmentError?.message.contains("one is broken") == true)
-        XCTAssertNil(try switch_.routableMaster(forCap: Self.ownCap("one")))
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("one")))
+        XCTAssertTrue(switch_.installedCartridges().allSatisfy { $0.attachmentError == nil }, "nothing is booked against a cartridge")
+    }
+
+    // TEST25216: an echo that comes after the next cartridge was asked still makes the host ready, and a second round follows a first in which none answered in time
+    func test25216_aLateEchoCountsAndASecondRoundFollows() throws {
+        let late = PlayedHost(answers: [:])
+        try late.announce([PlayedHost.attached("one"), PlayedHost.attached("two")])
+        let first = try RelaySwitch(
+            sockets: [late.socket], policy: HostPolicy(network: .full), patience: HostPatience(next: 0.1, silence: 60))
+        defer { first.shutdown() }
+        eventually("both are asked") { late.asked == ["one", "two"] }
+        late.answer("one", .echo)
+        try first.waitUntilReady(within: 5)
+
+        let silent = PlayedHost(answers: [:])
+        try silent.announce([PlayedHost.attached("one")])
+        let second = try RelaySwitch(
+            sockets: [silent.socket], policy: HostPolicy(network: .full), patience: HostPatience(next: 0.2, silence: 0.1))
+        defer { second.shutdown() }
+        eventually("it is asked again") { silent.asked.count >= 2 }
+        XCTAssertTrue(second.getMasterHealth().first?.lastError?.contains("did not answer within") == true)
+    }
+
+    // TEST25217: an announcement that cannot be read makes its host not ready, with why, on the same connection, and the next that can be read makes it ready again without a question
+    func test25217_anUnreadableAnnouncementLastsUntilAReadableOne() throws {
+        let host = PlayedHost(answers: ["one": .echo])
+        try host.announce([PlayedHost.attached("one")])
+        let switch_ = try RelaySwitch.joined(sockets: [host.socket], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        try host.announce(raw: Data(#"{"installed_cartridges" : []}"#.utf8))
+        eventually("it is not ready") { switch_.getMasterHealth().first?.healthy == false }
+        XCTAssertTrue(switch_.getMasterHealth().first?.lastError?.contains("discovered") == true)
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("one")))
+        XCTAssertFalse(switch_.slotAcceptsAttach("host"), "its connection stands")
+        try host.announce([PlayedHost.attached("one")])
+        try switch_.waitUntilReady(within: 5)
+        XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap("one")), 0)
+        XCTAssertEqual(host.asked, ["one"])
     }
 
     // TEST427: Multi-master cap routing
@@ -575,7 +524,7 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(done1.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(done2.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "test-master-1", read: pair1_1.read, write: pair1_2.write),
             SocketPair(id: "test-master-2", read: pair2_1.read, write: pair2_2.write),
         ], policy: HostPolicy(network: .full))
@@ -632,7 +581,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-3", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-3", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // Send REQ for unknown cap
         let req = Frame.req(
@@ -685,7 +634,7 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(done1.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(done2.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "test-master-4", read: pair1_1.read, write: pair1_2.write),  // engine1 reads from pair1_1, writes to pair1_2
             SocketPair(id: "test-master-5", read: pair2_1.read, write: pair2_2.write),  // engine2 reads from pair2_1, writes to pair2_2
         ], policy: HostPolicy(network: .full))
@@ -750,7 +699,7 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(done1.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(done2.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "test-master-6", read: pair1_1.read, write: pair1_2.write),
             SocketPair(id: "test-master-7", read: pair2_1.read, write: pair2_2.write),
         ], policy: HostPolicy(network: .full))
@@ -818,7 +767,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-8", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-8", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         let reqId = MessageId.uint(1)
 
@@ -899,7 +848,7 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(done1.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(done2.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "test-master-9", read: pair1_1.read, write: pair1_2.write),
             SocketPair(id: "test-master-10", read: pair2_1.read, write: pair2_2.write),
         ], policy: HostPolicy(network: .full))
@@ -949,7 +898,7 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(done1.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(done2.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "test-master-11", read: pair1_1.read, write: pair1_2.write),
             SocketPair(id: "test-master-12", read: pair2_1.read, write: pair2_2.write),
         ], policy: HostPolicy(network: .full))
@@ -999,7 +948,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-13", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-13", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // Exact match should work
         let req1 = Frame.req(id: MessageId.uint(1), capUrn: registeredCap, payload: Data(), contentType: "text/plain")
@@ -1068,7 +1017,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-14", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-14", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // Request with the exact registered cap should route successfully
         let req = Frame.req(id: MessageId.uint(1), capUrn: CSCapIdentity, payload: Data(), contentType: "text/plain")
@@ -1103,7 +1052,7 @@ final class CborRelaySwitchTests: XCTestCase {
         }
         XCTAssertEqual(ready.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(ready.wait(timeout: .now() + 2), .success)
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "test-master-7431-a", read: pairsA.0.read, write: pairsA.1.write),
             SocketPair(id: "test-master-7431-b", read: pairsB.0.read, write: pairsB.1.write),
         ], policy: HostPolicy(network: .full))
@@ -1165,7 +1114,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-15", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-15", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // Request for the exact registered cap should succeed
         let req = Frame.req(id: MessageId.uint(1), capUrn: "cap:in=media:text;out=media:text", payload: Data(), contentType: "text/plain")
@@ -1197,7 +1146,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-16", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-16", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // Request for a cap that doesn't match should throw noHandler
         let req = Frame.req(id: MessageId.uint(1), capUrn: "cap:in=media:text;out=media:text", payload: Data(), contentType: "text/plain")
@@ -1237,49 +1186,25 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
         // Should succeed - identity verification passes
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-17", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-17", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
         XCTAssertNotNil(switch_)
 
         // Cleanup
         switch_.shutdown()
     }
 
-    // TEST488: a host whose only cartridge fails its identity check joins with
-    // nothing attached: the cartridge is listed with why, and its cap is not
-    // routed.
-    func test488_relaySwitchIdentityVerificationFails() throws {
-        let pair1 = FileHandle.socketPair()
-        let pair2 = FileHandle.socketPair()
-
-        let done = DispatchSemaphore(value: 0)
-
-        // A host whose cartridge fails the check
-        DispatchQueue.global().async {
-            let reader = FrameReader(handle: pair2.read)
-            let writer = FrameWriter(handle: pair1.write)
-            let caps: [String] = [CSCapIdentity]
-            try! self.sendNotify(writer: writer, capabilities: caps, limits: Limits())
-            done.signal()
-
-            // Read identity request and return ERR
-            // The switch's policy comes first (12.2 §Policy).
-            guard let policy = try? reader.read(), policy.frameType == .policy else { return }
-            if let req = try? reader.read() {
-                if req.frameType == .req {
-                    try! writer.write(Frame.err(id: req.id, code: "IDENTITY_FAILED", attributionClass: .internal, message: "Rejected"))
-                }
-            }
-        }
-
-        XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
-
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-18", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+    // TEST488: a host that refuses its only cartridge when it is asked is ready, for the refusal is its answer, and once it announces the refusal the cartridge is listed with the host's reason and not routed to
+    func test488_aHostThatRefusesItsOnlyCartridgeIsReady() throws {
+        let host = PlayedHost(answers: ["one": .error("CARTRIDGE_UNAVAILABLE")])
+        try host.announce([PlayedHost.attached("one")])
+        let switch_ = try RelaySwitch.joined(sockets: [host.socket], policy: HostPolicy(network: .full))
         defer { switch_.shutdown() }
+        try host.announce([PlayedHost.refused("one", .identityRejected, "one echoed something else")])
+        eventually("the refusal is listed") {
+            switch_.installedCartridges().first?.attachmentError?.message == "one echoed something else"
+        }
         XCTAssertEqual(switch_.getMasterHealth().first?.healthy, true)
-        let rows = switch_.installedCartridges()
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertTrue(rows.first?.attachmentError?.message.contains("Rejected") == true)
-        XCTAssertNil(try switch_.routableMaster(forCap: CSCapIdentity))
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("one")))
     }
 
     // TEST132: add_master dynamically connects new host to running switch
@@ -1314,7 +1239,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
-        _ = try switch_.addMaster(SocketPair(id: "test-master-19", read: pair1.read, write: pair2.write))
+        _ = try switch_.addReadyMaster(SocketPair(id: "test-master-19", read: pair1.read, write: pair2.write))
 
         // Should now have the cap
         let capList = try JSONSerialization.jsonObject(with: switch_.capabilities()) as! [String]
@@ -1357,7 +1282,7 @@ final class CborRelaySwitchTests: XCTestCase {
             _ = try? reader.read()
         }
         XCTAssertEqual(done1.wait(timeout: .now() + 2), .success)
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "xpc-service", read: pair1a.read, write: pair2a.write)
         ], policy: HostPolicy(network: .full))
 
@@ -1381,7 +1306,7 @@ final class CborRelaySwitchTests: XCTestCase {
             _ = try? reader.read()
         }
         XCTAssertEqual(done2.wait(timeout: .now() + 2), .success)
-        let newIdx = try switch_.addMaster(SocketPair(
+        let newIdx = try switch_.addReadyMaster(SocketPair(
             id: "xpc-service",
             read: pair1b.read,
             write: pair2b.write
@@ -1406,7 +1331,7 @@ final class CborRelaySwitchTests: XCTestCase {
             _ = try? reader.read()
         }
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "xpc-service", read: pair1.read, write: pair2.write)
         ], policy: HostPolicy(network: .full))
 
@@ -1448,7 +1373,7 @@ final class CborRelaySwitchTests: XCTestCase {
             let writer = FrameWriter(handle: pair1.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
             done.signal()
-            try! self.handleIdentityVerification(reader: reader, writer: writer)
+            _ = reader // it never answers: its host is attached, and not ready
             _ = release.wait(timeout: .now() + 10)
             try? pair1.write.close()
             try? pair2.read.close()
@@ -1458,13 +1383,13 @@ final class CborRelaySwitchTests: XCTestCase {
             SocketPair(id: "xpc-service", read: pair1.read, write: pair2.write)
         ], policy: HostPolicy(network: .full))
         XCTAssertFalse(switch_.slotAcceptsAttach("xpc-service"),
-            "a healthy attached slot must not accept a second attach")
+            "an attached slot must not accept a second attach")
         XCTAssertTrue(switch_.slotAcceptsAttach("never-seen"),
             "an id with no slot is always attachable")
 
         // Unhealthy but attached (the identity-probe-pending state):
         // the health flag alone must not open the slot.
-        switch_.setMasterHealthyForTest(0, false)
+        XCTAssertEqual(switch_.getMasterHealth().first?.healthy, false)
         XCTAssertFalse(switch_.slotAcceptsAttach("xpc-service"),
             "an unhealthy slot whose socket is still open is still attached")
         let dummy1 = FileHandle.socketPair()
@@ -1479,7 +1404,6 @@ final class CborRelaySwitchTests: XCTestCase {
             XCTAssertTrue(msg.contains("attached but unhealthy"),
                 "the refusal names the real state: \(msg)")
         }
-        switch_.setMasterHealthyForTest(0, true)
 
         // The slave drops its socket: the reader exits, the slot
         // detaches — without the pump having to run.
@@ -1504,7 +1428,7 @@ final class CborRelaySwitchTests: XCTestCase {
             _ = try? reader.read()
         }
         XCTAssertEqual(done2.wait(timeout: .now() + 2), .success)
-        let idx = try switch_.addMaster(SocketPair(
+        let idx = try switch_.addReadyMaster(SocketPair(
             id: "xpc-service", read: pair1b.read, write: pair2b.write
         ))
         XCTAssertEqual(idx, 0, "reattach must reuse slot 0")
@@ -1550,11 +1474,12 @@ final class CborRelaySwitchTests: XCTestCase {
     // TEST7199: Every RelayNotify carries all four limits as positive
     // integers: a master whose first RelayNotify says max_chunk 0 is not
     // taken (the switch fails naming max_chunk), and a later RelayNotify
-    // missing initial_credit ends the master naming it, leaving the limits
-    // the master last announced.
+    // missing initial_credit makes it not ready, naming it, with the limits
+    // it last announced and on the same connection, until the next
+    // RelayNotify that carries them all.
     func test7199_relayNotifyLimitsRequiredEveryTime() throws {
         func notifyWith(_ change: (inout [String: CBOR]) -> Void) throws -> Frame {
-            let manifest = try JSONSerialization.data(withJSONObject: ["installed_cartridges": [] as [Any]])
+            let manifest = try JSONSerialization.data(withJSONObject: ["discovered": true, "installed_cartridges": [] as [Any]])
             var frame = Frame.relayNotify(manifest: manifest, limits: Limits())
             var meta = frame.meta!
             change(&meta)
@@ -1576,6 +1501,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair1 = FileHandle.socketPair()
         let pair2 = FileHandle.socketPair()
         let brokenUpdate = try notifyWith { $0.removeValue(forKey: "initial_credit") }
+        let mend = DispatchSemaphore(value: 0)
         let sent = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             var reader = FrameReader(handle: pair2.read, limits: Limits())
@@ -1584,17 +1510,21 @@ final class CborRelaySwitchTests: XCTestCase {
             _ = try? reader.read()  // the switch's policy
             try? writer.write(brokenUpdate)
             sent.signal()
+            mend.wait()
+            try? self.sendNotifyEmpty(writer: writer, limits: Limits())
         }
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
         let announced = switch_.limits()
         XCTAssertEqual(sent.wait(timeout: .now() + 5), .success)
-        _ = try switch_.readFromMasters(timeout: 2)
+        eventually("a host whose RelayNotify lacks initial_credit is not ready") { !switch_.getMasterHealth()[0].healthy }
         let health = switch_.getMasterHealth()[0]
-        XCTAssertFalse(health.healthy, "a RelayNotify missing initial_credit ends the master")
         XCTAssertTrue((health.lastError ?? "").contains("initial_credit"), "\(String(describing: health.lastError))")
         let kept = switch_.limits()
         XCTAssertEqual(kept.maxFrame, announced.maxFrame, "the limits last announced are kept")
         XCTAssertEqual(kept.initialCredit, announced.initialCredit)
+        XCTAssertFalse(switch_.slotAcceptsAttach("m0"), "its connection stands")
+        mend.signal()
+        eventually("ready after the next that can be read") { switch_.getMasterHealth()[0].healthy }
         switch_.shutdown()
     }
 
@@ -1620,7 +1550,7 @@ final class CborRelaySwitchTests: XCTestCase {
             // The socket stays open until the switch shuts down.
             while (try? reader.read()) != nil {}
         }
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "m0", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
         let started = DispatchTime.now().uptimeNanoseconds
         sendGap.signal()
 
@@ -1647,7 +1577,7 @@ final class CborRelaySwitchTests: XCTestCase {
     /// and the master joins capless+healthy.
     private func sendNotifyEmpty(writer: FrameWriter, limits: Limits) throws {
         let manifestBytes = try JSONSerialization.data(withJSONObject: [
-            "installed_cartridges": [] as [Any]
+            "discovered": true, "installed_cartridges": [] as [Any]
         ])
         try writer.write(Frame.relayNotify(manifest: manifestBytes, limits: limits))
     }
@@ -1732,42 +1662,16 @@ final class CborRelaySwitchTests: XCTestCase {
         }
     }
 
-    // TEST0131: empty→non-empty cap transition requires a runtime identity
-    // probe; a cartridge that fails it (ERR) is not attached and says why, and
-    // its caps are NOT routable. Its host, which answers, is ready.
-    func test0131_runtimeIdentityProbeRequiredOnEmptyToNonemptyTransition() throws {
-        let pair1 = FileHandle.socketPair()  // engine_read, slave_write
-        let pair2 = FileHandle.socketPair()  // slave_read, engine_write
-
-        DispatchQueue.global().async {
-            self.slaveDeferredIdentity(
-                readHandle: pair2.read,
-                writeHandle: pair1.write,
-                caps: [CSCapIdentity, "cap:in=\"media:void\";test;out=\"media:void\""],
-                limits: Limits(),
-                succeed: false  // broken identity handler → not attached
-            )
-        }
-
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-0131", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
-
-        // Poll until the cartridge that failed the probe is not attached.
-        let deadline = Date().addingTimeInterval(15)
-        var failed: CartridgeAttachmentError?
-        while failed == nil && Date() < deadline {
-            failed = switch_.installedCartridges().first?.attachmentError
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        XCTAssertTrue(failed?.message.contains("[BROKEN]") == true, "it says why it is not attached: \(String(describing: failed))")
-
-        // Its caps must NOT be routable — checked via
-        // the dispatch path, never a string compare.
-        XCTAssertNil(
-            try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
-            "an unverified cartridge's caps must be excluded from routing"
-        )
-
-        switch_.shutdown()
+    // TEST0131: a cartridge attached after its host joined is not routed to before the host answers, and a host whose answer is none the switch takes stays not ready, with the error it gave
+    func test0131_aLaterAttachmentIsNotRoutedBeforeItsHostAnswers() throws {
+        let host = PlayedHost(answers: ["one": .error("BROKEN")])
+        try host.announce([])
+        let switch_ = try RelaySwitch.joined(sockets: [host.socket], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        try host.announce([PlayedHost.attached("one")])
+        eventually("it says what it was answered") { switch_.getMasterHealth().first?.lastError?.contains("[BROKEN]") == true }
+        XCTAssertEqual(switch_.getMasterHealth().first?.healthy, false)
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("one")))
     }
 
     // TEST0135: the runtime identity probe SUCCESS path — a master that
@@ -1838,7 +1742,7 @@ final class CborRelaySwitchTests: XCTestCase {
                 routable = true
                 break
             }
-            if let lastError = switch_.getMasterHealth().first?.lastError, !lastError.contains("pending") {
+            if let lastError = switch_.getMasterHealth().first?.lastError, !lastError.contains("waiting for host") {
                 XCTFail("the probe gave up on a cartridge that was starting: \(lastError)")
                 break
             }
@@ -1912,7 +1816,7 @@ final class CborRelaySwitchTests: XCTestCase {
         DispatchQueue.global().async {
             let writer = FrameWriter(handle: refusing1.write)
             let manifest = try! JSONSerialization.data(withJSONObject: [
-                "installed_cartridges": [[
+                "discovered": true, "installed_cartridges": [[
                     "registry_url": NSNull(),
                     "channel": "release",
                     "id": "test-cartridge",
@@ -1935,7 +1839,7 @@ final class CborRelaySwitchTests: XCTestCase {
             try! self.handleIdentityVerification(reader: reader, writer: writer)
         }
 
-        let switch_ = try RelaySwitch(sockets: [
+        let switch_ = try RelaySwitch.joined(sockets: [
             SocketPair(id: "refuses", read: refusing1.read, write: refusing2.write),
             SocketPair(id: "serves", read: serving1.read, write: serving2.write),
         ], policy: HostPolicy(network: .full))
@@ -1973,7 +1877,7 @@ final class CborRelaySwitchTests: XCTestCase {
         XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
 
         // Capabilities are rebuilt inside init — before we subscribe.
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-0141", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-0141", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         let rx = switch_.subscribeCapabilities()
         let watched = rx.value()
@@ -2044,7 +1948,7 @@ final class CborRelaySwitchTests: XCTestCase {
         }
         XCTAssertEqual(ready.wait(timeout: .now() + 2), .success)
 
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-0142", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-0142", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // Pump the master frames in the background so the peer REQ is
         // processed (the call returns nil after sending the ERR; it must
@@ -2062,54 +1966,18 @@ final class CborRelaySwitchTests: XCTestCase {
         switch_.shutdown()
     }
 
-    // TEST0143 (Swift-specific): a host added while the switch runs, whose
-    // only cartridge fails its identity check, joins with nothing attached: the
-    // cartridge is listed with why, and its caps are not routed.
-    func test0143_addMasterJoinsAHostWithoutItsBrokenCartridge() throws {
+    // TEST0143 (Swift-specific): a host added while the switch runs is joined at once, whatever becomes of its question, and its cartridges are listed while it is not ready
+    func test0143_addMasterWaitsForNoAnswer() throws {
         let switch_ = try RelaySwitch(sockets: [], policy: HostPolicy(network: .full))
-
-        let pair1 = FileHandle.socketPair()
-        let pair2 = FileHandle.socketPair()
-        let ready = DispatchSemaphore(value: 0)
-
-        DispatchQueue.global().async {
-            let reader = FrameReader(handle: pair2.read)
-            let writer = FrameWriter(handle: pair1.write)
-            try! self.sendNotify(
-                writer: writer,
-                capabilities: [CSCapIdentity, "cap:in=\"media:void\";test;out=\"media:void\""],
-                limits: Limits()
-            )
-            ready.signal()
-            // The switch's policy comes first (12.2 §Policy).
-            guard let policy = try? reader.read(), policy.frameType == .policy else { return }
-            // Reply ERR to the identity REQ — a broken identity handler.
-            if let frame = try? reader.read(), frame.frameType == .req {
-                try! writer.write(Frame.err(id: frame.id, code: "IDENTITY_FAILED", attributionClass: .internal, message: "Rejected"))
-            }
-        }
-        XCTAssertEqual(ready.wait(timeout: .now() + 2), .success)
-
-        // addMaster MUST NOT throw when a cartridge fails its check.
-        let idx = try switch_.addMaster(SocketPair(id: "broken-master", read: pair1.read, write: pair2.write))
-        XCTAssertEqual(idx, 0)
-
-        let health = switch_.getMasterHealth()
-        XCTAssertEqual(health.count, 1)
-        XCTAssertEqual(health.first?.healthy, true, "the cartridge is at fault, not its host")
-        XCTAssertNil(health.first?.lastError)
-
-        // Its caps are NOT routable.
-        XCTAssertNil(
-            try switch_.routableMaster(forCap: "cap:in=\"media:void\";test;out=\"media:void\""),
-            "a cartridge that failed its check must NOT be routable"
-        )
-
-        // It remains in the inventory, with why it is not attached.
-        let failed = switch_.installedCartridges().first { $0.id == "test-cartridge" }
-        XCTAssertTrue(failed?.attachmentError?.message.contains("Rejected") == true)
-
-        switch_.shutdown()
+        defer { switch_.shutdown() }
+        let host = PlayedHost(answers: [:])
+        try host.announce([PlayedHost.attached("one")])
+        let began = Date()
+        XCTAssertEqual(try switch_.addMaster(host.socket), 0)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+        XCTAssertEqual(switch_.getMasterHealth().first?.healthy, false)
+        XCTAssertEqual(switch_.installedCartridges().map(\.id), ["one"])
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("one")))
     }
 
     // TEST7091: Host protocol stats carried by a master's RelayNotify are
@@ -2140,7 +2008,7 @@ final class CborRelaySwitchTests: XCTestCase {
             // Republish the SAME inventory (no cap change → no re-verify),
             // now carrying host protocol stats — the periodic refresh path.
             let manifestBytes = try! JSONSerialization.data(withJSONObject: [
-                "installed_cartridges": [[
+                "discovered": true, "installed_cartridges": [[
                     "registry_url": NSNull(),
                     "channel": "release",
                     "id": "test-cartridge",
@@ -2180,7 +2048,7 @@ final class CborRelaySwitchTests: XCTestCase {
         }
 
         XCTAssertEqual(notifySent.wait(timeout: .now() + 2), .success)
-        let switch_ = try RelaySwitch(sockets: [SocketPair(id: "test-master-7091", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
+        let switch_ = try RelaySwitch.joined(sockets: [SocketPair(id: "test-master-7091", read: pair1.read, write: pair2.write)], policy: HostPolicy(network: .full))
 
         // The initial advertisement carried no host stats: absent, not zeroed.
         XCTAssertTrue(
@@ -2375,7 +2243,7 @@ private final class TestPeerProvider: PeerProvider, @unchecked Sendable {
                     return PeerRefusal(code: "TEST_ATTACH_FAILED", attributionClass: .internal, message: "the switch is gone")
                 }
                 do {
-                    _ = try switch_.addMaster(startUpper("provided-host", urn, served))
+                    _ = try switch_.addReadyMaster(startUpper("provided-host", urn, served))
                     return nil
                 } catch {
                     return PeerRefusal(code: "TEST_ATTACH_FAILED", attributionClass: .internal, message: "\(error)")
@@ -2449,7 +2317,7 @@ extension CborRelaySwitchTests {
             caller.serve(reader)
         }
         XCTAssertEqual(sent.wait(timeout: .now() + 5), .success)
-        let switch_ = try RelaySwitch(
+        let switch_ = try RelaySwitch.joined(
             sockets: [SocketPair(id: "caller-host", read: toSwitch.read, write: fromSwitch.write)],
             policy: HostPolicy(network: .full)
         )

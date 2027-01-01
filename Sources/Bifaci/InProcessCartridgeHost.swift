@@ -451,14 +451,11 @@ public final class InProcessCartridgeHost {
                 memoryFootprintMb: 0,
                 memoryRssMb: 0,
                 restartCount: 0
-            ),
-            // In-process cartridges have no on-disk presence to
-            // inspect and no registry to verify against — the
-            // embedder constructed them directly. Operational from
-            // the moment the host advertises them.
-            lifecycle: .operational
+            )
         )
-        let payload = RelayNotifyCapabilitiesPayload(installedCartridges: [cartridge])
+        // Nothing on disk to look for: the embedder built its one cartridge, so
+        // the host has looked from the start.
+        let payload = RelayNotifyCapabilitiesPayload(discovered: true, installedCartridges: [cartridge])
         return try! JSONEncoder().encode(payload)
     }
 

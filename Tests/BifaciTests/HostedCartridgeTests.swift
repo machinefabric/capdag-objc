@@ -1,0 +1,465 @@
+import Foundation
+import XCTest
+import CapDAG
+@testable import Bifaci
+
+/// A host and its cartridges' real processes: what a start, a roster and a
+/// refusal do to the calls around them (docs 14.1).
+final class HostedCartridgeTests: XCTestCase {
+
+    private var productsDirectory: URL {
+        for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
+            return bundle.bundleURL.deletingLastPathComponent()
+        }
+        return Bundle.main.bundleURL
+    }
+
+    /// A cartridge on disk whose start the test paces by files beside its
+    /// entry: while `wait` is there it starts only once `go` is, and with
+    /// `broken` it ends at once. Each start is noted in `started`.
+    private final class Paced {
+        let id: String
+        let dir: URL
+        let root: URL
+
+        init(_ id: String, runs program: URL) throws {
+            self.id = id
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("hosted-\(UUID().uuidString)")
+            dir = root.appendingPathComponent("1.0.0")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("""
+            {"name":"\(id)","version":"1.0.0","channel":"release","registry_url":null,"entry":"bin","installed_at":"2026-01-01T00:00:00Z"}
+            """.utf8).write(to: dir.appendingPathComponent("cartridge.json"))
+            try Data("""
+            #!/bin/sh
+            at='\(dir.path)'
+            echo $$ >> "$at/started"
+            [ -e "$at/broken" ] && { echo "it is broken" >&2; exit 3; }
+            while [ -e "$at/wait" ] && ! [ -e "$at/go" ]; do sleep 0.02; done
+            exec '\(program.path)'
+            """.utf8).write(to: dir.appendingPathComponent("bin"))
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.appendingPathComponent("bin").path)
+        }
+
+        deinit { try? FileManager.default.removeItem(at: root) }
+
+        func mark(_ name: String) throws { try Data().write(to: dir.appendingPathComponent(name)) }
+        func unmark(_ name: String) throws { try FileManager.default.removeItem(at: dir.appendingPathComponent(name)) }
+
+        /// The processes it was started as.
+        var started: [pid_t] {
+            let text = (try? String(contentsOf: dir.appendingPathComponent("started"), encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").compactMap { pid_t($0) }
+        }
+
+        /// As discovery hands it over, with `content` for the hash of its bytes.
+        func found(_ content: String = "a") -> RegisteredDirSpec {
+            RegisteredDirSpec(
+                entryPoint: dir.appendingPathComponent("bin").path, versionDir: dir.path, address: address(content),
+                capGroups: [CapGroup(name: "default", caps: [identityCapDefinition()])], bundled: false)
+        }
+
+        func address(_ content: String = "a") -> CartridgeAddress {
+            CartridgeAddress(registryURL: nil, channel: .release, id: id, version: "1.0.0", sha256: content)
+        }
+
+        func refused(_ kind: CartridgeAttachmentErrorKind, _ message: String) -> InstalledCartridgeRecord {
+            InstalledCartridgeRecord(
+                registryURL: nil, id: id, channel: "release", version: "1.0.0", sha256: "a",
+                attachmentError: .now(kind: kind, message: message), declaredCaps: [], runtimeStats: nil)
+        }
+    }
+
+    private func paced(_ id: String) throws -> Paced {
+        let program = productsDirectory.appendingPathComponent("capdag-lifecycle-cartridge")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: program.path), "the test cartridge is built: \(program.path)")
+        return try Paced(id, runs: program)
+    }
+
+    /// A host that runs, and the switch's side of its relay.
+    private final class Running: @unchecked Sendable {
+        let host: CartridgeHost
+        private let toHost = Pipe()
+        private let fromHost = Pipe()
+        private let writer: FrameWriter
+        private let lock = NSLock()
+        private var announcedStorage: [RelayNotifyCapabilitiesPayload] = []
+        private var endedStorage: [(rid: MessageId, err: Frame?)] = []
+        private var serial: UInt64 = 0
+
+        init(_ host: CartridgeHost = .withFullPolicy()) {
+            self.host = host
+            writer = FrameWriter(handle: toHost.fileHandleForWriting)
+            let reader = FrameReader(handle: fromHost.fileHandleForReading)
+            let (read, write) = (toHost.fileHandleForReading, fromHost.fileHandleForWriting)
+            Thread.detachNewThread { try? host.run(relayRead: read, relayWrite: write) { Data() } }
+            Thread.detachNewThread { [self] in
+                while let frame = try? reader.read() {
+                    lock.lock()
+                    switch frame.frameType {
+                    case .relayNotify:
+                        do {
+                            announcedStorage.append(try RelaySwitch.parseRelayNotifyPayload(try frame.relayNotifyManifest()))
+                        } catch {
+                            XCTFail("the host announced something that cannot be read: \(error)")
+                        }
+                    case .end: endedStorage.append((frame.id, nil))
+                    case .err: endedStorage.append((frame.id, frame))
+                    default: break
+                    }
+                    lock.unlock()
+                }
+            }
+        }
+
+        deinit { try? toHost.fileHandleForWriting.close() }
+
+        var announced: [RelayNotifyCapabilitiesPayload] { lock.lock(); defer { lock.unlock() }; return announcedStorage }
+        /// The calls that ended, in order, with the ERR of one that failed.
+        var ended: [(rid: MessageId, err: Frame?)] { lock.lock(); defer { lock.unlock() }; return endedStorage }
+        func end(of rid: MessageId) -> (rid: MessageId, err: Frame?)? { ended.first { $0.rid == rid } }
+
+        /// Call the identity of `target`; without `whole`, its body stays open.
+        func call(_ target: CartridgeAddress, whole: Bool = true) throws -> (rid: MessageId, xid: MessageId) {
+            serial += 1
+            let call = (rid: MessageId.newUUID(), xid: MessageId.uint(serial))
+            var frames = identityProbeFrames(rid: call.rid, xid: call.xid)
+            target.stamp(&frames[0])
+            for frame in whole ? frames : Array(frames.dropLast(2)) { try writer.write(frame) }
+            return call
+        }
+
+        func finish(_ call: (rid: MessageId, xid: MessageId)) throws {
+            for frame in identityProbeFrames(rid: call.rid, xid: call.xid).suffix(2) { try writer.write(frame) }
+        }
+
+        func send(_ frame: Frame) throws { try writer.write(frame) }
+    }
+
+    private func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
+
+    // TEST25221: a cartridge disabled while it starts is stopped and stays disabled: the calls that waited for it are told so, its process ends, and no later call starts it again
+    func test25221_disabledWhileItStartsItStaysDisabled() throws {
+        let cartridge = try paced("one")
+        try cartridge.mark("wait")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+        let waiting = try running.call(cartridge.address())
+        eventually("it is being started") { cartridge.started.count == 1 }
+
+        running.host.syncRoster(Roster(attached: [], refused: [cartridge.refused(.disabled, "one is disabled")]))
+        eventually("the call that waited is told") { running.end(of: waiting.rid) != nil }
+        XCTAssertEqual(running.end(of: waiting.rid)?.err?.errorCode, "CARTRIDGE_REFUSED")
+        XCTAssertEqual(running.end(of: waiting.rid)?.err?.errorMessage, "one is disabled")
+        try cartridge.mark("go")
+        eventually("its process has ended") { !isAlive(cartridge.started[0]) }
+
+        let later = try running.call(cartridge.address())
+        eventually("a later call is told too") { running.end(of: later.rid) != nil }
+        XCTAssertEqual(running.end(of: later.rid)?.err?.errorMessage, "one is disabled")
+        XCTAssertEqual(cartridge.started.count, 1)
+        let last = try XCTUnwrap(running.announced.last?.installedCartridges)
+        XCTAssertEqual(last.map(\.attachmentError?.kind), [.disabled])
+    }
+
+    // TEST25222: another cartridge of the host answers while one is starting for long, and the calls that waited are answered in the order they came, each with every frame that followed it
+    func test25222_aLongStartHoldsUpNoOtherCartridge() throws {
+        let slow = try paced("slow")
+        let quick = try paced("quick")
+        try slow.mark("wait")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [slow.found(), quick.found()], refused: []))
+        let first = try running.call(slow.address(), whole: false)
+        let second = try running.call(slow.address())
+        eventually("the slow one is being started") { slow.started.count == 1 }
+
+        let other = try running.call(quick.address())
+        eventually("the quick one answers meanwhile") { running.end(of: other.rid) != nil }
+        XCTAssertNil(running.end(of: other.rid)?.err)
+        XCTAssertNil(running.end(of: first.rid))
+        XCTAssertNil(running.end(of: second.rid))
+
+        try running.finish(first)
+        try slow.mark("go")
+        eventually("both calls that waited are answered") { running.end(of: first.rid) != nil && running.end(of: second.rid) != nil }
+        XCTAssertNil(running.end(of: first.rid)?.err)
+        XCTAssertNil(running.end(of: second.rid)?.err)
+        XCTAssertEqual(slow.started.count, 1, "one process, however many calls waited")
+        XCTAssertEqual(running.host.protocolStats().drops.total, 0)
+    }
+
+    // TEST25223: the same version installed with other bytes is another cartridge: the old one takes no new call and finishes the one it serves, then ends, and the new one is started for its own calls
+    func test25223_theSameVersionWithOtherBytesIsAnotherCartridge() throws {
+        let cartridge = try paced("one")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [cartridge.found("old bytes")], refused: []))
+        let open = try running.call(cartridge.address("old bytes"), whole: false)
+        eventually("the old one runs") { running.host.runningCartridges().count == 1 }
+        let old = running.host.runningCartridges()[0].pid
+
+        running.host.syncRoster(Roster(attached: [cartridge.found("new bytes")], refused: []))
+        let toNew = try running.call(cartridge.address("new bytes"))
+        eventually("the new one answers") { running.end(of: toNew.rid) != nil }
+        XCTAssertNil(running.end(of: toNew.rid)?.err)
+        XCTAssertTrue(isAlive(old), "the old one still serves its call")
+        let toOld = try running.call(cartridge.address("old bytes"))
+        eventually("a new call to the old one is told") { running.end(of: toOld.rid) != nil }
+        XCTAssertEqual(running.end(of: toOld.rid)?.err?.errorCode, "CARTRIDGE_RETIRED")
+        XCTAssertEqual(
+            running.end(of: toOld.rid)?.err?.errorMessage,
+            "Cartridge '\(cartridge.address("old bytes"))' is no longer among what its host holds")
+
+        try running.finish(open)
+        eventually("its call is answered") { running.end(of: open.rid) != nil }
+        XCTAssertNil(running.end(of: open.rid)?.err)
+        eventually("and then it ends") { !isAlive(old) }
+        XCTAssertEqual(running.announced.last?.installedCartridges.map(\.sha256), ["new bytes"])
+    }
+
+    // TEST25224: the frames that follow a call the host refused are not counted as lost
+    func test25224_aRefusedCallsFramesAreNotLost() throws {
+        let cartridge = try paced("one")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [], refused: [cartridge.refused(.notListed, "one is not listed")]))
+        let call = try running.call(cartridge.address())
+        eventually("the call is refused") { running.end(of: call.rid) != nil }
+        XCTAssertEqual(running.end(of: call.rid)?.err?.errorMessage, "one is not listed")
+        eventually("its frames have all come") { running.host.protocolStats().stragglers.total == 4 }
+        XCTAssertEqual(running.host.protocolStats().drops.total, 0)
+    }
+
+    // TEST25225: a cartridge that could not be started is refused with what it said, is not started again by another call, and starts once its host has looked again
+    func test25225_aRefusalLastsUntilTheHostLooksAgain() throws {
+        let cartridge = try paced("one")
+        try cartridge.mark("broken")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+        for _ in 0..<2 {
+            let call = try running.call(cartridge.address())
+            eventually("the call is told why") { running.end(of: call.rid) != nil }
+            let err = running.end(of: call.rid)?.err
+            XCTAssertEqual(err?.errorCode, "CARTRIDGE_UNAVAILABLE")
+            XCTAssertTrue(err?.errorMessage?.contains("it is broken") == true, err?.errorMessage ?? "")
+        }
+        XCTAssertEqual(cartridge.started.count, 1)
+        let refused = try XCTUnwrap(running.announced.last?.installedCartridges.first)
+        XCTAssertEqual(refused.attachmentError?.kind, .handshakeFailed)
+        XCTAssertEqual(refused.declaredCaps, [CSCapIdentity as String], "what it would have served is known")
+
+        try cartridge.unmark("broken")
+        running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+        let again = try running.call(cartridge.address())
+        eventually("it answers") { running.end(of: again.rid) != nil }
+        XCTAssertNil(running.end(of: again.rid)?.err)
+        XCTAssertEqual(running.announced.last?.installedCartridges.first?.attachmentError, nil)
+    }
+
+    // TEST25226: a host that has not looked yet announces that, with nothing installed, and each later announcement is everything at once: a roster applied while a cartridge runs never leaves one out
+    func test25226_aHostAnnouncesEverythingAtOnce() throws {
+        let one = try paced("one")
+        let two = try paced("two")
+        let host = CartridgeHost(discovered: false)
+        host.setPolicy(HostPolicy(network: .full))
+        let running = Running(host)
+        eventually("it has announced") { !running.announced.isEmpty }
+        XCTAssertEqual(running.announced[0].discovered, false)
+        XCTAssertTrue(running.announced[0].installedCartridges.isEmpty)
+
+        host.syncRoster(Roster(attached: [one.found(), two.found()], refused: []))
+        let call = try running.call(one.address())
+        eventually("one runs") { running.end(of: call.rid) != nil }
+        let pid = try XCTUnwrap(host.runningCartridges().first?.pid)
+        for _ in 0..<3 { host.syncRoster(Roster(attached: [one.found(), two.found()], refused: [])) }
+        let after = try running.call(one.address())
+        eventually("it still answers") { running.end(of: after.rid) != nil }
+        XCTAssertEqual(host.runningCartridges().map(\.pid), [pid], "a look keeps a live process")
+        let looked = running.announced.drop { !$0.discovered }
+        XCTAssertFalse(looked.isEmpty)
+        for announcement in looked {
+            XCTAssertEqual(announcement.installedCartridges.map(\.id), ["one", "two"])
+        }
+    }
+
+    // TEST25227: a call cancelled while its cartridge starts ends at once in the cancel's words, and the calls that wait with it are answered
+    func test25227_aCallCancelledWhileItWaitsEndsAtOnce() throws {
+        let cartridge = try paced("one")
+        try cartridge.mark("wait")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+        let cancelled = try running.call(cartridge.address())
+        let other = try running.call(cartridge.address())
+        eventually("it is being started") { cartridge.started.count == 1 }
+        var cancel = Frame.cancel(targetRid: cancelled.rid, reason: .host(.internal, "nobody wants it"))
+        cancel.routingId = cancelled.xid
+        try running.send(cancel)
+        eventually("it has ended") { running.end(of: cancelled.rid) != nil }
+        XCTAssertEqual(running.end(of: cancelled.rid)?.err?.errorCode, "ABORTED")
+        try cartridge.mark("go")
+        eventually("the other is answered") { running.end(of: other.rid) != nil }
+        XCTAssertNil(running.end(of: other.rid)?.err)
+        XCTAssertEqual(running.ended.filter { $0.rid == cancelled.rid }.count, 1)
+    }
+
+    // TEST25228: a cartridge is asked for its heartbeat every 30 seconds, as the other hosts ask
+    func test25228_theHeartbeatIsEveryThirtySeconds() {
+        XCTAssertEqual(HEARTBEAT_INTERVAL, 30)
+    }
+
+    // TEST25234: reading a frame from a handle that was closed is an error of the read, which ends that reader and not the process with every other cartridge in it
+    func test25234_aClosedHandleIsAnErrorOfTheRead() throws {
+        let pipe = Pipe()
+        let reader = FrameReader(handle: pipe.fileHandleForReading)
+        try pipe.fileHandleForReading.close()
+        XCTAssertThrowsError(try reader.read()) { error in
+            guard case FrameError.ioError = error else { return XCTFail("\(error)") }
+        }
+    }
+
+    /// A Python cartridge installed from its project: its entry needs a module
+    /// that is only in the environment of an interpreter `python(_:)` makes.
+    private final class Scripted {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("scripted-\(UUID().uuidString)")
+        private var dir: URL { root.appendingPathComponent("cartridges/dev/v\(CSBakedCartridgeRegistryVersion)/release/scripted/1.0.0") }
+
+        init(runs program: URL) throws {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let modules = root.appendingPathComponent("modules")
+            try FileManager.default.createDirectory(at: modules, withIntermediateDirectories: true)
+            try "program = '\(program.path)'\n".write(to: modules.appendingPathComponent("only_in_the_venv.py"), atomically: true, encoding: .utf8)
+            for name in ["cartridge.py", "other.py"] {
+                let entry = dir.appendingPathComponent(name)
+                try "#!/usr/bin/env python3\nimport os\nimport only_in_the_venv\nos.execv(only_in_the_venv.program, [only_in_the_venv.program])\n"
+                    .write(to: entry, atomically: true, encoding: .utf8)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entry.path)
+            }
+        }
+
+        deinit { try? FileManager.default.removeItem(at: root) }
+
+        /// An interpreter with the module in its environment; it notes each start.
+        func python(_ name: String) throws -> String {
+            let path = root.appendingPathComponent(name)
+            try """
+            #!/bin/sh
+            echo \(name) >> '\(root.path)/started'
+            basename "$1" >> '\(root.path)/entries'
+            PYTHONDONTWRITEBYTECODE=1 PYTHONPATH='\(root.path)/modules' exec python3 "$@"
+            """.write(to: path, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path.path)
+            return path.path
+        }
+
+        var started: [String] {
+            ((try? String(contentsOf: root.appendingPathComponent("started"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+
+        /// The entry of each start.
+        var entries: [String] {
+            ((try? String(contentsOf: root.appendingPathComponent("entries"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+
+        /// Look at it, with `interpreter` and `entry` recorded.
+        func look(_ interpreter: String?, _ greetings: Greetings, entry: String = "cartridge.py") throws -> Roster {
+            try CartridgeJson(
+                name: "scripted", version: "1.0.0", channel: .release, registryURL: nil, entry: entry,
+                installedAt: "2026-01-01T00:00:00Z", installedFrom: .dev, fabricManifestVersion: 1, interpreter: interpreter).writeToDir(dir.path)
+            return Roster.of(try discoverCartridges(
+                root.appendingPathComponent("cartridges").path,
+                identity: DiscoveryIdentity(
+                    channel: .release, registryURL: nil, fabricManifestVersion: 1, cartridgeRegistryVersion: CSBakedCartridgeRegistryVersion,
+                    bundle: .none("none is bundled here")),
+                greetings: greetings))
+        }
+    }
+
+    // TEST25114: a script whose module is only in the environment of the interpreter its install recorded greets and answers a call under it, and does not greet with none recorded
+    func test25114_aScriptRunsUnderTheInterpreterItsInstallRecorded() throws {
+        let scripted = try Scripted(runs: productsDirectory.appendingPathComponent("capdag-lifecycle-cartridge"))
+        XCTAssertEqual(try scripted.look(nil, Greetings()).refused.map(\.attachmentError?.kind), [.handshakeFailed])
+        let roster = try scripted.look(try scripted.python("venv"), Greetings())
+        XCTAssertEqual(roster.refused.map(\.attachmentError?.message), [])
+        let running = Running()
+        running.host.syncRoster(roster)
+        let call = try running.call(try XCTUnwrap(roster.attached.first).address)
+        eventually("it answers") { running.end(of: call.rid) != nil }
+        XCTAssertNil(running.end(of: call.rid)?.err)
+        XCTAssertEqual(scripted.started, ["venv", "venv"], "greeted under it, and started under it")
+    }
+
+    // TEST25115: the same bytes with another interpreter recorded are greeted again, and a later start is under the one recorded last
+    func test25115_anotherInterpreterIsGreetedAgain() throws {
+        let scripted = try Scripted(runs: productsDirectory.appendingPathComponent("capdag-lifecycle-cartridge"))
+        let (one, two) = (try scripted.python("one"), try scripted.python("two"))
+        let greetings = Greetings()
+        let running = Running()
+        for interpreter in [one, one, two] { running.host.syncRoster(try scripted.look(interpreter, greetings)) }
+        XCTAssertEqual(scripted.started, ["one", "two"])
+        let call = try running.call(try XCTUnwrap(scripted.look(two, greetings).attached.first).address)
+        eventually("it answers") { running.end(of: call.rid) != nil }
+        XCTAssertNil(running.end(of: call.rid)?.err)
+        XCTAssertEqual(scripted.started, ["one", "two", "two"])
+    }
+
+    // TEST25168: the same bytes installed again with another entry and interpreter are the same cartridge: its running process is left alone and answers, and its next start is by the entry and interpreter recorded now
+    func test25168_theNextStartIsByTheRecordAsItIsNow() throws {
+        let scripted = try Scripted(runs: productsDirectory.appendingPathComponent("capdag-lifecycle-cartridge"))
+        let (one, two) = (try scripted.python("one"), try scripted.python("two"))
+        let greetings = Greetings()
+        let running = Running()
+        let first = try scripted.look(one, greetings)
+        running.host.syncRoster(first)
+        let address = try XCTUnwrap(first.attached.first).address
+        func answers() throws {
+            let call = try running.call(address)
+            eventually("it answers") { running.end(of: call.rid) != nil }
+            XCTAssertNil(running.end(of: call.rid)?.err)
+        }
+        try answers()
+        let pid = try XCTUnwrap(running.host.runningCartridges().first?.pid)
+
+        let second = try scripted.look(two, greetings, entry: "other.py")
+        XCTAssertEqual(second.attached.map(\.address), [address])
+        running.host.syncRoster(second)
+        try answers()
+        XCTAssertEqual(running.host.runningCartridges().map(\.pid), [pid], "its process is left alone")
+        let before = scripted.started.count
+        XCTAssertTrue(running.host.killCartridge(pid: pid))
+        eventually("its process has ended") { running.host.runningCartridges().isEmpty }
+        try answers()
+        XCTAssertEqual(Array(scripted.started.dropFirst(before)), ["two"])
+        XCTAssertEqual(scripted.entries.last, "other.py")
+    }
+
+    // TEST25169: the calls a running cartridge serves, and those it had made, end as CARTRIDGE_RETIRED of the environment when its host stops it because it may no longer be used: one disabled at once, one refused otherwise or gone when its time to finish is over. Each says why, and a call that comes after is told the refusal itself
+    func test25169_theCallsOfACartridgeItsHostStopsEndAsRetired() throws {
+        let retired = "retired: it is no longer in the host's desired roster."
+        for (kind, why) in [(CartridgeAttachmentErrorKind?.some(.disabled), "one is disabled"), (.some(.notListed), "one is not listed"), (nil, retired)] {
+            let cartridge = try paced("one")
+            let running = Running()
+            running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+            let served = try running.call(cartridge.address(), whole: false)
+            eventually("it runs") { running.host.runningCartridges().count == 1 }
+            let made = MessageId.newUUID()
+            running.host.handleCartridgeFrameForTest(
+                cartridgeIdx: 0, frame: Frame.req(id: made, capUrn: CSCapIdentity as String, payload: Data(), contentType: "text/plain"))
+
+            running.host.syncRoster(Roster(attached: [], refused: kind.map { [cartridge.refused($0, why)] } ?? []))
+            let later = try running.call(cartridge.address())
+            eventually("a later call is told") { running.end(of: later.rid) != nil }
+            XCTAssertEqual(running.end(of: later.rid)?.err?.errorCode, kind == nil ? "CARTRIDGE_RETIRED" : "CARTRIDGE_REFUSED", why)
+            if kind != .disabled {
+                XCTAssertNil(running.end(of: served.rid), "\(why): it is given time to finish")
+                running.host.endDrainForTest(0)
+            }
+            for rid in [served.rid, made] {
+                eventually("\(why): its call is told") { running.end(of: rid) != nil }
+                let err = try XCTUnwrap(running.end(of: rid)?.err)
+                XCTAssertEqual(err.errorCode, "CARTRIDGE_RETIRED", why)
+                XCTAssertEqual(try err.attributionClass(), .environment, why)
+                let entry = cartridge.found().entryPoint
+                XCTAssertEqual(err.errorMessage, kind == nil ? "Cartridge \(entry) \(why)" : "Cartridge \(entry) was stopped: \(why)")
+            }
+            XCTAssertTrue(running.host.runningCartridges().isEmpty, why)
+        }
+    }
+}

@@ -996,10 +996,8 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         try await hostTask.value
 
         // One leaves: the other is attached again.
-        host.syncDiscoveryOutcomes([
-            .discovered(path: "\(first)/twin", cartridgeDir: first, capGroups: caps, bundleSHA256: nil),
-            .discovered(path: "\(other)/other", cartridgeDir: other, capGroups: caps, bundleSHA256: nil),
-        ])
+        host.syncRoster(Roster(
+            attached: [try registered("\(first)/twin", first, caps), try registered("\(other)/other", other, caps)], refused: []))
         inventory = host.installedCartridgeRecordsForTest()
         twins = inventory.filter { $0.id == "twin" }
         XCTAssertEqual(twins.count, 1)
@@ -1597,7 +1595,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(capsStr.contains("cap:cap3"), "cap3 must be in capabilities, got: \(capsStr)")
     }
 
-    // TEST663: Cartridge with hello_failed is permanently removed from capabilities
+    // TEST663: A cartridge whose HELLO carries no manifest is not attached, and its host offers nothing of it
     func test663_helloFailedCartridgeRemovedFromCapabilities() async throws {
         let hostToCartridge = Pipe()
         let cartridgeToHost = Pipe()
@@ -1629,11 +1627,10 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
             XCTAssertTrue(error is CartridgeHostError)
         }
 
-        // Failed cartridge should not contribute to capabilities
-        let caps = host.capabilities
-        // Empty or no capabilities since the only cartridge failed
-        XCTAssertTrue(caps.isEmpty || String(data: caps, encoding: .utf8) == "[]",
-            "Failed cartridge must not be in capabilities")
+        // Nothing of it is announced, and no call would be routed by it.
+        let announced = try RelaySwitch.parseRelayNotifyPayload(host.capabilities)
+        XCTAssertEqual(announced.installedCartridges.map(\.id), [])
+        XCTAssertEqual(announced.capUrns(), [])
     }
 
     // TEST664: Running cartridge uses manifest caps, not known_caps

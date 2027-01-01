@@ -35,6 +35,7 @@ import CommonCrypto
 import os
 @preconcurrency import SwiftCBOR
 import CapDAG
+import CapDAGFormal
 
 // MARK: - CartridgeHostObserver
 
@@ -330,12 +331,10 @@ internal func resolveLocalCartridgeRecord(cartridgeDir: String) -> LocalCartridg
 ///     and this site didn't keep up — a programmer-broken
 ///     invariant we want to surface.
 /// `hash` is how the directory's content hash is obtained: by default the
-/// directory is hashed here, once per call; a host that advertises the record
-/// on every RelayNotify passes its per-cartridge memo instead (see
-/// `ManagedCartridge.directoryHash`), because hashing a gigabyte of model
-/// cartridge on every republish — under the host lock, on the host loop — was
-/// what starved the loop of death and frame events for tens of seconds at a
-/// time. The reference host (`host_runtime.rs`) hashes once at registration.
+/// directory is hashed here, once per call. A host builds the record once, when
+/// it takes the cartridge up (`ManagedCartridge.identity`), as the reference
+/// host does: hashing a gigabyte of model cartridge on every republish, on the
+/// host loop, starved the loop of the death and frame events it exists for.
 internal func buildInstalledCartridgeRecord(
     cartridgeDir: String,
     attachmentError: CartridgeAttachmentError?,
@@ -354,10 +353,8 @@ internal func buildInstalledCartridgeRecord(
             version: identity.version,
             sha256: sha256,
             attachmentError: error,
-            // Failed-state record: lifecycle is irrelevant per the
-            // mutual-exclusivity contract. Use `.discovered` as the
-            // safe sentinel (never `.operational`).
-            lifecycle: .discovered
+            declaredCaps: [],
+            runtimeStats: nil
         )
     }
 
@@ -375,7 +372,8 @@ internal func buildInstalledCartridgeRecord(
                 kind: .entryPointMissing,
                 message: "cartridge directory at \(cartridgeDir) is no longer hashable: \(error)"
             ),
-            lifecycle: .discovered
+            declaredCaps: [],
+            runtimeStats: nil
         )
     } catch {
         fatalError(
@@ -383,26 +381,21 @@ internal func buildInstalledCartridgeRecord(
         )
     }
 
-    // Hash succeeded; the engine-side host has not yet attached
-    // (HELLO etc.), and the registry has not been verified.
-    // Engine treats this record as "registered, not yet
-    // dispatchable"; the XPC service overrides the lifecycle to
-    // `.inspecting` / `.verifying` / `.operational` as it works.
     return InstalledCartridgeRecord(
         registryURL: identity.registryURL,
         id: identity.id,
         channel: identity.channel,
         version: identity.version,
         sha256: sha256,
-        attachmentError: nil,
-        lifecycle: .discovered
+        capGroups: [],
+        runtimeStats: nil
     )
 }
 
 /// Build the `InstalledCartridgeRecord` for an ATTACHED cartridge directly from
 /// its HELLO manifest bytes (no on-disk anchor). An attached cartridge has
-/// already completed HELLO + identity verification by the time this is called,
-/// so it is operational by construction. Returns nil if the manifest does not
+/// already completed HELLO + identity verification by the time this is called.
+/// Returns nil if the manifest does not
 /// parse (the caller still attaches; the record is honestly absent — never a
 /// fabricated identity). Hoisted to file scope (like `buildInstalledCartridgeRecord`)
 /// so unit tests can drive it without reaching into the private `ManagedCartridge`.
@@ -418,9 +411,7 @@ internal func installedCartridgeRecordFromManifest(_ manifest: Data) -> Installe
         version: parsed.version,
         sha256: sha256Hex(for: manifest),
         capGroups: [],
-        attachmentError: nil,
-        runtimeStats: nil,
-        lifecycle: .operational
+        runtimeStats: nil
     )
 }
 
@@ -434,11 +425,6 @@ public enum CartridgeHostError: Error, LocalizedError, Sendable {
     case cartridgeError(code: String, message: String)
     case unexpectedFrameType(FrameType)
     case protocolError(String)
-    /// The host will not start this cartridge, and says why: a bundled
-    /// cartridge whose directory no longer matches its build's signed bundle
-    /// manifest. The request that would have started it is answered with this
-    /// reason, under CARTRIDGE_REFUSED.
-    case cartridgeRefused(String)
     case processExited
     case closed
     case noHandler(String)
@@ -459,7 +445,6 @@ public enum CartridgeHostError: Error, LocalizedError, Sendable {
         case .cartridgeError(let code, let message): return "Cartridge error [\(code)]: \(message)"
         case .unexpectedFrameType(let t): return "Unexpected frame type: \(t)"
         case .protocolError(let msg): return "Protocol error: \(msg)"
-        case .cartridgeRefused(let why): return why
         case .processExited: return "Cartridge process exited unexpectedly"
         case .closed: return "Host is closed"
         case .noHandler(let cap): return "No handler found for cap: \(cap)"
@@ -583,6 +568,8 @@ enum CartridgeProcessEnd: Equatable {
 /// still running" and was then killed by the host. Mirrors the reference
 /// host's EXIT_WAIT_LIMIT.
 let CARTRIDGE_EXIT_WAIT_LIMIT: TimeInterval = 5.0
+/// How long a cartridge its host stops is given to end before it is killed.
+let CARTRIDGE_STOP_GRACE: TimeInterval = 0.5
 /// How often the process is asked whether it has exited.
 let CARTRIDGE_REAP_POLL: TimeInterval = 0.02
 
@@ -709,6 +696,28 @@ private enum CartridgeEvent {
     /// Periodic wakeup to evaluate liveness and send the next probes on the
     /// host run loop, serialized with request dispatch and process teardown.
     case heartbeatTick
+    /// The start of a cartridge ended, on the thread it ran on.
+    case startEnded(cartridgeIdx: Int, outcome: Result<StartedCartridge, StartFailure>)
+    /// The host's owner looked at what is installed: this is all of it.
+    case roster(Roster)
+}
+
+/// A cartridge's process that greeted its host and passed its identity check.
+private struct StartedCartridge: @unchecked Sendable {
+    /// Nil only for one a test connects without a process.
+    let pid: pid_t?
+    let stdout: FileHandle
+    let stderr: FileHandle
+    let reader: FrameReader
+    let writer: FrameWriter
+    let handshake: HandshakeResult
+    let capGroups: [CapGroup]
+}
+
+/// Why a cartridge could not be started.
+private struct StartFailure: Error {
+    let kind: CartridgeAttachmentErrorKind
+    let message: String
 }
 
 /// Composite routing key: (XID, RID) — uniquely identifies a request flow from relay.
@@ -724,7 +733,7 @@ internal struct RxidKey: Hashable {
 }
 
 /// Interval between heartbeat probes (seconds).
-private let HEARTBEAT_INTERVAL: TimeInterval = 10.0
+let HEARTBEAT_INTERVAL: TimeInterval = 30.0
 
 /// Maximum time to wait for a heartbeat response (seconds).
 private let HEARTBEAT_TIMEOUT: TimeInterval = 10.0
@@ -748,36 +757,39 @@ enum ShutdownReason: Equatable {
     /// The host's health probe expired. The complete process generation is
     /// retired before on-demand dispatch may spawn its replacement.
     case heartbeatTimeout
-    /// Operator disabled this cartridge through the host UI. The
-    /// process is killed immediately (yanked out of the system),
-    /// pending requests get ERR frames with code "DISABLED" so
-    /// callers can fail fast with an operator-recognisable reason
-    /// (distinct from a request cancel and from an unexpected
-    /// crash). Re-enabling requires a UI-driven operator action.
-    case disabled
-    /// A discovery sync retired this install: it is no longer a
-    /// cartridge this host should run (uninstalled, replaced on
-    /// disk, or de-listed upstream). Pending requests get ERR
-    /// frames with code "CARTRIDGE_RETIRED" and class
-    /// `environment`. Previously this path reused `.appExit`,
-    /// which emits NO ERR frames — so a request in flight when
-    /// its cartridge was retired simply never heard back and hung
-    /// until the executor's activity timeout.
+    /// The roster no longer attaches this install: it was uninstalled, replaced
+    /// on disk or refused, and its calls have ended or its time to finish them
+    /// is over, or its operator disabled it, which stops it at once. Those still
+    /// pending get ERR frames with code "CARTRIDGE_RETIRED" and class
+    /// `environment`, saying why: what is installed changed under a valid
+    /// request.
     case rosterRetired
 }
 
 private class ManagedCartridge {
     /// Absolute path to the entry point binary (resolved from cartridge.json).
-    let path: String
+    /// It and the interpreter are what the record says now: the record is no
+    /// part of the cartridge's hash, so the same bytes can be installed again
+    /// with another. A running process is left as it was started; the next start
+    /// is by these. Read and written under `stateLock`.
+    var path: String
+    /// The interpreter a script entry is started under, as its install recorded
+    /// it (`CartridgeJson.interpreter`); nil for a program.
+    var interpreter: String?
     /// Absolute path to the version directory containing cartridge.json.
     /// This is the anchor — the entry point is relative to this directory.
     let cartridgeDir: String
     /// For a bundled cartridge, the directory hash its build's signed bundle
-    /// manifest records; `nil` for an installed, dev, or attached one. It is
-    /// the cartridge's identity hash, and the directory is held to it each
-    /// time the cartridge is started: a cartridge that was changed is refused
-    /// there. Updated by each discovery pass, like `capGroups`.
-    var bundleSHA256: String?
+    /// manifest records; `nil` for an installed, dev, or attached one. The
+    /// directory is held to it each time the cartridge is started: a cartridge
+    /// that was changed is refused there.
+    let bundleSHA256: String?
+    /// Who it is, its content's hash included, decided once when the host takes
+    /// it up. Nil for one whose record does not read: it is announced to nobody
+    /// and no call can name it.
+    let identity: InstalledCartridgeRecord?
+    /// Where it stands, its process, and the calls it serves: the model's.
+    var hosted: HostedCartridge
     var pid: pid_t?
     var stdoutHandle: FileHandle?
     var stderrHandle: FileHandle?
@@ -800,31 +812,22 @@ private class ManagedCartridge {
     /// the cartridge's installed record; no parallel flat cap list is
     /// carried that could drift.
     var capGroups: [CapGroup]
-    var running: Bool
+    var running: Bool { hosted.isRunning }
     /// Monotonic process generation. Reader events carry this value so a late
     /// event from a retired process cannot affect its replacement.
     var generation: UInt64
-    var helloFailed: Bool
-    /// True when this cartridge path disappeared from the latest
-    /// discovery scan. The host retains the slot so any in-flight
-    /// reader / death event captured against the historical
-    /// cartridge index still lands on a valid entry and can drain
-    /// pending routing state deterministically.
-    var isRemoved: Bool
-    /// Set when a discovery sync retired this cartridge while it still had
-    /// work in flight. It is already out of the inventory, so nothing new
-    /// routes to it; the process stays alive until its
-    /// in-flight requests terminate or `retireDrainTimeout` expires.
-    /// Mirrors the reference `retiring_since`.
-    var retiringSince: Date?
-    /// Positive lifecycle phase. Distinct from `attachmentError`:
-    /// when `attachmentError != nil` this field is irrelevant
-    /// (consumers must check the error first). When
-    /// `attachmentError == nil`, the cartridge is dispatchable iff
-    /// `lifecycle == .operational`. Defaults to `.discovered`
-    /// (the safe sentinel — the host has not yet inspected /
-    /// verified / attached this cartridge).
-    var lifecycle: CartridgeLifecycle
+    /// The process of a start that has not ended, so that it can be stopped.
+    var startingPid: pid_t?
+    /// The calls that wait for the cartridge to start, in the order they came,
+    /// and every frame of theirs so far.
+    var keptCalls: [RxidKey] = []
+    var keptFrames: [(key: RxidKey, frame: Frame)] = []
+    /// Since when a cartridge that takes no new calls finishes those it serves,
+    /// for at most `retireDrainTimeout`. Mirrors the reference `retiring_since`.
+    var drainingSince: Date?
+    /// Whether the roster's own record says that it is refused: the cartridge
+    /// is announced by that one.
+    var refusedByRoster = false
     var readerThread: Thread?
     /// The cartridge's stderr, drained CONTINUOUSLY by `stderrThread` while
     /// the process lives (the reference host forwards it line by line). A
@@ -915,41 +918,25 @@ private class ManagedCartridge {
     var pendingDesired: DesiredCapacities
 
     init(
-        path: String,
-        cartridgeDir: String,
-        capGroups: [CapGroup],
-        bundleSHA256: String?,
-        lifecycle: CartridgeLifecycle = .discovered
+        path: String, interpreter: String?, cartridgeDir: String, identity: InstalledCartridgeRecord?, capGroups: [CapGroup],
+        bundleSHA256: String?, hosted: HostedCartridge
     ) {
-        // A recorded bundle hash describes a directory; a cartridge without
-        // one has nothing to hold to it.
-        precondition(
-            bundleSHA256 == nil || !cartridgeDir.isEmpty,
-            "BUG: a bundled cartridge registered without its directory (\(path))"
-        )
         self.path = path
+        self.interpreter = interpreter
         self.cartridgeDir = cartridgeDir
         self.bundleSHA256 = bundleSHA256
+        self.identity = identity
+        self.hosted = hosted
         self.manifest = Data()
         self.limits = Limits()
         self.capGroups = capGroups
-        self.running = false
         self.generation = 0
-        self.helloFailed = false
-        self.isRemoved = false
-        self.retiringSince = nil
-        self.lifecycle = lifecycle
         self.pendingHeartbeats = [:]
-        self.lastDeathMessage = nil
-        self.shutdownReason = nil
         self.memoryFootprintMb = 0
         self.memoryRssMb = 0
-        self.lastHeartbeatUnixSeconds = nil
         self.restartCount = 0
-        self.protocolDropsTotal = nil
         self.poolStates = [:]
         self.pendingDesired = [:]
-        self.attachmentError = nil
     }
 
     /// Advance the process identity before a spawn or teardown boundary.
@@ -960,156 +947,43 @@ private class ManagedCartridge {
         generation += 1
     }
 
-    /// Per-cartridge attachment failure, if any. Set by `recordAttachmentError` at
-    /// the HELLO / identity / spawn failure sites, surfaced up through
-    /// `installedCartridgeRecord()` into RelayNotify.
+    /// Why the cartridge is refused, for as long as it is.
     var attachmentError: CartridgeAttachmentError?
-
-    /// Whether discovery refused this install, for its `attachmentError`. It is
-    /// in the inventory only: never started, and no twin of an install the
-    /// host can attach. (the reference keeps these apart, as static inventory
-    /// records)
-    var refusedByDiscovery = false
-
-    /// The install directory's content hash, computed ONCE per process
-    /// lifetime (cleared on spawn so a re-spawn re-reads the install it is
-    /// actually launching — the reference host hashes once at registration).
-    /// `installedCartridgeRecord()` runs on every RelayNotify rebuild, under
-    /// the host lock, on the host loop; re-hashing a model cartridge there
-    /// (a gigabyte on a real install) took tens of seconds per rebuild and
-    /// starved the loop of the death and frame events it exists to serve.
-    var directoryHash: String?
-
-    func directoryHashMemo(_ dir: String) throws -> String {
-        if let hash = directoryHash { return hash }
-        let hash = try computeCartridgeDirectoryHash(atPath: dir)
-        directoryHash = hash
-        return hash
-    }
-
-    /// The content hash this cartridge's record carries. A bundled
-    /// cartridge's identity is the hash its build recorded; its directory is
-    /// held to it when the cartridge is started, not here. Any other
-    /// cartridge's is its directory's own hash, memoised.
-    func identityHash(_ dir: String) throws -> String {
-        if let recorded = bundleSHA256 { return recorded }
-        return try directoryHashMemo(dir)
-    }
-
-    func installedCartridgeRecord() -> InstalledCartridgeRecord? {
-        if isRemoved {
-            return nil
-        }
-        let baseRecord: InstalledCartridgeRecord
-        if cartridgeDir.isEmpty {
-            // Attached cartridge (no on-disk anchor) — pre-connected for
-            // in-process / interop / host-embedded use. Its identity is
-            // derived from the HELLO manifest (the same
-            // (registry_url, channel, id, version) four-tuple a
-            // registered install carries), with the sha256 taken over the
-            // manifest bytes — the only stable artefact available without
-            // a file on disk. Mirrors the reference
-            // `installed_cartridge_record_from_manifest`
-            // (capdag/src/bifaci/host_runtime.rs) and capdag-go's
-            // `installedCartridgeRecordFromManifest`. WITHOUT this an
-            // attached cartridge is silently dropped from every
-            // RelayNotify (identity gates advertisement), so the engine
-            // never learns it exists and the relay switch waits forever
-            // for capabilities. The one attachment error an attached
-            // cartridge holds is `duplicate` (a twin of another artifact
-            // of its identity on this host), which `refuseDuplicatesLocked`
-            // records from this very identity; any other is an upstream
-            // bug, so fail hard rather than manufacturing a placeholder id.
-            if let error = attachmentError, error.kind != .duplicate {
-                fatalError("BUG: attached cartridge (no cartridgeDir) carries the attachment error \(error.kind) — only a twin's duplicate is recorded on one")
-            }
-            guard let fromManifest = Self.installedCartridgeRecordFromManifest(manifest) else {
-                // Manifest does not parse — the record is honestly absent.
-                return nil
-            }
-            baseRecord = fromManifest
-        } else {
-            guard let dirRecord = buildInstalledCartridgeRecord(
-                cartridgeDir: cartridgeDir,
-                attachmentError: attachmentError,
-                hash: { try identityHash($0) }
-            ) else {
-                return nil
-            }
-            baseRecord = dirRecord
-        }
-        // Override the builder's default lifecycle (which is
-        // `.discovered`, the safe sentinel) with the per-cartridge
-        // tracked phase. The builder doesn't know about the host's
-        // `ManagedCartridge` state — so we layer the host-side
-        // truth on top here.
-        return InstalledCartridgeRecord(
-            registryURL: baseRecord.registryURL,
-            id: baseRecord.id,
-            channel: baseRecord.channel,
-            version: baseRecord.version,
-            sha256: baseRecord.sha256,
-            capGroups: baseRecord.capGroups,
-            attachmentError: attachmentError ?? baseRecord.attachmentError,
-            runtimeStats: baseRecord.runtimeStats,
-            lifecycle: lifecycle
-        )
-    }
 
     /// Whether the host left this cartridge unattached as a twin of another
     /// artifact of its identity.
     var isDuplicate: Bool {
-        attachmentError?.kind == .duplicate
+        attachmentError?.kind == .duplicate && !refusedByRoster
     }
 
-    /// What a call addressed to this cartridge is told when the cartridge
-    /// cannot serve it (`namedRefusal`), or nil when it can. One whose
-    /// handshake failed, or that cannot be started at all, is
-    /// `CARTRIDGE_UNAVAILABLE`; one the host refused — a twin of another
-    /// artifact of its identity, a failed identity check, a misplaced or
-    /// changed install — is `CARTRIDGE_REFUSED` with the refusal's words. One
-    /// the discovery scan is still inspecting or verifying has cleared no
-    /// gate yet and is `CARTRIDGE_UNAVAILABLE`, naming that phase; a
-    /// registered cartridge (`.discovered`, the sentinel `registerCartridge`
-    /// leaves) is started on demand. (matches Rust
-    /// `ManagedCartridge::named_refusal`, whose host has no discovery phases)
-    func namedRefusal(_ target: CartridgeAddress) -> (code: String, message: String)? {
-        if helloFailed {
-            if let error = attachmentError,
-               ![CartridgeAttachmentErrorKind.handshakeFailed, .manifestInvalid, .incompatible, .entryPointMissing].contains(error.kind)
-            {
-                return ("CARTRIDGE_REFUSED", error.message)
-            }
-            return ("CARTRIDGE_UNAVAILABLE", "Cartridge '\(target)' failed handshake and cannot be spawned")
+    /// Its caps, as URNs, each once.
+    var capUrns: [String] {
+        var seen = Set<String>()
+        return capGroups.flatMap { $0.caps.map(\.urn) }.filter { seen.insert($0).inserted }
+    }
+
+    /// The address a call names it by, in words; nil for one with no identity.
+    var addressText: String? {
+        identity.map {
+            cartridgeAddressText(registryURL: $0.registryURL, channel: $0.channel, id: $0.id, version: $0.version, sha256: $0.sha256)
         }
-        if lifecycle == .inspecting || lifecycle == .verifying {
-            return ("CARTRIDGE_UNAVAILABLE", "Cartridge '\(target)' is \(lifecycle.rawValue), not yet operational")
+    }
+
+    /// The record the host announces of it, with `stats`: attached with its
+    /// caps, or refused with why and the caps it is known to have.
+    func record(_ stats: CartridgeRuntimeStats) -> InstalledCartridgeRecord? {
+        guard let identity, !hosted.isRetired, !refusedByRoster else { return nil }
+        guard !hosted.isAttached else {
+            return InstalledCartridgeRecord(
+                registryURL: identity.registryURL, id: identity.id, channel: identity.channel, version: identity.version,
+                sha256: identity.sha256, capGroups: capGroups, runtimeStats: stats)
         }
-        return nil
-    }
-
-    /// Build the install identity for a cartridge attached over raw
-    /// streams (no on-disk anchor: the dev / host-embedded / interop
-    /// path). The identity four-tuple `(registry_url, channel, id,
-    /// version)` comes from the HELLO manifest; the sha256 is taken over
-    /// the manifest bytes (the only stable artefact available without a
-    /// file on disk). An attached cartridge has already completed
-    /// HELLO + identity verification by the time this is called, so it is
-    /// operational by construction. Mirrors the reference
-    /// `installed_cartridge_record_from_manifest`. Returns nil if the
-    /// manifest does not parse (the caller still attaches; the record is
-    /// honestly absent).
-    static func installedCartridgeRecordFromManifest(_ manifest: Data) -> InstalledCartridgeRecord? {
-        return Bifaci.installedCartridgeRecordFromManifest(manifest)
-    }
-
-    /// Record a per-cartridge attachment failure and mark the cartridge as
-    /// permanently broken (no on-demand respawn).
-    ///
-    /// Callers are expected to hold the host's `stateLock`.
-    func recordAttachmentError(kind: CartridgeAttachmentErrorKind, message: String) {
-        helloFailed = true
-        attachmentError = CartridgeAttachmentError.now(kind: kind, message: message)
+        guard let attachmentError else {
+            preconditionFailure("BUG: cartridge \(addressText ?? path) is refused and does not say why")
+        }
+        return InstalledCartridgeRecord(
+            registryURL: identity.registryURL, id: identity.id, channel: identity.channel, version: identity.version,
+            sha256: identity.sha256, attachmentError: attachmentError, declaredCaps: capUrns, runtimeStats: stats)
     }
 
     static func attached(
@@ -1118,19 +992,13 @@ private class ManagedCartridge {
         capGroups: [CapGroup],
         poolStates: PoolStates
     ) -> ManagedCartridge {
-        let cartridge = ManagedCartridge(path: "", cartridgeDir: "", capGroups: capGroups, bundleSHA256: nil)
+        let cartridge = ManagedCartridge(
+            path: "", interpreter: nil, cartridgeDir: "", identity: installedCartridgeRecordFromManifest(manifest), capGroups: capGroups,
+            bundleSHA256: nil, hosted: .connected())
         cartridge.manifest = manifest
         cartridge.limits = limits
-        cartridge.running = true
         cartridge.generation = 1
         cartridge.poolStates = poolStates
-        // Attached ⇒ HELLO + identity verification already succeeded ⇒
-        // operational (and therefore dispatchable). Without this the
-        // default `.discovered` lifecycle would hold the cartridge out of
-        // the dispatchable set in `installedCartridgeRecord()` even though
-        // it is live. Mirrors the `Lifecycle: Operational` the reference /
-        // capdag-go stamp on the manifest-derived attached record.
-        cartridge.lifecycle = .operational
         return cartridge
     }
 
@@ -1353,6 +1221,24 @@ public final class CartridgeHost: @unchecked Sendable {
     private var incomingToPeerRids: [RxidKey: [MessageId]] = [:]
     private var incomingToPeerRidsTouched: [RxidKey: UInt64] = [:]
 
+    /// The calls kept for a cartridge that is starting, each by the slot it
+    /// waits for.
+    private var keptFor: [RxidKey: Int] = [:]
+
+    /// What the last roster refuses or holds back: announced, and never started.
+    private var refused: [InstalledCartridgeRecord] = []
+
+    /// Whether the host has looked at what is installed.
+    private var discovered: Bool
+
+    /// The cartridges whose process is to be stopped, once the event that
+    /// decided so has been handled. Guarded by `stateLock`.
+    private var toStop: [(idx: Int, generation: UInt64)] = []
+
+    /// Whether `run()`'s loop is taking events: a roster is then applied there,
+    /// in order with every call and every start.
+    private var loopRuns = false
+
     /// Aggregate capabilities (serialized JSON manifest of all cartridge caps).
     private var _capabilities: Data = Data()
 
@@ -1480,28 +1366,31 @@ public final class CartridgeHost: @unchecked Sendable {
     /// maps cannot grow past their primary tables.
     private func gcRoutingTablesIfNeededLocked() {
         if incomingRxids.count >= Self.routingTableSoftWatermark {
-            gcRoutingTableLocked(
+            // A call that is no longer tracked is one its cartridge no longer
+            // serves: it must not hold up the cartridge's end for ever.
+            let evicted = gcRoutingTableLocked(
                 tableName: "incomingRxids",
                 primary: &incomingRxids,
                 touched: &incomingRxidsTouched
             )
+            for idx in evicted { servedLocked(idx) }
         }
         if outgoingRids.count >= Self.routingTableSoftWatermark {
-            gcRoutingTableLocked(
+            _ = gcRoutingTableLocked(
                 tableName: "outgoingRids",
                 primary: &outgoingRids,
                 touched: &outgoingRidsTouched
             )
         }
         if incomingToPeerRids.count >= Self.routingTableSoftWatermark {
-            gcRoutingTableLocked(
+            _ = gcRoutingTableLocked(
                 tableName: "incomingToPeerRids",
                 primary: &incomingToPeerRids,
                 touched: &incomingToPeerRidsTouched
             )
         }
         if outgoingMaxSeq.count >= Self.routingTableSoftWatermark {
-            gcRoutingTableLocked(
+            _ = gcRoutingTableLocked(
                 tableName: "outgoingMaxSeq",
                 primary: &outgoingMaxSeq,
                 touched: &outgoingMaxSeqTouched
@@ -1509,7 +1398,7 @@ public final class CartridgeHost: @unchecked Sendable {
         }
     }
 
-    /// Generic GC pass: drop the oldest
+    /// Generic GC pass, which gives back what it dropped: drop the oldest
     /// `routingTableGcEvictionFraction` of `primary` (and its
     /// matching `touched` entries) by `touchedAt` ascending. Keys
     /// missing from `touched` are treated as oldest (touchedAt = 0)
@@ -1520,7 +1409,8 @@ public final class CartridgeHost: @unchecked Sendable {
         tableName: String,
         primary: inout [K: V],
         touched: inout [K: UInt64]
-    ) {
+    ) -> [V] {
+        var evicted: [V] = []
         let beforeCount = primary.count
         let evictCount = max(1, Int(Double(beforeCount) * Self.routingTableGcEvictionFraction))
         // Build (key, touchedAt) pairs and pick the oldest N.
@@ -1534,7 +1424,7 @@ public final class CartridgeHost: @unchecked Sendable {
         let sorted = candidates.sorted { $0.1 < $1.1 }
         let victims = sorted.prefix(evictCount)
         for (key, _) in victims {
-            primary.removeValue(forKey: key)
+            if let value = primary.removeValue(forKey: key) { evicted.append(value) }
             touched.removeValue(forKey: key)
         }
         routingTableGcRunsTotal &+= 1
@@ -1556,7 +1446,7 @@ public final class CartridgeHost: @unchecked Sendable {
             let extras: [(K, UInt64)] = primary.keys.map { ($0, touched[$0] ?? 0) }
             let extrasSorted = extras.sorted { $0.1 < $1.1 }
             for (key, _) in extrasSorted.prefix(extraEvict) {
-                primary.removeValue(forKey: key)
+                if let value = primary.removeValue(forKey: key) { evicted.append(value) }
                 touched.removeValue(forKey: key)
             }
             routingTableGcEvictedTotal &+= UInt64(extraEvict)
@@ -1564,6 +1454,7 @@ public final class CartridgeHost: @unchecked Sendable {
                    "[routing-gc] table=%{public}@ HARD CAP secondary pass evicted=%{public}d new_size=%{public}d",
                    tableName, extraEvict, primary.count)
         }
+        return evicted
     }
 
     /// Cartridge events from reader threads.
@@ -1610,7 +1501,18 @@ public final class CartridgeHost: @unchecked Sendable {
     ///
     /// After creation, register cartridges with `registerCartridge()` or
     /// attach pre-connected cartridges with `attachCartridge()`, then call `run()`.
-    public init() {}
+    ///
+    /// `discovered`: whether the host knows what is installed on it. One whose
+    /// owner still has to look says false, and is told what was found with
+    /// `syncRoster`; until then it announces that it has not looked.
+    public init(discovered: Bool = true) {
+        self.discovered = discovered
+        // What it has to announce is there before anything is known of it: who
+        // connects it asks for that first.
+        stateLock.lock()
+        rebuildCapabilities()
+        stateLock.unlock()
+    }
 
     // MARK: - Cartridge Management
 
@@ -1621,78 +1523,110 @@ public final class CartridgeHost: @unchecked Sendable {
     ///
     /// - Parameters:
     ///   - path: Path to the entry point binary (resolved from cartridge.json)
+    ///   - interpreter: The interpreter a script entry is started under, as its
+    ///     install recorded it (`CartridgeJson.interpreter`).
     ///   - cartridgeDir: Path to the version directory containing cartridge.json
     ///   - capGroups: Cap groups parsed from the cartridge's HELLO
     ///     manifest at discovery time, advertised in RelayNotify; we
     ///     don't carry a parallel flat cap list that could drift.
     ///   - bundleSHA256: For a bundled cartridge, the directory hash its
     ///     build's signed bundle manifest records (`DiscoveredCartridge.directory`'s
-    ///     `bundleSHA256`); `nil` for an installed or dev one. When given it
+    ///     `sha256`); `nil` for an installed or dev one. When given it
     ///     is the cartridge's identity, the directory is not hashed here, and
     ///     the directory is held to it each time the cartridge is started.
-    public func registerCartridge(path: String, cartridgeDir: String, capGroups: [CapGroup], bundleSHA256: String?) {
-        stateLock.lock()
+    public func registerCartridge(
+        path: String, interpreter: String? = nil, cartridgeDir: String, capGroups: [CapGroup], bundleSHA256: String?
+    ) {
+        let identity = buildInstalledCartridgeRecord(
+            cartridgeDir: cartridgeDir, attachmentError: nil,
+            hash: { try bundleSHA256 ?? computeCartridgeDirectoryHash(atPath: $0) })
         let cartridge = ManagedCartridge(
-            path: path, cartridgeDir: cartridgeDir, capGroups: capGroups, bundleSHA256: bundleSHA256
-        )
+            path: path, interpreter: interpreter, cartridgeDir: cartridgeDir, identity: identity, capGroups: capGroups,
+            bundleSHA256: bundleSHA256,
+            hosted: HostedCartridge(attached: identity?.attachmentError == nil))
+        cartridge.attachmentError = identity?.attachmentError
+        stateLock.lock()
         cartridges.append(cartridge)
-        refuseDuplicatesLocked()
+        refuseTwinsLocked()
         rebuildCapabilities()
         stateLock.unlock()
+        stopDecided()
+    }
+
+    /// Take `event` at the cartridge at `idx`; what the host does. Stopping its
+    /// process, and the time it has to finish, are seen to here. Caller holds
+    /// `stateLock`.
+    @discardableResult
+    private func onLocked(_ idx: Int, _ event: CapDAGFormal.HostedEvent) -> CapDAGFormal.HostedAct {
+        let cartridge = cartridges[idx]
+        let act = cartridge.hosted.on(event)
+        switch act {
+        case .drain:
+            if cartridge.drainingSince == nil { cartridge.drainingSince = Date() }
+        case .stop:
+            cartridge.drainingSince = nil
+            cartridge.shutdownReason = .rosterRetired
+            toStop.append((idx: idx, generation: cartridge.generation))
+        case .nothing, .deliver, .start, .keep, .refuseCall, .deliverKept, .refuseKept, .stopAndRefuseKept, .endKept:
+            break
+        }
+        return act
+    }
+
+    /// Stop every process a decision since the last time ended. Called without
+    /// `stateLock`, once the event that decided it has been handled.
+    private func stopDecided() {
+        while true {
+            stateLock.lock()
+            guard !toStop.isEmpty else {
+                stateLock.unlock()
+                return
+            }
+            let next = toStop.removeFirst()
+            stateLock.unlock()
+            handleCartridgeDeath(cartridgeIdx: next.idx, generation: next.generation, stream: nil)
+        }
     }
 
     /// Leave unattached every cartridge another artifact of whose full
     /// identity (registry, channel, id, version and directory SHA-256) is on
-    /// this host. A call is addressed to a cartridge by its identity, so two
-    /// of one identity cannot be addressed apart: each carries the attachment
-    /// error `duplicate`, naming the identity and where each is, and none of
-    /// their caps is advertised. One that is running drains its calls and is
-    /// shut down, as a retired cartridge is. A cartridge whose twin has gone
-    /// is attached again. An install discovery refused keeps its own error and
-    /// is nobody's twin. Run after every change to the cartridges. Caller
-    /// must hold `stateLock`. (matches Rust `refuse_duplicates`)
-    private func refuseDuplicatesLocked() {
-        struct Identity: Hashable {
-            let registryURL: String?
-            let channel: String
-            let id: String
-            let version: String
-            let sha256: String
+    /// this host, by the model's `twinsOf`. A call is addressed to a cartridge
+    /// by its identity, so two of one identity cannot be addressed apart: each
+    /// carries the attachment error `duplicate`, naming the identity and where
+    /// each is. One whose twin has gone is attached again. What the roster
+    /// refuses keeps its own error and is nobody's twin. Run after every change
+    /// to the cartridges. Caller must hold `stateLock`.
+    private func refuseTwinsLocked() {
+        let held = cartridges.indices.filter { idx in
+            let cartridge = cartridges[idx]
+            return cartridge.identity != nil && (cartridge.hosted.isAttached || cartridge.isDuplicate) && !cartridge.hosted.isRetired
         }
-        let identities: [Identity?] = cartridges.map { cartridge in
-            guard !cartridge.isRemoved, !cartridge.refusedByDiscovery,
-                  let record = cartridge.installedCartridgeRecord() else { return nil }
-            return Identity(
-                registryURL: record.registryURL, channel: record.channel,
-                id: record.id, version: record.version, sha256: record.sha256
-            )
-        }
-        for (idx, cartridge) in cartridges.enumerated() {
-            guard let identity = identities[idx] else { continue }
-            let twins = identities.indices.filter { identities[$0] == identity }
-            if twins.count == 1 {
+        let twins = Dictionary(uniqueKeysWithValues: Bifaci.twins(held.map { cartridges[$0].addressText! }) {
+            cartridgeLocationLocked(held[$0])
+        }.map { (held[$0.at], $0.message) })
+        for idx in held {
+            let cartridge = cartridges[idx]
+            guard let message = twins[idx] else {
                 if cartridge.isDuplicate {
                     cartridge.attachmentError = nil
-                    cartridge.helloFailed = false
-                    cartridge.retiringSince = nil
+                    attachLocked(idx)
                 }
                 continue
             }
-            let address = cartridgeAddressText(
-                registryURL: identity.registryURL, channel: identity.channel,
-                id: identity.id, version: identity.version, sha256: identity.sha256
-            )
-            let places = twins.map { cartridgeLocationLocked($0) }
-            let message = "cartridge \(address) is on this host \(twins.count) times (\(places.joined(separator: ", "))): "
-                + "a call is addressed to a cartridge by its identity, so none of them is attached; remove all but one"
-            if !(cartridge.isDuplicate && cartridge.attachmentError?.message == message) {
-                cartridge.recordAttachmentError(kind: .duplicate, message: message)
+            if cartridge.attachmentError?.message != message {
+                cartridge.attachmentError = .now(kind: .duplicate, message: message)
             }
-            cartridge.helloFailed = true
-            if cartridge.running && cartridge.retiringSince == nil {
-                cartridge.retiringSince = Date()
-            }
+            onLocked(idx, .refuse(atOnce: false))
         }
+    }
+
+    /// The cartridge at `idx` is attached, with the process it has: one that
+    /// was finishing its calls goes on. Caller holds `stateLock`.
+    private func attachLocked(_ idx: Int) {
+        let cartridge = cartridges[idx]
+        cartridge.drainingSince = nil
+        cartridge.refusedByRoster = false
+        onLocked(idx, .attach)
     }
 
     /// Where the cartridge at `idx` is, as a refusal names it: its version
@@ -1705,288 +1639,119 @@ public final class CartridgeHost: @unchecked Sendable {
         return "attached connection \(idx)"
     }
 
-    /// Outcome of probing one cartridge directory during discovery.
+    /// Everything installed, in place of what the host was told before: what it
+    /// attaches, and what it refuses or holds back, with why.
     ///
-    /// - `.inProgress`: cartridge is mid-lifecycle (`.inspecting`,
-    ///   `.verifying`). No caps registered with the engine; UI shows
-    ///   the in-progress badge. The host keeps an entry so the next
-    ///   `syncDiscoveryOutcomes` call doesn't drop the cartridge as
-    ///   "removed from disk".
-    /// - `.discovered`: HELLO + manifest-parse succeeded; the host can
-    ///   spawn it on demand. Lifecycle is `.operational` from the
-    ///   moment this outcome is published.
-    /// - `.failed`: Discovery-time probe failed (manifest invalid, HELLO
-    ///   timed out, entry point missing, quarantined, etc.). The
-    ///   cartridge is kept as a non-spawnable entry so the attachment
-    ///   error surfaces through `RelayNotify`.
-    public enum DiscoveredCartridgeOutcome {
-        /// Cartridge is still progressing through the lifecycle —
-        /// hash being computed, registry verdict pending, etc. No
-        /// caps are registered with the engine while in this state;
-        /// the host's `installed_cartridges` snapshot includes the
-        /// cartridge with its current `lifecycle` so the UI can
-        /// render the in-progress badge.
-        case inProgress(
-            path: String,
-            cartridgeDir: String,
-            lifecycle: CartridgeLifecycle
-        )
-        /// Discovery probe succeeded. `capGroups` carries the
-        /// cartridge's full manifest structure (parsed from HELLO at
-        /// probe time). The host derives the flat cap-URN list from
-        /// these groups when needed (cap-table / RelayNotify).
-        /// Lifecycle is implicitly `.operational`. `bundleSHA256` is,
-        /// for a bundled cartridge, the directory hash its build's signed
-        /// bundle manifest records, which the host holds the directory to
-        /// each time it starts the cartridge; `nil` for any other.
-        case discovered(
-            path: String,
-            cartridgeDir: String,
-            capGroups: [CapGroup],
-            bundleSHA256: String?
-        )
-        case failed(
-            path: String,
-            cartridgeDir: String,
-            kind: CartridgeAttachmentErrorKind,
-            message: String
-        )
-
-        var path: String {
-            switch self {
-            case .inProgress(let path, _, _): return path
-            case .discovered(let path, _, _, _): return path
-            case .failed(let path, _, _, _): return path
-            }
-        }
-
-        var cartridgeDir: String {
-            switch self {
-            case .inProgress(_, let dir, _): return dir
-            case .discovered(_, let dir, _, _): return dir
-            case .failed(_, let dir, _, _): return dir
-            }
-        }
-    }
-
-    /// Reconcile the host's cartridge state with the current on-disk truth,
-    /// accepting both successfully discovered cartridges and discovery failures.
+    /// Applied on the host's loop while that runs, in order with every call and
+    /// with the end of every start, so a start never sees half of it. A
+    /// cartridge is the same when its full identity, its content's hash
+    /// included, and its directory are:
     ///
-    /// After a rescan, the XPC service calls this with one outcome per
-    /// cartridge version directory it walked. Failed outcomes are kept as
-    /// non-spawnable entries so their attachment errors propagate through
-    /// `RelayNotify` — the UI then knows *which* cartridge broke and *why*.
+    /// - one attached again keeps the process it has, and one that was refused
+    ///   may be started again. Its next start is by the entry and interpreter
+    ///   its record names now;
+    /// - one refused takes no new call and finishes those it serves, for at
+    ///   most `retireDrainTimeout`; one its operator disabled is stopped at once;
+    /// - one no longer there is retired, and finishes in the same way. The same
+    ///   version with other bytes is a new cartridge beside it.
     ///
-    /// Semantics:
-    /// - **Same path, now discovered**: keep, update capGroups, clear any prior
-    ///   attachment error.
-    /// - **Same path, still failed**: update the attachment-error record with
-    ///   the latest classification/message.
-    /// - **Path gone**: kill the process if running and tombstone the
-    ///   slot. The scan is authoritative about what exists on disk, so the
-    ///   cartridge stops contributing installed-cartridge records and caps.
-    ///   The slot itself is retained so any in-flight reader / death event
-    ///   keyed by the historical cartridge index still resolves to the same
-    ///   managed cartridge and can drain routing state safely.
-    /// - **New path**: append a fresh entry (spawnable or failed-record).
-    ///
-    /// Matches by **path**, not by cap set — URN strings are not stable across
-    /// rescans (quoting and tag order may differ), but the binary path is.
-    /// Index of a cartridge in `cartridges` (slots are stable for the host's
-    /// lifetime, so identity comparison is the address of the class instance).
-    /// Caller must hold `stateLock`.
-    private func cartridgeIndex(of cartridge: ManagedCartridge) -> Int {
-        for (idx, candidate) in cartridges.enumerated() where candidate === cartridge {
-            return idx
-        }
-        return -1
-    }
-
-    /// Requests this cartridge is currently serving or awaiting a peer
-    /// response for. Both directions count: killing mid-peer-call strands the
-    /// caller just as surely as killing mid-request. Caller must hold
-    /// `stateLock`. Mirrors the reference `in_flight_count`.
-    private func inFlightCountLocked(cartridgeIdx: Int) -> Int {
-        guard cartridgeIdx >= 0 else { return 0 }
-        var n = 0
-        for (_, idx) in incomingRxids where idx == cartridgeIdx { n += 1 }
-        for (_, idx) in outgoingRids where idx == cartridgeIdx { n += 1 }
-        return n
-    }
-
-    /// Kill a retired cartridge, declaring the retirement as the reason so its
-    /// pending work is attributed to the environment rather than reported as a
-    /// cancellation. Caller must hold `stateLock`. Mirrors `retire_kill`.
-    private func retireKillLocked(_ cartridge: ManagedCartridge) {
-        cartridge.retiringSince = nil
-        cartridge.shutdownReason = .rosterRetired
-        cartridge.killProcess()
-        cartridge.writerLock.lock()
-        cartridge.writer?.close()
-        cartridge.writer = nil
-        cartridge.writerLock.unlock()
-        cartridge.stdoutHandle = nil
-        cartridge.stderrHandle = nil
-        cartridge.running = false
-        cartridge.lastDeathMessage = nil
-        cartridge.pendingHeartbeats.removeAll()
-    }
-
-    /// Kill retired cartridges that have finished draining, and any whose
-    /// drain outlived `retireDrainTimeout`. Called on the host's periodic
-    /// stats tick. Caller must hold `stateLock`. Mirrors the reference
-    /// `reap_drained_cartridges`.
-    func reapDrainedCartridgesLocked() {
-        let now = Date()
-        for (idx, cartridge) in cartridges.enumerated() {
-            guard let since = cartridge.retiringSince else { continue }
-            if !cartridge.running {
-                cartridge.retiringSince = nil
-                continue
-            }
-            let drained = inFlightCountLocked(cartridgeIdx: idx) == 0
-            let expired = now.timeIntervalSince(since) >= Self.retireDrainTimeout
-            if drained || expired {
-                retireKillLocked(cartridge)
-            }
-        }
-    }
-
-    public func syncDiscoveryOutcomes(_ outcomes: [DiscoveredCartridgeOutcome]) {
+    /// (matches Rust `CartridgeProcessHandle::sync_roster`)
+    public func syncRoster(_ roster: Roster) {
         stateLock.lock()
-        defer {
-            rebuildCapabilities()
-            stateLock.unlock()
+        let onLoop = loopRuns
+        stateLock.unlock()
+        if onLoop {
+            pushEvent(.roster(roster))
+        } else {
+            apply(roster)
         }
+    }
 
-        // Build a lookup: path → index in `outcomes`.
-        let outcomeByPath: [String: Int] = {
-            var map = [String: Int]()
-            for (i, outcome) in outcomes.enumerated() {
-                map[outcome.path] = i
-            }
-            return map
-        }()
-
-        var matchedOutcomeIndices = Set<Int>()
-
-        // Walk existing cartridges and reconcile with the new outcomes.
-        // Slots are stable for the lifetime of the host: reader /
-        // death events carry cartridge indices captured when the
-        // thread was spawned, so discovery must not renumber the
-        // backing array under them.
-        for cartridge in cartridges {
-            if cartridge.path.isEmpty {
-                continue
-            }
-            cartridge.refusedByDiscovery = false
-            if let outcomeIdx = outcomeByPath[cartridge.path] {
-                matchedOutcomeIndices.insert(outcomeIdx)
-                // A roster that flaps — retire, then restore the same path
-                // moments later, exactly what a transient registry outage
-                // produces — must find the DRAINING process again rather than
-                // leave it to die. Un-retiring keeps the live process, its warm
-                // model, and its queue.
-                cartridge.retiringSince = nil
-                if cartridge.shutdownReason == .rosterRetired {
-                    cartridge.shutdownReason = nil
-                }
-                cartridge.isRemoved = false
-                switch outcomes[outcomeIdx] {
-                case .inProgress(_, _, let lifecycle):
-                    // Mid-lifecycle update: cartridge is now in
-                    // `.inspecting` / `.verifying` etc. Don't
-                    // touch capGroups (they may already be empty
-                    // — they will be populated when the host
-                    // promotes this cartridge to `.discovered` /
-                    // operational). Don't set helloFailed —
-                    // in-progress is not a failure state. Clear
-                    // any stale attachment error from a prior
-                    // pass so the UI doesn't show the old reason
-                    // alongside the in-progress badge.
-                    cartridge.capGroups = []
-                    cartridge.bundleSHA256 = nil
-                    cartridge.helloFailed = false
-                    cartridge.attachmentError = nil
-                    cartridge.lifecycle = lifecycle
-                case .discovered(_, _, let capGroups, let bundleSHA256):
-                    // Clear any prior attachment error — the probe succeeded
-                    // this time around. Update cap_groups so the host's
-                    // RelayNotify carries them on the wire even before the
-                    // cartridge is spawned for a real REQ.
-                    cartridge.capGroups = capGroups
-                    cartridge.bundleSHA256 = bundleSHA256
-                    cartridge.helloFailed = false
-                    cartridge.attachmentError = nil
-                    cartridge.lifecycle = .operational
-                case .failed(_, _, let kind, let message):
-                    // Still broken on this pass — refresh the error so the
-                    // latest detected reason propagates. Lifecycle is
-                    // irrelevant per the mutual-exclusivity contract;
-                    // keep the safe sentinel.
-                    cartridge.capGroups = []
-                    cartridge.bundleSHA256 = nil
-                    cartridge.refusedByDiscovery = true
-                    cartridge.recordAttachmentError(kind: kind, message: message)
-                    cartridge.lifecycle = .discovered
-                }
-            } else {
-                // Cartridge path no longer on disk — uninstalled or
-                // replaced. Retain the slot so any in-flight reader /
-                // death event keyed by the historical cartridgeIdx
-                // still resolves to the same ManagedCartridge.
-                //
-                // Retire = stop giving it NEW work. Clearing capGroups and
-                // setting isRemoved does that immediately; whether the
-                // PROCESS dies now depends on whether it is mid-request.
-                cartridge.capGroups = []
+    private func apply(_ roster: Roster) {
+        stateLock.lock()
+        discovered = true
+        refused = roster.refused
+        // Slots are stable for the lifetime of the host: reader and death
+        // events carry the index they were given, so none is renumbered.
+        var taken = Set<Int>()
+        for idx in cartridges.indices where !cartridges[idx].path.isEmpty {
+            let cartridge = cartridges[idx]
+            if let place = roster.attached.indices.first(where: { place in
+                let found = roster.attached[place]
+                return !taken.contains(place) && found.versionDir == cartridge.cartridgeDir
+                    && cartridge.identity.map { found.address.names($0) } == true
+            }) {
+                taken.insert(place)
+                cartridge.capGroups = roster.attached[place].capGroups
+                cartridge.path = roster.attached[place].entryPoint
+                cartridge.interpreter = roster.attached[place].interpreter
                 cartridge.attachmentError = nil
-                cartridge.helloFailed = false
-                cartridge.lifecycle = .discovered
-                cartridge.isRemoved = true
-                if !cartridge.running {
-                    continue
-                }
-                if inFlightCountLocked(cartridgeIdx: cartridgeIndex(of: cartridge)) == 0 {
-                    retireKillLocked(cartridge)
-                } else {
-                    // DRAIN. Killing here would ERR every in-flight request of
-                    // a cartridge that is healthy and doing exactly what it was
-                    // asked to do. It finishes, then dies (see
-                    // `reapDrainedCartridgesLocked`).
-                    cartridge.retiringSince = Date()
-                }
+                attachLocked(idx)
+            } else if let record = roster.refused.first(where: { record in
+                cartridge.identity.map { Self.sameArtifact($0, record) } == true
+            }) {
+                cartridge.attachmentError = record.attachmentError
+                cartridge.refusedByRoster = true
+                let disabled = record.attachmentError?.kind == .disabled
+                onLocked(idx, .refuse(atOnce: disabled))
+                // A start under way is ended for one that is to stop now; its
+                // end finds the cartridge refused.
+                if disabled, let pid = cartridge.startingPid { kill(pid, SIGKILL) }
+            } else {
+                cartridge.attachmentError = nil
+                cartridge.refusedByRoster = false
+                onLocked(idx, .retire)
             }
         }
-
-        // Append genuinely new outcomes (path not yet tracked by the host).
-        for (i, outcome) in outcomes.enumerated() where !matchedOutcomeIndices.contains(i) {
-            switch outcome {
-            case .inProgress(let path, let dir, let lifecycle):
-                let cartridge = ManagedCartridge(
-                    path: path, cartridgeDir: dir, capGroups: [], bundleSHA256: nil, lifecycle: lifecycle
-                )
-                cartridges.append(cartridge)
-            case .discovered(let path, let dir, let capGroups, let bundleSHA256):
-                let cartridge = ManagedCartridge(
-                    path: path, cartridgeDir: dir, capGroups: capGroups,
-                    bundleSHA256: bundleSHA256, lifecycle: .operational
-                )
-                cartridges.append(cartridge)
-            case .failed(let path, let dir, let kind, let message):
-                let cartridge = ManagedCartridge(
-                    path: path, cartridgeDir: dir, capGroups: [], bundleSHA256: nil
-                )
-                cartridge.refusedByDiscovery = true
-                cartridge.recordAttachmentError(kind: kind, message: message)
-                cartridges.append(cartridge)
-            }
+        for (place, found) in roster.attached.enumerated() where !taken.contains(place) {
+            let address = found.address
+            cartridges.append(ManagedCartridge(
+                path: found.entryPoint, interpreter: found.interpreter, cartridgeDir: found.versionDir,
+                identity: InstalledCartridgeRecord(
+                    registryURL: address.registryURL, id: address.id, channel: address.channel.asString,
+                    version: address.version, sha256: address.sha256, capGroups: [], runtimeStats: nil),
+                capGroups: found.capGroups, bundleSHA256: found.bundled ? address.sha256 : nil,
+                hosted: HostedCartridge(attached: true)))
         }
+        refuseTwinsLocked()
+        rebuildCapabilities()
+        stateLock.unlock()
+        stopDecided()
+    }
 
-        // An outcome above clears a twin's refusal with the rest of its
-        // record; twins still on disk are refused again, and a former twin
-        // whose other artifact left is attached.
-        refuseDuplicatesLocked()
+    private static func sameArtifact(_ a: InstalledCartridgeRecord, _ b: InstalledCartridgeRecord) -> Bool {
+        a.registryURL == b.registryURL && a.channel == b.channel && a.id == b.id && a.version == b.version && a.sha256 == b.sha256
+    }
+
+    /// End the time of the cartridges that have been finishing their calls for
+    /// `retireDrainTimeout`. Called on the host's periodic stats tick. Caller
+    /// must hold `stateLock`. Mirrors the reference `reap_drained_cartridges`.
+    private func endOverdueDrainsLocked() {
+        let now = Date()
+        for idx in cartridges.indices {
+            guard let since = cartridges[idx].drainingSince,
+                  now.timeIntervalSince(since) >= Self.retireDrainTimeout else { continue }
+            cartridges[idx].drainingSince = nil
+            onLocked(idx, .expired)
+        }
+    }
+
+    /// The call `key` has ended at the cartridge that serves it: what was kept
+    /// of it is released, and its later frames are stragglers. Caller holds
+    /// `stateLock`.
+    private func endCallLocked(_ key: RxidKey) {
+        incomingBodyDone.remove(key)
+        incomingResponseDone.remove(key)
+        incomingRxidsTouched.removeValue(forKey: key)
+        noteReleasedRidLocked(key.rid)
+        guard let idx = incomingRxids.removeValue(forKey: key) else { return }
+        servedLocked(idx)
+    }
+
+    /// The cartridge at `idx` serves one call less. Caller holds `stateLock`.
+    private func servedLocked(_ idx: Int) {
+        guard cartridges.indices.contains(idx), cartridges[idx].hosted.isRunning else { return }
+        onLocked(idx, .ended)
     }
 
     /// Attach a pre-connected cartridge (already running, ready for handshake).
@@ -2041,7 +1806,7 @@ public final class CartridgeHost: @unchecked Sendable {
         stateLock.lock()
         let idx = cartridges.count
         cartridges.append(cartridge)
-        refuseDuplicatesLocked()
+        refuseTwinsLocked()
         // The identity check is the only request a cartridge serves before
         // its policy; it is given the policy before anything is routed.
         givePolicyLocked(idx)
@@ -2050,6 +1815,7 @@ public final class CartridgeHost: @unchecked Sendable {
         let observerName = (cartridge.path as NSString).lastPathComponent
         let observerCaps = capUrns
         stateLock.unlock()
+        stopDecided()
 
         // Start reader thread for this cartridge
         startCartridgeReaderThread(
@@ -2110,6 +1876,7 @@ public final class CartridgeHost: @unchecked Sendable {
         // Send initial RelayNotify with capabilities from any already-attached cartridges.
         // Cartridges attached before run() was called won't have sent their RelayNotify yet.
         stateLock.lock()
+        loopRuns = true
         rebuildCapabilities()
         stateLock.unlock()
 
@@ -2154,7 +1921,7 @@ public final class CartridgeHost: @unchecked Sendable {
         }
         statsTimer.resume()
 
-        // Heartbeat probe timer — sends a heartbeat REQ to every
+        // Heartbeat probe timer — sends a heartbeat to every
         // running cartridge at HEARTBEAT_INTERVAL. Each cartridge replies with
         // a heartbeat carrying its self-reported memory footprint
         // in `meta` (footprint_mb / rss_mb). The host's
@@ -2253,11 +2020,9 @@ public final class CartridgeHost: @unchecked Sendable {
                     // stats for non-running cartridges change only at
                     // spawn/death boundaries which already trigger a rebuild.
                     stateLock.lock()
-                    // Retired-but-draining cartridges are reaped here: the
-                    // tick is the host's regular opportunity to notice that
-                    // the last in-flight request of a retired install has
-                    // terminated.
-                    reapDrainedCartridgesLocked()
+                    // The tick is the host's regular opportunity to notice
+                    // that the time of one finishing its calls is over.
+                    endOverdueDrainsLocked()
                     let anyRunning = cartridges.contains { $0.running }
                     stateLock.unlock()
                     if anyRunning {
@@ -2269,9 +2034,16 @@ public final class CartridgeHost: @unchecked Sendable {
                 case .heartbeatTick:
                     handleHeartbeatTick()
                     return false
+                case .startEnded(let cartridgeIdx, let outcome):
+                    handleStartEnded(cartridgeIdx, outcome)
+                    return false
+                case .roster(let roster):
+                    apply(roster)
+                    return false
                 }
             }
             if shouldExit { return }
+            stopDecided()
         }
     }
 
@@ -2286,7 +2058,9 @@ public final class CartridgeHost: @unchecked Sendable {
     private func killAllCartridgesOnRunExit() {
         var deathNotifications: [(idx: Int, pid: pid_t?, name: String)] = []
         stateLock.lock()
+        loopRuns = false
         for (idx, cartridge) in cartridges.enumerated() {
+            stopStartLocked(cartridge)
             // Close the writer first — that closes the stdin handle
             // and atomically transitions the writer to the closed
             // state, so any racing `writeFrame()` returns
@@ -2306,7 +2080,7 @@ public final class CartridgeHost: @unchecked Sendable {
             let name = (cartridge.path as NSString).lastPathComponent
             cartridge.shutdownReason = .appExit
             cartridge.killProcess()
-            cartridge.running = false
+            _ = cartridge.hosted.on(.died)
             if wasRunning {
                 deathNotifications.append((idx: idx, pid: pidAtDeath, name: name))
             }
@@ -2318,6 +2092,14 @@ public final class CartridgeHost: @unchecked Sendable {
                 obs.cartridgeDied(cartridgeIndex: note.idx, pid: note.pid, name: note.name)
             }
         }
+    }
+
+    /// End a start under way: nobody is left to take its cartridge. Caller
+    /// holds `stateLock`.
+    private func stopStartLocked(_ cartridge: ManagedCartridge) {
+        guard let pid = cartridge.startingPid else { return }
+        kill(pid, SIGKILL)
+        cartridge.startingPid = nil
     }
 
     // MARK: - Relay Frame Handling (Engine -> Cartridge)
@@ -2386,87 +2168,40 @@ public final class CartridgeHost: @unchecked Sendable {
                 return
             }
 
-            // What a call naming a cartridge that cannot serve it is told
-            // (`namedRefusal`). Two artifacts of one identity are both
-            // refused (`duplicate`), so a name matches one cartridge at most.
-            stateLock.lock()
-            guard let cartridgeIdx = cartridges.firstIndex(where: { cartridge in
-                !cartridge.isRemoved && cartridge.installedCartridgeRecord().map { target.names($0) } == true
-            }) else {
-                stateLock.unlock()
-                var err = Frame.err(id: frame.id, code: "CARTRIDGE_NOT_FOUND", attributionClass: .environment,
-                                   message: "Cartridge '\(target)' not found on this host")
-                err.routingId = xid
-                sendToRelay(err)
-                return
-            }
-            if let refusal = cartridges[cartridgeIdx].namedRefusal(target) {
-                stateLock.unlock()
-                var err = Frame.err(id: frame.id, code: refusal.code, attributionClass: .environment, message: refusal.message)
-                err.routingId = xid
-                sendToRelay(err)
-                return
-            }
-            let needsSpawn = !cartridges[cartridgeIdx].running
-            stateLock.unlock()
-
-            // Spawn on demand if registered but not running
-            if needsSpawn {
-                do {
-                    try spawnCartridge(at: cartridgeIdx)
-                } catch CartridgeHostError.cartridgeRefused(let why) {
-                    // A bundled cartridge the host will not start is refused
-                    // by name, with why — Environment.
-                    var err = Frame.err(id: frame.id, code: "CARTRIDGE_REFUSED", attributionClass: .environment, message: why)
-                    err.routingId = xid
-                    sendToRelay(err)
-                    return
-                } catch {
-                    // A cartridge that could not be started is told why:
-                    // CARTRIDGE_UNAVAILABLE, with the failure recorded against
-                    // it, which the next RelayNotify carries. The host and its
-                    // other cartridges go on. Mirrors the reference host.
-                    stateLock.lock()
-                    let recorded = cartridges[cartridgeIdx].attachmentError?.message
-                    stateLock.unlock()
-                    let message: String
-                    if let recorded = recorded {
-                        message = recorded
-                    } else if case CartridgeHostError.handshakeFailed(let said) = error {
-                        message = said
-                    } else {
-                        message = "\(error)"
-                    }
-                    var err = Frame.err(id: frame.id, code: "CARTRIDGE_UNAVAILABLE", attributionClass: .environment, message: message)
-                    err.routingId = xid
-                    sendToRelay(err)
-                    return
-                }
-            }
-
-            // Record in INCOMING_RXIDS: (XID, RID) → cartridge_idx
+            // Two artifacts of one identity are both refused (`duplicate`), so a
+            // name is that of one attached cartridge at most; and one that is
+            // gone may have the name of one that is there.
             let key = RxidKey(xid: xid, rid: frame.id)
             stateLock.lock()
-            incomingRxids[key] = cartridgeIdx
-            touchIncomingRxidLocked(key)
-            gcRoutingTablesIfNeededLocked()
-            let cartridge = cartridges[cartridgeIdx]
-            stateLock.unlock()
-
-            os_log(.debug, log: Self.log, "[handleRelayFrame] REQ dispatched to cartridge %d cap=%{public}@ xid=%{public}@ rid=%{public}@", cartridgeIdx, String(describing: frame.cap), String(describing: xid), String(describing: frame.id))
-            if !cartridge.writeFrame(delivered) {
-                // Cartridge is dead — send ERR with XID and clean up
-                let deathMsg = cartridge.lastDeathMessage ?? "Cartridge exited while processing request"
-                var err = Frame.err(id: frame.id, code: "CARTRIDGE_DIED", attributionClass: .environment, message: deathMsg)
-                err.routingId = xid
-                sendToRelay(err)
-                stateLock.lock()
-                incomingRxids.removeValue(forKey: key)
-                incomingRxidsTouched.removeValue(forKey: key)
-                // The synthesized ERR terminated this request; stragglers for
-                // it are benign stragglers, not routing anomalies.
+            let named = cartridges.indices.filter { idx in cartridges[idx].identity.map { target.names($0) } == true }
+            guard let idx = named.first(where: { cartridges[$0].hosted.isAttached })
+                ?? named.first(where: { !cartridges[$0].hosted.isRetired }) ?? named.first else {
+                let refusal = refused.first(where: { target.names($0) })
+                    .flatMap(\.attachmentError).map(Self.refusal)
+                    ?? (code: "CARTRIDGE_NOT_FOUND", message: "Cartridge '\(target)' not found on this host")
                 noteReleasedRidLocked(frame.id)
                 stateLock.unlock()
+                refuse(key, refusal)
+                return
+            }
+            let act = onLocked(idx, .call)
+            switch act {
+            case .deliver:
+                stateLock.unlock()
+                deliver(delivered, key: key, to: idx)
+            case .keep, .start:
+                keepLocked(delivered, key: key, for: idx, opening: true)
+                stateLock.unlock()
+                if case .start = act { start(idx) }
+            case .refuseCall:
+                let refusal = refusalLocked(idx)
+                // The call has ended here: the frames that follow it are
+                // stragglers, not losses.
+                noteReleasedRidLocked(frame.id)
+                stateLock.unlock()
+                refuse(key, refusal)
+            case .nothing, .deliverKept, .refuseKept, .stopAndRefuseKept, .endKept, .stop, .drain:
+                preconditionFailure("BUG: a call makes its host \(act)")
             }
 
         case .streamStart, .chunk, .streamEnd, .end, .err, .credit:
@@ -2487,6 +2222,16 @@ public final class CartridgeHost: @unchecked Sendable {
             //   incomingRxids[(XID, RID)] = handler cartridge (receives request body)
             //   outgoingRids[RID] = requester cartridge (receives peer response)
             let key = RxidKey(xid: xid, rid: frame.id)
+
+            // A frame of a call that waits for its cartridge to start waits
+            // with it.
+            stateLock.lock()
+            if let idx = keptFor[key] {
+                keepLocked(frame, key: key, for: idx, opening: false)
+                stateLock.unlock()
+                return
+            }
+            stateLock.unlock()
 
             // Route selection:
             // - CREDIT routes by its mandatory direction (L11): a
@@ -2571,12 +2316,8 @@ public final class CartridgeHost: @unchecked Sendable {
                 outgoingMaxSeqTouched.removeValue(forKey: flowKey)
                 outgoingRids.removeValue(forKey: frame.id)
                 outgoingRidsTouched.removeValue(forKey: frame.id)
-                incomingRxids.removeValue(forKey: key)
-                incomingRxidsTouched.removeValue(forKey: key)
-                incomingBodyDone.remove(key)
-                incomingResponseDone.remove(key)
                 // The synthesized ERR below terminates this request.
-                noteReleasedRidLocked(frame.id)
+                endCallLocked(key)
                 stateLock.unlock()
                 let deathMsg = cartridge.lastDeathMessage ?? "Cartridge exited while processing request"
                 var err = Frame.err(id: frame.id, code: "CARTRIDGE_DIED", attributionClass: .environment, message: deathMsg)
@@ -2599,9 +2340,7 @@ public final class CartridgeHost: @unchecked Sendable {
                     if incomingResponseDone.remove(key) != nil {
                         // Response already terminated (response-first
                         // race): the request is fully over — release.
-                        incomingRxids.removeValue(forKey: key)
-                        incomingRxidsTouched.removeValue(forKey: key)
-                        noteReleasedRidLocked(frame.id)
+                        endCallLocked(key)
                     } else {
                         incomingBodyDone.insert(key)
                     }
@@ -2663,6 +2402,11 @@ public final class CartridgeHost: @unchecked Sendable {
             }
             let key = RxidKey(xid: xid, rid: frame.id)
             stateLock.lock()
+            if let idx = keptFor[key] {
+                keepLocked(frame, key: key, for: idx, opening: false)
+                stateLock.unlock()
+                return
+            }
             guard let cartridgeIdx = incomingRxids[key] else {
                 stateLock.unlock()
                 fputs("[CartridgeHost] CloseStream for a request this host is not serving (\(xid), \(frame.id)) — ignoring\n", stderr)
@@ -2689,6 +2433,21 @@ public final class CartridgeHost: @unchecked Sendable {
             let forceKill = reason.forceKill
 
             stateLock.lock()
+            // A call that waits for its cartridge to start ends here, in the
+            // cancel's words: no cartridge has seen it.
+            if let idx = keptFor.removeValue(forKey: key) {
+                guard case .endKept = onLocked(idx, .keptCancelled) else {
+                    preconditionFailure("BUG: a call is kept for cartridge \(idx), which is not starting")
+                }
+                cartridges[idx].keptCalls.removeAll { $0 == key }
+                cartridges[idx].keptFrames.removeAll { $0.key == key }
+                noteReleasedRidLocked(rid)
+                stateLock.unlock()
+                var err = Frame.err(id: rid, code: reason.terminalCode, attributionClass: reason.terminalClass, message: reason.terminalMessage)
+                err.routingId = xid
+                sendToRelay(err)
+                return
+            }
             guard let cartridgeIdx = incomingRxids[key] else {
                 stateLock.unlock()
                 fputs("[CartridgeHost] Cancel for unknown request (\(xid), \(rid)) — ignoring\n", stderr)
@@ -2750,6 +2509,81 @@ public final class CartridgeHost: @unchecked Sendable {
                 fputs("[CartridgeHost] Protocol error: \(error)\n", stderr)
             }
         }
+    }
+
+    /// Keep a frame of a call until its cartridge has started. `opening`: it is
+    /// the call's REQ. Caller holds `stateLock`.
+    private func keepLocked(_ frame: Frame, key: RxidKey, for idx: Int, opening: Bool) {
+        if opening {
+            keptFor[key] = idx
+            cartridges[idx].keptCalls.append(key)
+        }
+        cartridges[idx].keptFrames.append((key: key, frame: frame))
+    }
+
+    /// What was kept for the cartridge at `idx`, which is nobody's any more.
+    /// Caller holds `stateLock`.
+    private func takeKeptLocked(_ idx: Int) -> (calls: [RxidKey], frames: [(key: RxidKey, frame: Frame)]) {
+        let cartridge = cartridges[idx]
+        defer {
+            cartridge.keptCalls = []
+            cartridge.keptFrames = []
+        }
+        for key in cartridge.keptCalls { keptFor.removeValue(forKey: key) }
+        return (cartridge.keptCalls, cartridge.keptFrames)
+    }
+
+    /// Give a call to the running cartridge at `idx`.
+    private func deliver(_ req: Frame, key: RxidKey, to idx: Int) {
+        // Record in INCOMING_RXIDS: (XID, RID) → cartridge_idx
+        stateLock.lock()
+        incomingRxids[key] = idx
+        touchIncomingRxidLocked(key)
+        gcRoutingTablesIfNeededLocked()
+        let cartridge = cartridges[idx]
+        stateLock.unlock()
+
+        os_log(.debug, log: Self.log, "[handleRelayFrame] REQ dispatched to cartridge %d cap=%{public}@ xid=%{public}@ rid=%{public}@", idx, String(describing: req.cap), String(describing: key.xid), String(describing: key.rid))
+        if !cartridge.writeFrame(req) {
+            // Cartridge is dead — send ERR with XID and clean up. Stragglers
+            // for it are benign stragglers, not routing anomalies.
+            refuse(key, (code: "CARTRIDGE_DIED", message: cartridge.lastDeathMessage ?? "Cartridge exited while processing request"))
+            stateLock.lock()
+            endCallLocked(key)
+            stateLock.unlock()
+        }
+    }
+
+    /// What a call to a cartridge refused for `error` is told. One that cannot
+    /// be started, or whose manifest cannot be used, is `CARTRIDGE_UNAVAILABLE`;
+    /// any other is `CARTRIDGE_REFUSED`. Each in the refusal's words.
+    private static func refusal(_ error: CartridgeAttachmentError) -> (code: String, message: String) {
+        switch error.kind {
+        case .handshakeFailed, .manifestInvalid, .incompatible, .entryPointMissing:
+            return (code: "CARTRIDGE_UNAVAILABLE", message: error.message)
+        case .identityRejected, .quarantined, .misplaced, .notListed, .disabled, .registryUnverified, .fabricManifestVersionMismatch, .duplicate:
+            return (code: "CARTRIDGE_REFUSED", message: error.message)
+        }
+    }
+
+    /// What a call to the cartridge at `idx`, which is not attached, is told.
+    /// Caller holds `stateLock`.
+    private func refusalLocked(_ idx: Int) -> (code: String, message: String) {
+        let cartridge = cartridges[idx]
+        if cartridge.hosted.isRetired {
+            return (code: "CARTRIDGE_RETIRED", message: "Cartridge '\(cartridge.addressText ?? cartridge.path)' is no longer among what its host holds")
+        }
+        guard let error = cartridge.attachmentError else {
+            preconditionFailure("BUG: cartridge \(cartridge.addressText ?? cartridge.path) is refused and does not say why")
+        }
+        return Self.refusal(error)
+    }
+
+    /// Answer a call with why it is not served.
+    private func refuse(_ key: RxidKey, _ refusal: (code: String, message: String)) {
+        var err = Frame.err(id: key.rid, code: refusal.code, attributionClass: .environment, message: refusal.message)
+        err.routingId = key.xid
+        sendToRelay(err)
     }
 
     /// Give this host its policy (12.2 §Policy) and pass it to every cartridge
@@ -2898,10 +2732,8 @@ public final class CartridgeHost: @unchecked Sendable {
                     // it so the body END releases the entry immediately.
                     if let xid = frame.routingId {
                         let key = RxidKey(xid: xid, rid: frame.id)
-                        if incomingBodyDone.remove(key) != nil {
-                            incomingRxids.removeValue(forKey: key)
-                            incomingRxidsTouched.removeValue(forKey: key)
-                            noteReleasedRidLocked(frame.id)
+                        if incomingBodyDone.contains(key) {
+                            endCallLocked(key)
                         } else if incomingRxids[key] != nil {
                             incomingResponseDone.insert(key)
                         }
@@ -2989,7 +2821,7 @@ public final class CartridgeHost: @unchecked Sendable {
 
     /// Handle a cartridge death (reader thread detected EOF/error).
     ///
-    /// Four cases based on `shutdownReason`:
+    /// What its pending calls are told is by `shutdownReason`:
     /// 1. **`nil`** (unexpected death): Genuine crash. Send ERR "CARTRIDGE_DIED"
     ///    for all pending requests, store death message.
     /// 2. **`.oomKill`**: OOM watchdog killed the cartridge while it was
@@ -2997,7 +2829,11 @@ public final class CartridgeHost: @unchecked Sendable {
     ///    so callers fail fast instead of hanging.
     /// 3. **`.heartbeatTimeout`**: Unresponsive process. Send ERR
     ///    "CARTRIDGE_UNHEALTHY" and retire the full process generation.
-    /// 4. **`.appExit`**: Clean shutdown. No ERR frames — the relay
+    /// 4. **`.cancelled`**: Killed for a cancel. Each ends in the cancel's own
+    ///    words and class.
+    /// 5. **`.rosterRetired`**: What is installed changed: it is gone, refused or
+    ///    disabled. Send ERR "CARTRIDGE_RETIRED", saying why.
+    /// 6. **`.appExit`**: Clean shutdown. No ERR frames — the relay
     ///    connection is closing anyway.
     ///
     /// `stream` is how the cartridge's output ended, as its reader saw it, or
@@ -3027,7 +2863,9 @@ public final class CartridgeHost: @unchecked Sendable {
         let observerPidAtDeath = cartridge.pid
         let observerName = (cartridge.path as NSString).lastPathComponent
         cartridge.advanceGeneration()
-        cartridge.running = false
+        // One the host stops is stopped in the model already.
+        if cartridge.hosted.isRunning { _ = cartridge.hosted.on(.died) }
+        cartridge.drainingSince = nil
         // Close the writer atomically with nil-ing the property:
         // `writeFrame()` (CartridgeHost.ManagedCartridge.writeFrame)
         // takes `writerLock` and calls into the writer, so this race
@@ -3053,7 +2891,11 @@ public final class CartridgeHost: @unchecked Sendable {
         var processEnd = CartridgeProcessEnd.noProcess
         if let p = cartridge.pid {
             var waitLimit: TimeInterval = 0
-            if reason == nil {
+            if reason == .rosterRetired {
+                // Asked to end, and given the time a process that does needs.
+                kill(p, SIGTERM)
+                waitLimit = CARTRIDGE_STOP_GRACE
+            } else if reason == nil {
                 switch stream {
                 case .closed?, .broken?:
                     waitLimit = CARTRIDGE_EXIT_WAIT_LIMIT
@@ -3148,8 +2990,8 @@ public final class CartridgeHost: @unchecked Sendable {
 
         // The class is DECLARED here at the emit source
         // (docs/failure-taxonomy.md): a crash is an Environment problem, an
-        // OOM kill is a Resource problem, cancel/disable stay Internal
-        // (statuses, not failure classes).
+        // OOM kill is a Resource problem, a cancel stays Internal (a status,
+        // not a failure class).
         let errInfo: (code: String, attributionClass: AttributionClass, message: String)?
         switch reason {
         case nil:
@@ -3183,24 +3025,13 @@ public final class CartridgeHost: @unchecked Sendable {
             let msg = "Cartridge stopped responding to heartbeats"
             errInfo = (code: "CARTRIDGE_UNHEALTHY", attributionClass: .environment, message: msg)
             cartridge.lastDeathMessage = msg
-        case .disabled:
-            // Operator-disabled kill — ERR "DISABLED" for all
-            // pending work. Distinct from CANCELLED so operators
-            // can tell "I cancelled this request" from "the
-            // cartridge handling this request was disabled out
-            // from under me." The XPC service triggers a fresh
-            // discovery scan after the disable, so the next
-            // dispatch will see no candidate for the affected
-            // caps and refuse new requests at the cap-table
-            // layer rather than spawning the cartridge again.
-            let msg = "Cartridge \(cartridgePath) killed because the operator disabled it."
-            errInfo = (code: "DISABLED", attributionClass: .internal, message: msg)
-            cartridge.lastDeathMessage = msg
         case .rosterRetired:
-            // Retired by a discovery sync. The deployment changed under a
-            // valid request, so the class is `environment` — declared here,
-            // at the emit source, per docs/failure-taxonomy.md.
-            let msg = "Cartridge \(cartridgePath) retired: it is no longer in the host's desired roster."
+            // What is installed changed under a valid request, so the class is
+            // `environment` — declared here, at the emit source, per
+            // docs/failure-taxonomy.md. A refused one says what it is refused
+            // for.
+            let msg = cartridge.attachmentError.map { "Cartridge \(cartridgePath) was stopped: \($0.message)" }
+                ?? "Cartridge \(cartridgePath) retired: it is no longer in the host's desired roster."
             errInfo = (code: "CARTRIDGE_RETIRED", attributionClass: .environment, message: msg)
             cartridge.lastDeathMessage = msg
         case .appExit:
@@ -3230,7 +3061,9 @@ public final class CartridgeHost: @unchecked Sendable {
             // left no line in any saved log — only the engine's bare
             // "stopped responding". `.error` so the unified log persists
             // it (`.info` is not kept by default).
-            os_log(.error, log: Self.log,
+            // One the host stopped with no call left died of nothing.
+            let stopped = reason == .rosterRetired
+            os_log(stopped && failedIncoming.isEmpty ? .info : .error, log: Self.log,
                    "Cartridge %{public}@ died: [%{public}@] %{public}@",
                    observerName, info.code, info.message)
             for entry in failedOutgoing {
@@ -3376,39 +3209,6 @@ public final class CartridgeHost: @unchecked Sendable {
         eventSemaphore.signal()
     }
 
-    /// Drain and process all pending events (used internally).
-    private func processEvents() {
-        eventLock.lock()
-        let events = eventQueue
-        eventQueue.removeAll()
-        eventLock.unlock()
-
-        for event in events {
-            switch event {
-            case .frame(let cartridgeIdx, let generation, let frame):
-                stateLock.lock()
-                let isCurrent = cartridges.indices.contains(cartridgeIdx)
-                    && cartridges[cartridgeIdx].generation == generation
-                stateLock.unlock()
-                if isCurrent {
-                    handleCartridgeFrame(cartridgeIdx: cartridgeIdx, frame: frame)
-                }
-            case .death(let cartridgeIdx, let generation, let stream):
-                handleCartridgeDeath(cartridgeIdx: cartridgeIdx, generation: generation, stream: stream)
-            case .relayFrame(let frame):
-                handleRelayFrame(frame)
-            case .relayClosed:
-                break // Handled in run() loop
-            case .statsRefresh:
-                // Only the run() loop does the actual RelayNotify push to
-                // avoid double-work. This drain path is test-only.
-                break
-            case .heartbeatTick:
-                handleHeartbeatTick()
-            }
-        }
-    }
-
     // MARK: - Outbound Writing
 
     /// Write a frame to the relay (toward engine). Thread-safe.
@@ -3444,17 +3244,12 @@ public final class CartridgeHost: @unchecked Sendable {
         }
 
         var result: [InstalledCartridgeRecord] = []
-        result.reserveCapacity(cartridges.count)
+        result.reserveCapacity(cartridges.count + refused.count)
         for (idx, cartridge) in cartridges.enumerated() {
-            if cartridge.isRemoved {
-                continue
-            }
-            guard let base = cartridge.installedCartridgeRecord() else { continue }
-            let pid = cartridge.pid.map { UInt32($0) }
             let stats = CartridgeRuntimeStats(
                 running: cartridge.running,
                 pools: cartridge.poolStates,
-                pid: pid,
+                pid: cartridge.pid.map { UInt32($0) },
                 activeRequestCount: activeCounts[idx, default: 0],
                 peerRequestCount: peerCounts[idx, default: 0],
                 memoryFootprintMb: cartridge.memoryFootprintMb,
@@ -3463,83 +3258,25 @@ public final class CartridgeHost: @unchecked Sendable {
                 restartCount: cartridge.restartCount,
                 protocolDropsTotal: cartridge.protocolDropsTotal
             )
-            // A cartridge whose HELLO permanently failed (e.g. a binary of
-            // another protocol version, hard-rejected by the version check) stays IN the
-            // inventory with an attachment error — never silently absent.
-            // It carries no capGroups, so it is never routable. Mirrors the
-            // corrected Rust reference (the old "not advertised" behavior on
-            // BOTH sides silently hid handshake failures from the UI).
-            if cartridge.helloFailed {
-                let error = base.attachmentError ?? CartridgeAttachmentError(
-                    kind: .handshakeFailed,
-                    message: "HELLO handshake failed (protocol version mismatch or "
-                        + "malformed manifest) — rebuild the cartridge against the "
-                        + "current protocol",
-                    detectedAtUnixSeconds: Int64(Date().timeIntervalSince1970)
-                )
-                result.append(InstalledCartridgeRecord(
-                    registryURL: base.registryURL,
-                    id: base.id,
-                    channel: base.channel,
-                    version: base.version,
-                    sha256: base.sha256,
-                    capGroups: [],
-                    attachmentError: error,
-                    runtimeStats: stats,
-                    lifecycle: base.lifecycle
-                ))
-                continue
-            }
-            result.append(InstalledCartridgeRecord(
-                registryURL: base.registryURL,
-                id: base.id,
-                channel: base.channel,
-                version: base.version,
-                sha256: base.sha256,
-                capGroups: cartridge.capGroups,
-                attachmentError: base.attachmentError,
-                runtimeStats: stats,
-                lifecycle: base.lifecycle
-            ))
+            if let record = cartridge.record(stats) { result.append(record) }
         }
-        return result
+        // What the host refuses or holds back is announced with why, never
+        // silently absent.
+        return result + refused
     }
 
-    /// Rebuild aggregate capabilities from all known/discovered cartridges.
-    /// Must hold stateLock when calling.
-    /// Creates a JSON array of URN strings (not objects).
+    /// Announce everything installed, each with where it stands, whole
+    /// (docs 14.3). What the host attaches is announced whether or not its
+    /// process runs: a call starts it. Must hold stateLock when calling.
     ///
-    /// Includes caps from ALL registered cartridges that haven't permanently failed HELLO.
-    /// Each cartridge's `capGroups` is the single source of truth — the wire payload
-    /// embeds them inside `installed_cartridges[*].cap_groups`, and the engine
-    /// derives the flat cap-URN list itself.
-    /// This ensures the relay always advertises all caps that CAN be handled, regardless
-    /// of whether the cartridge process is currently alive (on-demand spawn handles restarts).
-    ///
-    /// If running in relay mode (outboundWriter is set), sends a RelayNotify frame
-    /// to the relay interface with the updated capabilities.
+    /// With a relay (`outboundWriter` is set) the announcement is sent to it.
     private func rebuildCapabilities() {
-        // Collect caps contributed by healthy cartridges. CAP_IDENTITY is
-        // advertised only when at least one healthy cartridge exists — the
-        // mandatory CAP_IDENTITY declaration in every cartridge manifest is
-        // what makes it answerable end-to-end, so an empty host must not
-        // claim to answer identity. This matches the engine-side
-        // `add_master` invariant: the identity probe traverses the pipeline
-        // to a real cartridge; if no cartridge is available, there is no
-        // pipeline to probe.
-        // The wire payload now lives entirely inside
-        // `installedCartridges[*].capGroups` — the engine derives the
-        // flat cap-urn list with `RelayNotifyCapabilitiesPayload.capUrns()`.
-        // `_capabilities` is the host's own process-local snapshot for
-        // callers (e.g. `capabilities()`) that want the flat list
-        // without re-decoding the wire bytes; we compute it the same way
-        // the engine would.
         let installedCartridges = buildInstalledCartridgeRecordsLocked()
         // Attach the host's protocol observability snapshot (L8) — refreshed
         // with each republish so the engine can surface the state of
         // communications per host. Mirrors Rust's rebuild_capabilities.
-        let payload = RelayNotifyCapabilitiesPayload(installedCartridges: installedCartridges)
-            .withHostProtocolStats(protocolStatsLocked())
+        let payload = RelayNotifyCapabilitiesPayload(
+            discovered: discovered, installedCartridges: installedCartridges, hostProtocolStats: protocolStatsLocked())
         let capsData: Data
         do {
             capsData = try JSONEncoder().encode(payload)
@@ -3606,7 +3343,7 @@ public final class CartridgeHost: @unchecked Sendable {
 
     /// Extract cap URN strings from a manifest JSON blob.
     /// Throws `ManifestExtractError` so the caller can classify the failure
-    /// for `recordAttachmentError`.
+    /// for the record it refuses the cartridge with.
     static func extractCapGroups(from manifest: Data) throws -> [CapGroup] {
         let decoded: Manifest
         do {
@@ -3697,73 +3434,72 @@ public final class CartridgeHost: @unchecked Sendable {
         }
     }
 
-    /// Spawn a registered cartridge binary on demand.
-    ///
-    /// Performs posix_spawn + HELLO handshake + starts reader thread.
-    /// Does NOT hold stateLock during blocking operations (handshake).
-    ///
-    /// - Parameter idx: Cartridge index in the cartridges array
-    /// - Throws: CartridgeHostError if spawn or handshake fails
-    private func spawnCartridge(at idx: Int) throws {
-        // Read cartridge info without holding lock during blocking ops
+    /// Start the cartridge at `idx` on a thread of its own, so that no other
+    /// cartridge of the host waits for it. How it ends comes back on the
+    /// host's loop (`handleStartEnded`).
+    private func start(_ idx: Int) {
+        guard !startsAreForTest else { return }
         stateLock.lock()
-        let path = cartridges[idx].path
-        let cartridgeDir = cartridges[idx].cartridgeDir
-        let bundleSHA256 = cartridges[idx].bundleSHA256
-        let alreadyRunning = cartridges[idx].running
-        let alreadyFailed = cartridges[idx].helloFailed
+        let cartridge = cartridges[idx]
+        let (path, interpreter) = (cartridge.path, cartridge.interpreter)
         stateLock.unlock()
-
-        guard !path.isEmpty else {
-            throw CartridgeHostError.handshakeFailed("No binary path for cartridge \(idx)")
+        let thread = Thread { [weak self] in
+            guard let self else { return }
+            let outcome = self.startProcess(cartridge, path: path, interpreter: interpreter, idx: idx)
+            self.pushEvent(.startEnded(cartridgeIdx: idx, outcome: outcome))
         }
-        guard !alreadyRunning else { return }
-        guard !alreadyFailed else {
-            throw CartridgeHostError.handshakeFailed("Cartridge previously failed HELLO — permanently removed")
+        thread.name = "CartridgeHost.cartridge[\(idx)].start"
+        thread.start()
+    }
+
+    /// Start a cartridge's process, greet it and check its identity, within
+    /// `CARTRIDGE_START_TIMEOUT`. On failure the process is stopped and its
+    /// pipes are closed. Blocking; called without `stateLock`.
+    private func startProcess(
+        _ cartridge: ManagedCartridge, path: String, interpreter: String?, idx: Int
+    ) -> Result<StartedCartridge, StartFailure> {
+        guard !path.isEmpty else {
+            return .failure(StartFailure(
+                kind: .entryPointMissing, message: "Cartridge \(idx) was connected to its host, which has no program to start it from again"))
         }
 
         // A bundled cartridge is held to the hash its build recorded each time
         // it is started: discovery took its caps from the signed manifest and
         // read none of its bytes, so this is where a changed bundle is caught,
-        // just before the bytes run. A refusal is permanent for this host.
-        if let recorded = bundleSHA256 {
-            if let refusal = Self.bundledContentRefusal(cartridgeDir: cartridgeDir, recorded: recorded) {
-                os_log(.error, log: Self.log, "[CartridgeHost] bundled cartridge refused: %{public}@", refusal)
-                stateLock.lock()
-                cartridges[idx].recordAttachmentError(kind: .misplaced, message: refusal)
-                rebuildCapabilities()
-                stateLock.unlock()
-                throw CartridgeHostError.cartridgeRefused(refusal)
-            }
+        // just before the bytes run.
+        if let recorded = cartridge.bundleSHA256,
+           let refusal = Self.bundledContentRefusal(cartridgeDir: cartridge.cartridgeDir, recorded: recorded) {
+            os_log(.error, log: Self.log, "[CartridgeHost] bundled cartridge refused: %{public}@", refusal)
+            return .failure(StartFailure(kind: .misplaced, message: refusal))
         }
 
         // In a process group of its own, told this process's id, with its
         // stdio pipes to this host (`Launch.spawn`).
         let spawned: Launch.SpawnedCartridge
         do {
-            spawned = try Launch.spawn(path)
+            spawned = try Launch.spawn(path, interpreter: interpreter)
         } catch {
-            let msg = "\(error)"
-            stateLock.lock()
-            cartridges[idx].recordAttachmentError(kind: .entryPointMissing, message: msg)
-            rebuildCapabilities()
-            stateLock.unlock()
-            throw CartridgeHostError.handshakeFailed(msg)
+            return .failure(StartFailure(kind: .entryPointMissing, message: "\(error)"))
         }
         let pid = spawned.pid
-        let stdinHandle = spawned.stdin
-        let stdoutHandle = spawned.stdout
-        let stderrHandle = spawned.stderr
+        let (stdinHandle, stdoutHandle, stderrHandle) = (spawned.stdin, spawned.stdout, spawned.stderr)
+
+        // The host may have closed, or the cartridge been disabled, since the
+        // call that started it: the process is stopped, which ends its
+        // greeting, and the start fails.
+        stateLock.lock()
+        if loopRuns && cartridge.attachmentError?.kind != .disabled {
+            cartridge.startingPid = pid
+        } else {
+            kill(pid, SIGKILL)
+        }
+        stateLock.unlock()
 
         // Drained from the start, so a start that fails can say what the
         // cartridge wrote on stderr, and a full pipe never blocks it.
-        stateLock.lock()
-        let starting = cartridges[idx]
-        stateLock.unlock()
-        _ = starting.takeStderrTail()
-        startCartridgeStderrThread(cartridgeIdx: idx, cartridge: starting, handle: stderrHandle)
+        _ = cartridge.takeStderrTail()
+        startCartridgeStderrThread(cartridgeIdx: idx, cartridge: cartridge, handle: stderrHandle)
 
-        // HELLO handshake (blocking — stateLock NOT held).
         // From this point on, `writer` owns `stdinHandle`'s lifetime.
         // All teardown paths must go through `writer.close()`, never
         // through `stdinHandle.closeFile()` directly, otherwise the
@@ -3771,6 +3507,22 @@ public final class CartridgeHost: @unchecked Sendable {
         // write would target a closed/recycled descriptor.
         let reader = FrameReader(handle: stdoutHandle)
         let writer = FrameWriter(handle: stdinHandle)
+
+        /// Stop the process, and say what it came to, with the end of what it
+        /// wrote on stderr. `said` is given how the process ended.
+        func failed(
+            _ kind: CartridgeAttachmentErrorKind, exitWithin limit: TimeInterval, _ said: (CartridgeProcessEnd) -> String
+        ) -> Result<StartedCartridge, StartFailure> {
+            stateLock.lock()
+            cartridge.startingPid = nil
+            stateLock.unlock()
+            let ended = awaitCartridgeExit(pid: pid, limit: limit)
+            writer.close()
+            stdoutHandle.closeFile()
+            let stderrSaid = Self.stderrSaid(cartridge.stoppedStderrTail())
+            stderrHandle.closeFile()
+            return .failure(StartFailure(kind: kind, message: said(ended) + stderrSaid))
+        }
 
         // The start — HELLO, then the identity check — has one deadline from
         // the spawn. A process that ends before it greets ends its output,
@@ -3780,168 +3532,135 @@ public final class CartridgeHost: @unchecked Sendable {
         if greeting.done.wait(timeout: startDeadline) == .timedOut {
             kill(pid, SIGKILL)
             greeting.done.wait() // the process is stopped, so its output ends
-            _ = awaitCartridgeExit(pid: pid, limit: CARTRIDGE_EXIT_WAIT_LIMIT)
-            writer.close()
-            stdoutHandle.closeFile()
-            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
-            stderrHandle.closeFile()
-
-            let msg = "Cartridge '\(path)' was started but did not greet its host within \(Int(CARTRIDGE_START_TIMEOUT)) s, so it was stopped\(stderrSaid)"
-            stateLock.lock()
-            cartridges[idx].recordAttachmentError(kind: .handshakeFailed, message: msg)
-            rebuildCapabilities()
-            stateLock.unlock()
-
-            throw CartridgeHostError.handshakeFailed(msg)
+            return failed(.handshakeFailed, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { _ in
+                "Cartridge '\(path)' was started but did not greet its host within \(Int(CARTRIDGE_START_TIMEOUT)) s, so it was stopped"
+            }
         }
-        let handshakeResult: HandshakeResult
+        let handshake: HandshakeResult
         switch greeting.outcome! {
         case .success(let result):
-            handshakeResult = result
+            handshake = result
         case .failure(let error):
-            // HELLO failure → permanent removal (binary is broken). A process
-            // whose output ended is asked how it ended, so a cartridge that
-            // died while starting is said to have.
-            let ended: String
-            switch awaitCartridgeExit(pid: pid, limit: CARTRIDGE_EXIT_WAIT_LIMIT) {
-            case .exited(let status):
-                ended = "ended while starting (\(describeCartridgeExit(status)))"
-            case .unknown(let why):
-                ended = "did not start, and whether it exited could not be read (\(why))"
-            case .killed, .noProcess:
-                ended = "did not start"
+            // A process whose output ended is asked how it ended, so a
+            // cartridge that died while starting is said to have.
+            return failed(.handshakeFailed, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { end in
+                let ended: String
+                switch end {
+                case .exited(let status): ended = "ended while starting (\(describeCartridgeExit(status)))"
+                case .unknown(let why): ended = "did not start, and whether it exited could not be read (\(why))"
+                case .killed, .noProcess: ended = "did not start"
+                }
+                return "Cartridge '\(path)' \(ended): HELLO failed: \(error.localizedDescription)"
             }
-            writer.close()
-            stdoutHandle.closeFile()
-            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
-            stderrHandle.closeFile()
-
-            let msg = "Cartridge '\(path)' \(ended): HELLO failed: \(error.localizedDescription)\(stderrSaid)"
-            stateLock.lock()
-            cartridges[idx].recordAttachmentError(kind: .handshakeFailed, message: msg)
-            rebuildCapabilities()
-            stateLock.unlock()
-
-            throw CartridgeHostError.handshakeFailed(msg)
         }
 
-        // Parse cap groups from manifest — failure here means the manifest parsed
-        // as JSON but doesn't declare CAP_IDENTITY or uses an old schema.
+        // Parse cap groups from manifest — failure here means the manifest
+        // does not parse, or doesn't declare CAP_IDENTITY or uses an old
+        // schema; the kind says which, as in Rust.
         let capGroups: [CapGroup]
         do {
-            capGroups = try Self.extractCapGroups(from: handshakeResult.manifest)
-        } catch let extractErr as ManifestExtractError {
+            capGroups = try Self.extractCapGroups(from: handshake.manifest)
+        } catch let refused as ManifestExtractError {
             kill(pid, SIGKILL)
-            _ = waitpid(pid, nil, 0)
-            writer.close()
-            stdoutHandle.closeFile()
-            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
-            stderrHandle.closeFile()
-
-            // Classify by extract-error variant — keep parity with Rust:
-            // JSON-level failures are `.manifestInvalid`; schema-rejection
-            // (e.g. missing CAP_IDENTITY) is `.incompatible`.
-            let kind = extractErr.attachmentKind
-            let label = kind == .manifestInvalid ? "manifest invalid" : "manifest incompatible"
-            let msg = "Cartridge \(label) for \(path): \(extractErr)\(stderrSaid)"
-            stateLock.lock()
-            cartridges[idx].recordAttachmentError(kind: kind, message: msg)
-            rebuildCapabilities()
-            stateLock.unlock()
-
-            throw CartridgeHostError.handshakeFailed(msg)
+            let kind = refused.attachmentKind
+            return failed(kind, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { _ in
+                "Cartridge \(kind == .manifestInvalid ? "manifest invalid" : "manifest incompatible") for \(path): \(refused)"
+            }
+        } catch {
+            preconditionFailure("BUG: extractCapGroups throws only ManifestExtractError: \(error)")
         }
 
-        // Identity verification: send nonce, expect echo. Mirrors the Rust
-        // host_runtime identity check and proves the protocol stack works
-        // end-to-end for this cartridge. Within the start's deadline.
+        // Identity verification: send nonce, expect echo. It proves the
+        // protocol stack works end-to-end for this cartridge. Within the
+        // start's deadline.
         let identity = CartridgeStartStep { try Self.verifyCartridgeIdentity(reader: reader, writer: writer) }
         if identity.done.wait(timeout: startDeadline) == .timedOut {
             kill(pid, SIGKILL)
             identity.done.wait() // the process is stopped, so its output ends
-            _ = awaitCartridgeExit(pid: pid, limit: CARTRIDGE_EXIT_WAIT_LIMIT)
-            writer.close()
-            stdoutHandle.closeFile()
-            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
-            stderrHandle.closeFile()
-
-            let msg = "Cartridge '\(path)' greeted its host but did not answer the identity check within \(Int(CARTRIDGE_START_TIMEOUT)) s of starting, so it was stopped\(stderrSaid)"
-            stateLock.lock()
-            cartridges[idx].recordAttachmentError(kind: .identityRejected, message: msg)
-            rebuildCapabilities()
-            stateLock.unlock()
-
-            throw CartridgeHostError.handshakeFailed(msg)
+            return failed(.identityRejected, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { _ in
+                "Cartridge '\(path)' greeted its host but did not answer the identity check within \(Int(CARTRIDGE_START_TIMEOUT)) s of starting, so it was stopped"
+            }
         }
         if case .failure(let error) = identity.outcome! {
             kill(pid, SIGKILL)
-            _ = waitpid(pid, nil, 0)
-            writer.close()
-            stdoutHandle.closeFile()
-            let stderrSaid = Self.stderrSaid(starting.stoppedStderrTail())
-            stderrHandle.closeFile()
-
-            let msg = "Identity verification failed for \(path): \(error.localizedDescription)\(stderrSaid)"
-            stateLock.lock()
-            cartridges[idx].recordAttachmentError(kind: .identityRejected, message: msg)
-            rebuildCapabilities()
-            stateLock.unlock()
-
-            throw CartridgeHostError.handshakeFailed(msg)
+            return failed(.identityRejected, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { _ in
+                "Identity verification failed for \(path): \(error.localizedDescription)"
+            }
         }
+        return .success(StartedCartridge(
+            pid: pid, stdout: stdoutHandle, stderr: stderrHandle, reader: reader, writer: writer, handshake: handshake,
+            capGroups: capGroups))
+    }
 
-        // The caps the lifecycle observer is told the cartridge serves.
-        let capUrns = capGroups.flatMap { $0.caps.map { $0.urn } }
-
-        // Update cartridge state under lock. The writer is the sole
-        // owner of stdin; we don't store the handle separately.
+    /// The start of the cartridge at `idx` ended. It takes its calls when it is
+    /// still attached; one refused or retired meanwhile is stopped, and stays
+    /// so.
+    private func handleStartEnded(_ idx: Int, _ outcome: Result<StartedCartridge, StartFailure>) {
         stateLock.lock()
         let cartridge = cartridges[idx]
-        cartridge.pid = pid
-        // A fresh process from the install directory: hash what was launched.
-        cartridge.directoryHash = nil
-        cartridge.stdoutHandle = stdoutHandle
-        cartridge.stderrHandle = stderrHandle
-        cartridge.writerLock.lock()
-        cartridge.writer = writer
-        cartridge.writerLock.unlock()
-        cartridge.manifest = handshakeResult.manifest
-        cartridge.limits = handshakeResult.limits
-        cartridge.poolStates = handshakeResult.poolStates
-        cartridge.capGroups = capGroups
-        cartridge.advanceGeneration()
-        let generation = cartridge.generation
-        cartridge.running = true
-        // Successful attach — clear any lingering attachment error from a
-        // prior failed attempt (e.g. after a binary replacement).
-        cartridge.attachmentError = nil
-        // Given before the request it was spawned for is forwarded: the
-        // writer is ordered, so the policy precedes it.
-        givePolicyLocked(idx)
+        cartridge.startingPid = nil
+        switch outcome {
+        case .failure(let failure):
+            if cartridge.hosted.isAttached {
+                cartridge.attachmentError = .now(kind: failure.kind, message: failure.message)
+            }
+            guard case .refuseKept = onLocked(idx, .startFailed) else {
+                preconditionFailure("BUG: cartridge \(idx)'s start ended, and it was not starting")
+            }
+            let refusal = refusalLocked(idx)
+            let kept = takeKeptLocked(idx)
+            for key in kept.calls { noteReleasedRidLocked(key.rid) }
+            // Said before the calls are answered: who asks why finds it.
+            rebuildCapabilities()
+            stateLock.unlock()
+            for key in kept.calls { refuse(key, refusal) }
+        case .success(let started):
+            let act = cartridge.hosted.started(kept: cartridge.keptCalls.count)
+            let kept = takeKeptLocked(idx)
+            guard case .deliverKept = act else {
+                let refusal = refusalLocked(idx)
+                for key in kept.calls { noteReleasedRidLocked(key.rid) }
+                stateLock.unlock()
+                started.writer.close()
+                if let pid = started.pid {
+                    kill(pid, SIGTERM)
+                    _ = awaitCartridgeExit(pid: pid, limit: CARTRIDGE_STOP_GRACE)
+                }
+                started.stdout.closeFile()
+                started.stderr.closeFile()
+                for key in kept.calls { refuse(key, refusal) }
+                return
+            }
+            cartridge.pid = started.pid
+            cartridge.stdoutHandle = started.stdout
+            cartridge.stderrHandle = started.stderr
+            cartridge.writerLock.lock()
+            cartridge.writer = started.writer
+            cartridge.writerLock.unlock()
+            cartridge.manifest = started.handshake.manifest
+            cartridge.limits = started.handshake.limits
+            cartridge.poolStates = started.handshake.poolStates
+            cartridge.capGroups = started.capGroups
+            cartridge.advanceGeneration()
+            let generation = cartridge.generation
+            // Given before the calls it was started for: the writer is
+            // ordered, so the policy precedes them.
+            givePolicyLocked(idx)
+            rebuildCapabilities()
+            let observerName = (cartridge.path as NSString).lastPathComponent
+            let observerCaps = cartridge.capUrns
+            stateLock.unlock()
 
-        // The started process's directory is hashed afresh, so its identity
-        // is held against the others' again.
-        refuseDuplicatesLocked()
-        rebuildCapabilities()
-        // Capture observer payload while we still hold the lock so the
-        // values match the running=true state above. Fire the callback
-        // outside the lock to avoid handing observer code a held lock.
-        let observerPid = cartridge.pid
-        let observerName = (cartridge.path as NSString).lastPathComponent
-        let observerCaps = capUrns
-        stateLock.unlock()
-
-        // Start reader thread
-        startCartridgeReaderThread(cartridgeIdx: idx, generation: generation, reader: reader)
-
-        // Notify lifecycle observer (XPC reverse-callback bridge, etc.).
-        // No-op when no observer is registered.
-        observer?.cartridgeSpawned(
-            cartridgeIndex: idx,
-            pid: observerPid,
-            name: observerName,
-            caps: observerCaps
-        )
+            startCartridgeReaderThread(cartridgeIdx: idx, generation: generation, reader: started.reader)
+            observer?.cartridgeSpawned(cartridgeIndex: idx, pid: started.pid, name: observerName, caps: observerCaps)
+            for (key, frame) in kept.frames {
+                if frame.frameType == .req {
+                    deliver(frame, key: key, to: idx)
+                } else {
+                    handleRelayFrame(frame)
+                }
+            }
+        }
     }
 
     /// Validate and deliver operator `configured` values for one
@@ -3956,9 +3675,7 @@ public final class CartridgeHost: @unchecked Sendable {
         stateLock.lock()
         var foundIdx: Int? = nil
         for (idx, cartridge) in cartridges.enumerated() {
-            if cartridge.isRemoved { continue }
-            guard let record = cartridge.installedCartridgeRecord(),
-                  record.id == cartridgeId else { continue }
+            guard !cartridge.hosted.isRetired, cartridge.identity?.id == cartridgeId else { continue }
             if foundIdx != nil {
                 stateLock.unlock()
                 throw CartridgeHostError.protocolError(
@@ -3997,6 +3714,53 @@ public final class CartridgeHost: @unchecked Sendable {
     }
 
     // MARK: - Test-only Hooks
+
+    /// Test-only: a start ends when the test says so (`endStartForTest`), and
+    /// starts no process.
+    internal var startsAreForTest = false
+
+    /// Test-only: end the start of the cartridge at `idx`, as its thread does.
+    internal func endStartForTest(_ idx: Int, started: Bool) throws {
+        guard started else {
+            return handleStartEnded(idx, .failure(StartFailure(kind: .handshakeFailed, message: "the test ends the start")))
+        }
+        let toCartridge = Pipe()
+        let fromCartridge = Pipe()
+        let manifest = Data()
+        handleStartEnded(idx, .success(StartedCartridge(
+            pid: nil, stdout: fromCartridge.fileHandleForReading, stderr: Pipe().fileHandleForReading,
+            reader: FrameReader(handle: fromCartridge.fileHandleForReading),
+            writer: FrameWriter(handle: toCartridge.fileHandleForWriting),
+            handshake: HandshakeResult(limits: Limits(), manifest: manifest, poolStates: [:]),
+            capGroups: [])))
+        testPipes.append((toCartridge, fromCartridge))
+        stopDecided()
+    }
+    private var testPipes: [(Pipe, Pipe)] = []
+
+    /// Test-only: the time of the cartridge at `idx` to finish its calls is over.
+    internal func endDrainForTest(_ idx: Int) {
+        stateLock.lock()
+        cartridges[idx].drainingSince = nil
+        onLocked(idx, .expired)
+        stateLock.unlock()
+        stopDecided()
+    }
+
+    /// Test-only: the model's state of the cartridge at `idx`, and the calls
+    /// kept for it.
+    internal func hostedForTest(_ idx: Int) -> (hosted: HostedCartridge, kept: Int) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (cartridges[idx].hosted, cartridges[idx].keptCalls.count)
+    }
+
+    /// Test-only: what the host sends its switch goes here.
+    internal func sendToRelayForTest(_ writer: FrameWriter) {
+        outboundLock.lock()
+        outboundWriter = writer
+        outboundLock.unlock()
+    }
 
     /// Register a stub managed cartridge slot with no real
     /// process or I/O, already marked `running`. Test-only —
@@ -4081,16 +3845,16 @@ public final class CartridgeHost: @unchecked Sendable {
         return (cartridge.generation, cartridge.running)
     }
 
-    /// Test-only view of a cartridge's retirement state: whether it is
-    /// draining, whether the process is still alive, and whether it has left
-    /// the inventory. Together these are the whole retire contract.
+    /// Test-only view of a cartridge that takes no new calls: whether it is
+    /// finishing those it serves, whether its process is alive, and whether it
+    /// has left the inventory. Together these are the whole retire contract.
     internal func cartridgeRetirementStateForTest(
         cartridgeIdx: Int
     ) -> (isDraining: Bool, running: Bool, isRemoved: Bool) {
         stateLock.lock()
         defer { stateLock.unlock() }
         let cartridge = cartridges[cartridgeIdx]
-        return (cartridge.retiringSince != nil, cartridge.running, cartridge.isRemoved)
+        return (cartridge.drainingSince != nil, cartridge.running, cartridge.hosted.isRetired)
     }
 
     /// Test-only: mark a registered cartridge as running so retirement has a
@@ -4098,23 +3862,15 @@ public final class CartridgeHost: @unchecked Sendable {
     internal func markCartridgeRunningForTest(cartridgeIdx: Int) {
         stateLock.lock()
         defer { stateLock.unlock() }
-        cartridges[cartridgeIdx].running = true
+        cartridges[cartridgeIdx].hosted = .connected()
     }
 
-    /// Test-only: run the drain reaper the host's stats tick calls.
-    internal func reapDrainedCartridgesForTest() {
+    /// Test-only: the end of a call, as its cartridge's answer brings it.
+    internal func endCallForTest(key: RxidKey) {
         stateLock.lock()
-        defer { stateLock.unlock() }
-        reapDrainedCartridgesLocked()
-    }
-
-    /// Test-only: drop a seeded routing entry, standing in for the request
-    /// terminating.
-    internal func removeIncomingRxidForTest(key: RxidKey) {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        incomingRxids.removeValue(forKey: key)
-        incomingRxidsTouched.removeValue(forKey: key)
+        endCallLocked(key)
+        stateLock.unlock()
+        stopDecided()
     }
 
     /// Test-only count of registered cartridge slots.
@@ -4137,7 +3893,7 @@ public final class CartridgeHost: @unchecked Sendable {
     internal func cartridgeAddressForTest(_ idx: Int) throws -> CartridgeAddress {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard let record = cartridges[idx].installedCartridgeRecord() else {
+        guard let record = cartridges[idx].identity else {
             preconditionFailure("an attached or registered cartridge has an identity")
         }
         return try CartridgeAddress.of(record)
@@ -4193,6 +3949,9 @@ public final class CartridgeHost: @unchecked Sendable {
         stateLock.lock()
         incomingRxids[key] = cartridgeIdx
         incomingRxidsTouched[key] = touchedAt
+        if cartridges.indices.contains(cartridgeIdx), cartridges[cartridgeIdx].hosted.isRunning {
+            onLocked(cartridgeIdx, .call)
+        }
         // NB: the test seeds beyond the cap intentionally to fire
         // the GC in a follow-up call — do NOT run the GC here.
         stateLock.unlock()
@@ -4237,7 +3996,9 @@ public final class CartridgeHost: @unchecked Sendable {
         // nil-ing it, so any concurrent `writeFrame()` either
         // completes before the close or fails cleanly with
         // `FrameError.ioError("writer closed")`.
+        loopRuns = false
         for (idx, cartridge) in cartridges.enumerated() {
+            stopStartLocked(cartridge)
             cartridge.writerLock.lock()
             cartridge.writer?.close()
             cartridge.writer = nil
@@ -4252,7 +4013,7 @@ public final class CartridgeHost: @unchecked Sendable {
             let name = (cartridge.path as NSString).lastPathComponent
             cartridge.shutdownReason = .appExit
             cartridge.killProcess()
-            cartridge.running = false
+            _ = cartridge.hosted.on(.died)
             if wasRunning {
                 deathNotifications.append((idx: idx, pid: pidAtDeath, name: name))
             }
@@ -4310,45 +4071,5 @@ public final class CartridgeHost: @unchecked Sendable {
         stateLock.unlock()
         cartridge.killProcess()
         return true
-    }
-
-    /// Kill any cartridge whose on-disk anchor (`cartridgeDir`,
-    /// the version directory) matches `versionDir`. Used by the
-    /// XPC service to "yank" a cartridge when the operator
-    /// disables it: pending requests targeted at this cartridge
-    /// fail hard with `CARTRIDGE_DIED` (the matching shutdownReason
-    /// branch), giving the caller a clear failure rather than a
-    /// silent hang.
-    ///
-    /// `cartridgeDir` is the unique identity for an installed
-    /// cartridge within one host — the XPC service indexes by it
-    /// throughout the discovery scan. Path comparison is
-    /// byte-equal: callers MUST pass the same canonical form the
-    /// host registered (typically the absolute path the
-    /// `register_cartridge_dir` call used).
-    ///
-    /// Returns `true` if any matching cartridge was found and
-    /// killed. Best-effort: a cartridge that isn't currently
-    /// running (never spawned, already exited, mid-spawn) is a
-    /// no-op for that entry.
-    @discardableResult
-    public func killCartridgesAtCartridgeDir(_ versionDir: String) -> Bool {
-        stateLock.lock()
-        let matching = cartridges.filter { $0.cartridgeDir == versionDir && $0.running }
-        for cartridge in matching {
-            // `.disabled` shutdownReason → death handler emits ERR
-            // "DISABLED" for every pending request. Distinct from
-            // `.cancelled` (which is "the caller cancelled their
-            // request") and from `.oomKill` (watchdog event) and
-            // `.appExit` (clean shutdown — no ERR frames). Gives
-            // the caller an operator-recognisable reason to
-            // surface in the UI / logs.
-            cartridge.shutdownReason = .disabled
-        }
-        stateLock.unlock()
-        for cartridge in matching {
-            cartridge.killProcess()
-        }
-        return !matching.isEmpty
     }
 }

@@ -9,7 +9,7 @@ import CapDAG
 // Mirrors `capdag/src/bifaci/host_runtime.rs` TEST1879. The Rust daemon
 // runtime exposes a `SyncRoster` host command + `sync_registered_roster`; the
 // macOS/ObjC mirror's architectural analog is `CartridgeHost.run()` (which
-// emits RelayNotify to the engine) combined with `syncDiscoveryOutcomes`,
+// emits RelayNotify to the engine) combined with `syncRoster`,
 // which updates the LIVE host inventory in place and re-publishes RelayNotify.
 // =============================================================================
 
@@ -32,7 +32,7 @@ final class CborSyncRosterTests: XCTestCase {
         }
     }
 
-    // TEST1871: SyncRoster updates the LIVE host inventory in place — the engine sees an added registered-dir cartridge via a fresh RelayNotify without reconnecting, and a subsequent empty sync removes it. This is the macOS-XPC `syncDiscoveryOutcomes` parity path the daemon uses after a registry verdict flips a held cartridge to Listed.
+    // TEST1871: SyncRoster updates the LIVE host inventory in place — the engine sees an added registered-dir cartridge via a fresh RelayNotify without reconnecting, and a subsequent empty sync removes it. This is the macOS-XPC `syncRoster` parity path the daemon uses after a registry verdict flips a held cartridge to Listed.
     func test1871_syncRosterAddsAndRemovesRegisteredDirLive() async throws {
         // A valid registered-dir cartridge (hashable dir + cartridge.json).
         let root = FileManager.default.temporaryDirectory
@@ -61,7 +61,7 @@ final class CborSyncRosterTests: XCTestCase {
         let host = CartridgeHost.withFullPolicy()
 
         // Drive the host run loop. It emits the initial RelayNotify, then a
-        // fresh one on every `syncDiscoveryOutcomes` call.
+        // fresh one on every `syncRoster` call.
         let hostTask = Task.detached { @Sendable in
             try? host.run(
                 relayRead: engineToHost.fileHandleForReading,
@@ -87,13 +87,11 @@ final class CborSyncRosterTests: XCTestCase {
                 adapterUrns: []
             )
         ]
-        host.syncDiscoveryOutcomes([
-            .discovered(path: entry.path, cartridgeDir: versionDir.path, capGroups: capGroups, bundleSHA256: nil)
-        ])
+        host.syncRoster(Roster(attached: [try registered(entry.path, versionDir.path, capGroups)], refused: []))
         let afterAdd = try readNotifyIDs(engineReader)
 
         // Remove it again (empty roster).
-        host.syncDiscoveryOutcomes([])
+        host.syncRoster(Roster(attached: [], refused: []))
         let afterRemove = try readNotifyIDs(engineReader)
 
         // Let run() exit by closing the relay.
@@ -150,7 +148,7 @@ final class CborSyncRosterTests: XCTestCase {
 
         // An empty outcome set is the discovery sync saying "this install is
         // no longer wanted".
-        fixture.host.syncDiscoveryOutcomes([])
+        fixture.host.syncRoster(Roster(attached: [], refused: []))
 
         var state = fixture.host.cartridgeRetirementStateForTest(cartridgeIdx: 0)
         XCTAssertTrue(state.isRemoved, "a retired cartridge must leave the inventory immediately")
@@ -158,13 +156,11 @@ final class CborSyncRosterTests: XCTestCase {
         XCTAssertTrue(state.running, "a cartridge mid-request must not be killed by a roster change")
 
         // Still busy → still alive.
-        fixture.host.reapDrainedCartridgesForTest()
         state = fixture.host.cartridgeRetirementStateForTest(cartridgeIdx: 0)
         XCTAssertTrue(state.running)
 
         // The request terminates; the next reap collects it.
-        fixture.host.removeIncomingRxidForTest(key: key)
-        fixture.host.reapDrainedCartridgesForTest()
+        fixture.host.endCallForTest(key: key)
         state = fixture.host.cartridgeRetirementStateForTest(cartridgeIdx: 0)
         XCTAssertFalse(state.running, "a drained cartridge must be shut down once its last request ends")
         XCTAssertFalse(state.isDraining)
@@ -175,7 +171,7 @@ final class CborSyncRosterTests: XCTestCase {
         let fixture = try retireFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
 
-        fixture.host.syncDiscoveryOutcomes([])
+        fixture.host.syncRoster(Roster(attached: [], refused: []))
 
         let state = fixture.host.cartridgeRetirementStateForTest(cartridgeIdx: 0)
         XCTAssertFalse(state.isDraining)
@@ -191,13 +187,11 @@ final class CborSyncRosterTests: XCTestCase {
         // Busy, so the outage puts it into a drain rather than killing it.
         let key = RxidKey(xid: MessageId.uint(1), rid: MessageId.uint(2))
         fixture.host.seedIncomingRxidForTest(key: key, cartridgeIdx: 0, touchedAt: 1)
-        fixture.host.syncDiscoveryOutcomes([])
+        fixture.host.syncRoster(Roster(attached: [], refused: []))
         XCTAssertTrue(fixture.host.cartridgeRetirementStateForTest(cartridgeIdx: 0).isDraining)
 
         // The registry answers again and the roster is restored.
-        fixture.host.syncDiscoveryOutcomes([
-            .discovered(path: fixture.path, cartridgeDir: fixture.dir, capGroups: [], bundleSHA256: nil)
-        ])
+        fixture.host.syncRoster(Roster(attached: [try registered(fixture.path, fixture.dir, [])], refused: []))
 
         XCTAssertEqual(
             fixture.host.cartridgeCountForTest, 1,
@@ -209,8 +203,7 @@ final class CborSyncRosterTests: XCTestCase {
         XCTAssertTrue(state.running, "the process must never have been killed")
 
         // And it is not reaped afterwards.
-        fixture.host.removeIncomingRxidForTest(key: key)
-        fixture.host.reapDrainedCartridgesForTest()
+        fixture.host.endCallForTest(key: key)
         state = fixture.host.cartridgeRetirementStateForTest(cartridgeIdx: 0)
         XCTAssertTrue(state.running)
     }

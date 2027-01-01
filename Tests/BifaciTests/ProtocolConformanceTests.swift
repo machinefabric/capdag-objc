@@ -45,6 +45,9 @@ private func number(_ value: Any?) -> UInt64 {
     return number.uint64Value
 }
 
+/// `number`, where a script's own number has that name.
+private func count(_ value: Any?) -> UInt64 { number(value) }
+
 private func numbers(_ value: Any?) -> [UInt64] {
     guard let list = value as? [Any] else { fatalError("\(String(describing: value)) is not a list") }
     return list.map { number($0) }
@@ -985,6 +988,196 @@ final class ProtocolConformanceTests: XCTestCase {
             return "chunk count wrong on stream \(stream): sent \(number(violation["sent"])), said \(number(violation["said"]))"
         case "end_with_open_stream": return "END with stream \(stream) still open"
         default: fatalError("the model's table names no violation \(String(describing: violation["kind"]))")
+        }
+    }
+
+    // TEST25218: the real switch makes of what a host announces and answers what the model does, at every step of every script: which cartridge it asks next, whether the host is ready or silent, and which cartridges calls go to
+    func test25218_theSwitchFollowsTheModelOfAHost() throws {
+        for (number, row) in rows("announce").enumerated() {
+            if text(row["kind"]) == "proves" {
+                XCTAssertEqual(HostView.proves(text(row["code"])!), flag(row["proves"]), "\(row)")
+                continue
+            }
+            let host = FileHandle.socketPair()
+            let engine = FileHandle.socketPair()
+            try FrameWriter(handle: host.write).write(Frame.relayNotify(
+                manifest: JSONEncoder().encode(RelayNotifyCapabilitiesPayload(discovered: false, installedCartridges: [])), limits: Limits()))
+            let drain = Thread { let reader = FrameReader(handle: engine.read); while (try? reader.read()) != nil {} }
+            drain.start()
+            let relay = try RelaySwitch(
+                sockets: [SocketPair(id: "h", read: host.read, write: engine.write)], policy: HostPolicy(network: .full),
+                patience: HostPatience(next: 3600, silence: 3600))
+            defer {
+                relay.shutdown()
+                try? host.write.close()
+                try? engine.write.close()
+            }
+            func address(_ id: String) throws -> String { try CartridgeAddress.of(PlayedHost.attached(id)).description }
+            let steps = row["steps"] as! [[String: Any]]
+            for (place, op) in (row["ops"] as! [[String: Any]]).enumerated() {
+                let before = Set(relay.viewForTest(0).questions.keys)
+                switch text(op["op"])! {
+                case "announce":
+                    let attached = (op["attached"] as! [String]).map { PlayedHost.attached($0) }
+                    try relay.announcedForTest(0, JSONEncoder().encode(
+                        RelayNotifyCapabilitiesPayload(discovered: true, installedCartridges: attached)))
+                case "malformed":
+                    try relay.announcedForTest(0, Data("{}".utf8))
+                case "answer":
+                    let echoes = flag(op["answered"])
+                    relay.answeredForTest(try address(text(op["cartridge"])!)) { rid, xid in
+                        let frames = echoes
+                            ? identityProbeFrames(rid: rid, xid: xid).dropFirst().map { $0 }
+                            : [Frame.err(id: rid, code: "PROTOCOL_VIOLATION", attributionClass: .internal, message: "no")]
+                        return frames.map { var frame = $0; frame.routingId = xid; return frame }
+                    }
+                case "tick":
+                    relay.tickForTest(0)
+                default:
+                    return XCTFail("the model's script has the operation \(op)")
+                }
+                let (questions, view, routes) = relay.viewForTest(0)
+                let asked = questions.filter { !before.contains($0.key) }.map(\.value)
+                let want = steps[place]
+                let at = "script \(number), step \(place): \(row["ops"]!)"
+                XCTAssertEqual(asked, try text(want["ask"]).map { [try address($0)] } ?? [], at)
+                XCTAssertEqual(view.isReady, flag(want["ready"]), at)
+                XCTAssertEqual(view.isSilent, flag(want["silent"]), at)
+                XCTAssertEqual(routes, want["routes"] as! [String], at)
+            }
+        }
+    }
+
+    // TEST25219: the real host does with a cartridge, its process and its calls what the model does, at every step of every script: where it stands, whether it runs, the calls it serves and keeps, and which calls it tells why not
+    func test25219_theHostFollowsTheModelOfACartridge() throws {
+        func record(_ kind: CartridgeAttachmentErrorKind?) -> Roster {
+            let address = CartridgeAddress(registryURL: nil, channel: .release, id: "c", version: "1.0.0", sha256: "ab")
+            guard let kind else {
+                return Roster(attached: [RegisteredDirSpec(entryPoint: "/c/bin", versionDir: "/c", address: address, capGroups: [], bundled: false)], refused: [])
+            }
+            return Roster(attached: [], refused: [InstalledCartridgeRecord(
+                registryURL: nil, id: "c", channel: "release", version: "1.0.0", sha256: "ab",
+                attachmentError: .now(kind: kind, message: "refused as \(kind.rawValue)"), declaredCaps: [], runtimeStats: nil)])
+        }
+        let target = CartridgeAddress(registryURL: nil, channel: .release, id: "c", version: "1.0.0", sha256: "ab")
+        for (number, row) in rows("hosted").enumerated() {
+            let host = CartridgeHost.withFullPolicy()
+            host.startsAreForTest = true
+            let relay = Pipe()
+            let sent = FrameReader(handle: relay.fileHandleForReading)
+            host.syncRoster(record(nil))
+            if !flag(row["attached"]) { host.syncRoster(record(.misplaced)) }
+            host.sendToRelayForTest(FrameWriter(handle: relay.fileHandleForWriting))
+            // The calls its process serves, and those kept for its start.
+            var served: [RxidKey] = []
+            var waiting: [RxidKey] = []
+            var serial: UInt64 = 0
+            var refusals = 0
+            let steps = row["steps"] as! [[String: Any]]
+            for (place, op) in (row["ops"] as! [[String: Any]]).enumerated() {
+                let (before, keptBefore) = host.hostedForTest(0)
+                switch text(op["op"])! {
+                case "call":
+                    serial += 1
+                    var req = Frame.req(id: .uint(serial), capUrn: CSCapIdentity as String, payload: Data(), contentType: "application/cbor")
+                    req.routingId = .uint(1000 + serial)
+                    target.stamp(&req)
+                    host.handleRelayFrameForTest(req)
+                    let key = RxidKey(xid: .uint(1000 + serial), rid: .uint(serial))
+                    let (now, kept) = host.hostedForTest(0)
+                    if kept > keptBefore { waiting.append(key) } else if now.serving > before.serving { served.append(key) }
+                case "ended":
+                    if before.isRunning, !served.isEmpty { host.endCallForTest(key: served.removeFirst()) }
+                case "started": if before.isStarting { try host.endStartForTest(0, started: true) }
+                case "start_failed": if before.isStarting { try host.endStartForTest(0, started: false) }
+                case "died":
+                    if before.isRunning {
+                        host.handleCartridgeDeathForTest(
+                            cartridgeIdx: 0, generation: host.cartridgeProcessStateForTest(cartridgeIdx: 0).generation, stream: .closed)
+                    }
+                case "kept_cancelled":
+                    if keptBefore > 0 {
+                        let key = waiting.removeFirst()
+                        var cancel = Frame.cancel(targetRid: key.rid, reason: .host(.internal, "the test cancels it"))
+                        cancel.routingId = key.xid
+                        host.handleRelayFrameForTest(cancel)
+                    }
+                case "attach": host.syncRoster(record(nil))
+                case "refuse": host.syncRoster(record(flag(op["at_once"]) ? .disabled : .misplaced))
+                case "retire": host.syncRoster(Roster(attached: [], refused: []))
+                case "expired": host.endDrainForTest(0)
+                default: return XCTFail("the model's script has the operation \(op)")
+                }
+                let (after, kept) = host.hostedForTest(0)
+                if kept == 0 {
+                    if after.serving > 0 { served += waiting }
+                    waiting = []
+                }
+                if after.serving == 0 { served = [] }
+                let want = steps[place]
+                let at = "script \(number), step \(place): \(row["ops"]!)"
+                XCTAssertEqual(after.isAttached ? "attached" : after.isRetired ? "retired" : "refused", text(want["place"]), at)
+                XCTAssertEqual(after.isRunning ? "running" : after.isStarting ? "starting" : "stopped", text(want["process"]), at)
+                XCTAssertEqual(after.serving, count(want["serving"]), at)
+                XCTAssertEqual(UInt64(kept), count(want["kept"]), at)
+                // Every call the model refuses is told why, and every call a
+                // stopped process served is told that it ended.
+                switch text(want["act"])! {
+                case "refuse_call", "end_kept": refusals += 1
+                case "refuse_kept", "stop_and_refuse_kept": refusals += keptBefore
+                case "stop": refusals += Int(before.serving) - (text(op["op"]) == "ended" ? 1 : 0)
+                default: if text(op["op"]) == "died", before.isRunning { refusals += Int(before.serving) }
+                }
+            }
+            host.sendToRelayForTest(FrameWriter(handle: FileHandle(forWritingAtPath: "/dev/null")!))
+            try relay.fileHandleForWriting.close()
+            var told = 0
+            while let frame = try sent.read() { if frame.frameType == .err { told += 1 } }
+            XCTAssertEqual(told, refusals, "script \(number): \(row["ops"]!)")
+        }
+    }
+
+    // TEST25220: where an installed cartridge stands, what a registry's answer says of a version, and which artifacts are twins, are the model's for every row of its table
+    func test25220_standingIsTheModels() {
+        func name(_ decision: StandingModel.Decision) -> String {
+            switch decision {
+            case .greet: return "greet"
+            case .stands(.attached): return "attached"
+            case .stands(.heldBack): return "held_back"
+            case .stands(.refused(let why)):
+                switch why {
+                case .copy: return "copy"
+                case .faulty: return "faulty"
+                case .quarantined: return "quarantined"
+                case .disabled: return "disabled"
+                case .notListed: return "not_listed"
+                case .noGreeting: return "no_greeting"
+                }
+            }
+        }
+        func listing(_ value: Any?) -> StandingModel.Listing? {
+            switch text(value) {
+            case "listed": return .listed
+            case "not_listed": return .notListed
+            default: return nil
+            }
+        }
+        for row in rows("standing") {
+            switch text(row["kind"])! {
+            case "decide":
+                let voucher: StandingModel.Voucher = text(row["voucher"]) == "nobody" ? .nobody : .registry(held: listing(row["voucher"]))
+                let greeting: StandingModel.Greeting = text(row["greeting"]) == "greeted" ? .greeted : text(row["greeting"]) == "failed" ? .failed : .notYet
+                XCTAssertEqual(name(StandingModel.of(StandingModel.Facts(
+                    copy: flag(row["copy"]), faulty: flag(row["faulty"]), quarantined: flag(row["quarantined"]),
+                    disabled: flag(row["disabled"]), voucher: voucher, greeting: greeting))), text(row["decision"]), "\(row)")
+            case "answer":
+                let then = StandingModel.verdict(
+                    held: listing(row["held"]), StandingModel.listing(lists: flag(row["lists"]), since: flag(row["since"])))
+                XCTAssertEqual(then, listing(row["then"]), "\(row)")
+            case "twins":
+                XCTAssertEqual(StandingModel.twins(row["identities"] as! [String]).map(UInt64.init), numbers(row["twins"]), "\(row)")
+            default: XCTFail("the model's table has the row \(row)")
+            }
         }
     }
 

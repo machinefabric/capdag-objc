@@ -254,6 +254,110 @@ final class DevTests: XCTestCase {
         XCTAssertTrue(found?.cap.hasAlias("greet") ?? false)
     }
 
+    /// A shell script at `path`, which can be run.
+    private func program(_ path: String, _ text: String) throws {
+        try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try "#!/bin/sh\n\(text)\n".write(toFile: path, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+    }
+
+    // TEST7451: `dev install` records the interpreter that has the cartridge's
+    // runtime: the project venv's, by the venv's own path (not the base
+    // interpreter it links to), else the one PATH holds. The venv is not copied
+    // into the install. A venv with no interpreter is refused, and a compiled
+    // entry records none.
+    func test7451_devInstallRecordsTheInterpreterThatHasTheRuntime() throws {
+        let root = try makeTempDir("interpreter") as NSString
+        let userDir = root.appendingPathComponent("cartridges")
+        func urn(_ tag: String) -> String { "cap:\(tag);in=\"media:enc=utf8\";out=\"media:enc=utf8;greeting\"" }
+        func installed(_ project: String, _ manifest: Manifest) throws -> (record: CartridgeJson, dir: String) {
+            let dir = try stageDevCartridge(projectDir: project, manifest: manifest, userCartridgeDir: userDir, registryVersion: 1, fabricManifestVersion: 7)
+            return (try CartridgeJson.readFromDir(dir, folder: .dev), dir)
+        }
+        let onPath = try XCTUnwrap(Launch.pathInterpreter("cartridge.py"), "the test needs the interpreter PATH holds for a .py")
+
+        let plain = root.appendingPathComponent("plain")
+        let plainEntry = try writeStubEntry(plain, name: "plain", alias: "plain-greet", capURN: urn("plain-greet"))
+        XCTAssertEqual(try installed(plain, readEntryManifest(plainEntry)).record.interpreter, onPath)
+
+        let venvd = root.appendingPathComponent("venvd")
+        let python = (venvd as NSString).appendingPathComponent("\(projectVenv)/bin/python")
+        try FileManager.default.createDirectory(atPath: (python as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: python, withDestinationPath: onPath)
+        let entry = try writeStubEntry(venvd, name: "venvd", alias: "venvd-greet", capURN: urn("venvd-greet"))
+        let interpreter = try projectInterpreter(projectDir: venvd, entry: entry)
+        XCTAssertEqual(interpreter, python, "the venv's own path, not the base interpreter")
+        let (record, dir) = try installed(venvd, readEntryManifest(entry, interpreter: interpreter))
+        XCTAssertEqual(record.interpreter, python)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: (dir as NSString).appendingPathComponent(projectVenv)), "the venv is the project's, not the install's")
+
+        let broken = root.appendingPathComponent("broken")
+        let brokenEntry = try writeStubEntry(broken, name: "broken", alias: "broken-greet", capURN: urn("broken-greet"))
+        try FileManager.default.createDirectory(atPath: (broken as NSString).appendingPathComponent(projectVenv), withIntermediateDirectories: true)
+        XCTAssertThrowsError(try projectInterpreter(projectDir: broken, entry: brokenEntry)) { error in
+            guard case DevError.venvWithoutInterpreter = error else { return XCTFail("\(error)") }
+            XCTAssertTrue("\(error)".contains("python3 -m venv .venv"), "\(error)")
+        }
+        XCTAssertNil(try projectInterpreter(projectDir: plain, entry: "target/release/tagger"))
+    }
+
+    // TEST7452: the interpreter a dev install records is held to what it is:
+    // an absolute path to an interpreter that is there, in a dev install. One
+    // that is gone says to install again; a relative one, or one in a
+    // registry's install (whose entry is the program its registry signed), is
+    // refused, naming the field.
+    func test7452_aRecordedInterpreterIsHeldToADevInstallAndAnAbsolutePathThatIsThere() throws {
+        let anchor = "https://registry.example/cartridges"
+        let root = try makeTempDir("recorded") as NSString
+        let dir = root.appendingPathComponent("install")
+        let python = root.appendingPathComponent("python")
+        try program((dir as NSString).appendingPathComponent("cartridge.py"), "")
+        try program(python, "")
+        func read(_ interpreter: String, _ registryURL: String? = nil) throws -> CartridgeJson {
+            try CartridgeJson(
+                name: "tagger", version: "0.1.0", channel: .nightly, registryURL: registryURL, entry: "cartridge.py",
+                installedAt: "2026-12-15T00:00:00Z", installedFrom: .dev, interpreter: interpreter).writeToDir(dir)
+            guard let registryURL else { return try CartridgeJson.readFromDir(dir, folder: .dev) }
+            let slug = root.appendingPathComponent("example-cartridges")
+            try FileManager.default.createDirectory(atPath: slug, withIntermediateDirectories: true)
+            let charter: [String: Any] = [
+                "format": CSCharterFormat, "anchor": registryURL, "kind": "cartridges", "slug": "example-cartridges", "environment": "prod",
+                "locations": ["manifest": "\(registryURL)/v{registry_version}/manifest"], "fabric": "https://registry.example/fabric",
+                "issued_at": 1_792_800_000, "not_after": NSNull(),
+            ]
+            try JSONSerialization.data(withJSONObject: charter).write(to: URL(fileURLWithPath: slug).appendingPathComponent(CSCharterFile))
+            try Data("sig".utf8).write(to: URL(fileURLWithPath: slug).appendingPathComponent(CSCharterSigFile))
+            return try CartridgeJson.readFromDir(dir, folder: RegistryFolder.open(slug))
+        }
+        XCTAssertEqual(try read(python).interpreter, python)
+        XCTAssertThrowsError(try read("python3")) { error in
+            guard case CartridgeJsonError.interpreterNotAbsolute = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertThrowsError(try read(root.appendingPathComponent("gone/python"))) { error in
+            guard case CartridgeJsonError.interpreterMissing = error else { return XCTFail("\(error)") }
+            XCTAssertTrue("\(error)".contains("capdag dev install"), "\(error)")
+        }
+        XCTAssertThrowsError(try read(python, anchor)) { error in
+            guard case CartridgeJsonError.interpreterNotDev = error else { return XCTFail("\(error)") }
+        }
+    }
+
+    // TEST7453: a script's manifest is read under the interpreter it is given,
+    // and not the one PATH holds: the given one is the one with the runtime.
+    // Here it is a stand-in that answers with a manifest of its own, which the
+    // entry itself would never print.
+    func test7453_aScriptsManifestIsReadUnderTheInterpreterItIsGiven() throws {
+        let root = try makeTempDir("given-interpreter") as NSString
+        let urn = #"cap:tag;in="media:enc=utf8";out="media:enc=utf8;greeting""#
+        let entry = try writeStubEntry(root.appendingPathComponent("tagger"), name: "tagger", alias: "tag", capURN: urn)
+        let answer = try writeStubEntry(root.appendingPathComponent("other"), name: "from-the-interpreter", alias: "other-tag", capURN: urn)
+        let interpreter = root.appendingPathComponent("venv-python")
+        // Run as `<interpreter> <entry> manifest`: answers for the other entry.
+        try program(interpreter, "exec python3 '\(answer)' \"$2\"")
+        XCTAssertEqual(try readEntryManifest(entry).name, "tagger")
+        XCTAssertEqual(try readEntryManifest(entry, interpreter: interpreter).name, "from-the-interpreter")
+    }
+
     // TEST7157: `dev install` refuses a PUBLISHED manifest. `registry_url`
     // non-null means the cartridge belongs to a registry, and staging it under
     // the dev slug would put a published identity in a slot reserved for local

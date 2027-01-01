@@ -143,6 +143,11 @@ public enum CartridgeJsonError: Error, CustomStringConvertible {
     case entryPointMissing(path: String, entry: String)
     case entryPointNotExecutable(path: String, entry: String)
     case entryPathEscape(path: String, entry: String)
+    /// An interpreter is recorded beside a registry. What a registry's install
+    /// runs is the program its registry signed.
+    case interpreterNotDev(path: String, interpreter: String, registryURL: String)
+    case interpreterNotAbsolute(path: String, interpreter: String)
+    case interpreterMissing(path: String, interpreter: String)
     /// The charter rule, broken: the cartridge records another registry than
     /// the one its folder's charter names (or a registry in dev, or none in a
     /// registry's folder).
@@ -164,6 +169,12 @@ public enum CartridgeJsonError: Error, CustomStringConvertible {
             return "cartridge.json at \(path): entry point '\(entry)' is not executable"
         case .entryPathEscape(let path, let entry):
             return "cartridge.json at \(path): entry path '\(entry)' escapes version directory"
+        case .interpreterNotDev(let path, let interpreter, let registryURL):
+            return "cartridge.json at \(path): interpreter '\(interpreter)' is recorded, but only a dev install records one, and this one names the registry \(registryURL)"
+        case .interpreterNotAbsolute(let path, let interpreter):
+            return "cartridge.json at \(path): interpreter '\(interpreter)' is not an absolute path"
+        case .interpreterMissing(let path, let interpreter):
+            return "cartridge.json at \(path): interpreter '\(interpreter)' does not exist; run `capdag dev install` in the project again"
         case .registryFolderMismatch(let path, let registryURL, let folderSlug, let holds):
             return "cartridge.json at \(path): registry_url=\(registryURL ?? "null"), but it sits in the folder '\(folderSlug)', which holds \(holds)"
         }
@@ -202,6 +213,13 @@ public struct CartridgeJson: Equatable, Sendable {
     public let packageSize: UInt64
     /// Fabric registry manifest version this cartridge was built against.
     public let fabricManifestVersion: UInt32
+    /// The interpreter that runs a script entry, as an absolute path: the one
+    /// that has the cartridge's runtime installed. `capdag dev install` records
+    /// the interpreter of the project's own venv, else the one PATH held when it
+    /// read the cartridge's manifest, and every host starts the entry under it
+    /// (`Launch.launcher`). Only a dev install records one; absent means the
+    /// entry is a program itself.
+    public let interpreter: String?
 
     public init(
         name: String,
@@ -214,7 +232,8 @@ public struct CartridgeJson: Equatable, Sendable {
         sourceURL: String = "",
         packageSHA256: String = "",
         packageSize: UInt64 = 0,
-        fabricManifestVersion: UInt32 = 0
+        fabricManifestVersion: UInt32 = 0,
+        interpreter: String? = nil
     ) {
         self.name = name
         self.version = version
@@ -227,6 +246,7 @@ public struct CartridgeJson: Equatable, Sendable {
         self.packageSHA256 = packageSHA256
         self.packageSize = packageSize
         self.fabricManifestVersion = fabricManifestVersion
+        self.interpreter = interpreter
     }
 
     /// Parse a `cartridge.json` blob, enforcing "required-but-nullable" for
@@ -291,6 +311,13 @@ public struct CartridgeJson: Equatable, Sendable {
         let packageSize = (obj["package_size"] as? NSNumber)?.uint64Value ?? 0
         let fabricManifestVersion = (obj["fabric_manifest_version"] as? NSNumber)?.uint32Value ?? 0
 
+        let interpreter: String?
+        switch obj["interpreter"] {
+        case nil, is NSNull: interpreter = nil
+        case let recorded as String: interpreter = recorded
+        default: throw CartridgeJsonError.invalidJSON(path: path, underlying: "`interpreter` must be a string")
+        }
+
         return CartridgeJson(
             name: name,
             version: version,
@@ -302,7 +329,8 @@ public struct CartridgeJson: Equatable, Sendable {
             sourceURL: sourceURL,
             packageSHA256: packageSHA256,
             packageSize: packageSize,
-            fabricManifestVersion: fabricManifestVersion
+            fabricManifestVersion: fabricManifestVersion,
+            interpreter: interpreter
         )
     }
 
@@ -343,6 +371,19 @@ public struct CartridgeJson: Equatable, Sendable {
                 holds: folder.anchor.map { "the registry chartered for \($0)" }
                     ?? "the cartridges built with no registry"
             )
+        }
+
+        if let interpreter = cj.interpreter {
+            if let registryURL = cj.registryURL {
+                throw CartridgeJsonError.interpreterNotDev(path: jsonPath, interpreter: interpreter, registryURL: registryURL)
+            }
+            guard interpreter.hasPrefix("/") else {
+                throw CartridgeJsonError.interpreterNotAbsolute(path: jsonPath, interpreter: interpreter)
+            }
+            var isFolder: ObjCBool = false
+            guard fm.fileExists(atPath: interpreter, isDirectory: &isFolder), !isFolder.boolValue else {
+                throw CartridgeJsonError.interpreterMissing(path: jsonPath, interpreter: interpreter)
+            }
         }
 
         // Validate entry point exists.
@@ -397,6 +438,7 @@ public struct CartridgeJson: Equatable, Sendable {
         if !packageSHA256.isEmpty { d["package_sha256"] = packageSHA256 }
         if packageSize != 0 { d["package_size"] = packageSize }
         if fabricManifestVersion != 0 { d["fabric_manifest_version"] = fabricManifestVersion }
+        if let interpreter { d["interpreter"] = interpreter }
         return d
     }
 
