@@ -1019,10 +1019,10 @@ final class ProtocolConformanceTests: XCTestCase {
                 switch text(op["op"])! {
                 case "announce":
                     let attached = (op["attached"] as! [String]).map { PlayedHost.attached($0) }
-                    try relay.announcedForTest(0, JSONEncoder().encode(
+                    relay.announcedForTest(0, try JSONEncoder().encode(
                         RelayNotifyCapabilitiesPayload(discovered: true, installedCartridges: attached)))
                 case "malformed":
-                    try relay.announcedForTest(0, Data("{}".utf8))
+                    relay.announcedForTest(0, Data("{}".utf8))
                 case "answer":
                     let echoes = flag(op["answered"])
                     relay.answeredForTest(try address(text(op["cartridge"])!)) { rid, xid in

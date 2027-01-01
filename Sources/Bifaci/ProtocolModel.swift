@@ -617,7 +617,7 @@ struct HostView {
     /// The cartridges calls go to.
     var routes: [String] { decided { try CapDAGFormal.hostRoutes(view) } }
 
-    /// Whether an answer of `cartridge` is still waited for.
+    /// Whether an answer of `cartridge` still counts.
     func waitsFor(_ cartridge: String) -> Bool {
         view.asked.contains { $0.cartridge == cartridge && $0.opened }
     }

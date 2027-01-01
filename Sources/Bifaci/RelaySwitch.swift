@@ -234,7 +234,6 @@ private final class MasterConnection: @unchecked Sendable {
     /// ReorderBuffer for inbound frames from this master.
     /// Reset on reattach.
     var reorderBuffer: ReorderBuffer
-    var manifest: Data
     var limits: Limits
     /// What the host last announced that could be read, as it gave it.
     var installedCartridges: [InstalledCartridgeRecord] = []
@@ -291,7 +290,6 @@ private final class MasterConnection: @unchecked Sendable {
         self.id = id
         self.socketWriter = socketWriter
         self.seqAssigner = SeqAssigner()
-        self.manifest = Data()
         self.limits = limits
         self.reorderBuffer = ReorderBuffer(maxBufferPerFlow: limits.maxReorderBuffer, originNanos: relayNowNanos())
     }
@@ -447,6 +445,38 @@ private final class HostQuestion {
     init(masterIdx: Int, cartridge: String) {
         self.masterIdx = masterIdx
         self.cartridge = cartridge
+    }
+}
+
+/// WHAT A HOST ANNOUNCES, READ WHOLE BEFORE ANYTHING OF IT IS TAKEN: one that
+/// says something a switch cannot use changes nothing of what the host said
+/// before.
+struct Announcement {
+    let payload: RelayNotifyCapabilitiesPayload
+    let limits: Limits
+    /// Each cartridge it attaches, in its order, with the pools calls to it are
+    /// admitted by.
+    let attached: [(record: InstalledCartridgeRecord, address: CartridgeAddress, pools: [String: UInt64])]
+
+    /// Read `notify`; the error says what is wrong with it.
+    static func read(_ notify: Frame) throws -> Announcement {
+        try read(manifest: notify.relayNotifyManifest(), limits: notify.relayNotifyLimits())
+    }
+
+    static func read(manifest: Data, limits: Limits) throws -> Announcement {
+        let payload = try RelaySwitch.parseRelayNotifyPayload(manifest)
+        var addresses = Set<String>()
+        let attached = try payload.installedCartridges.filter { $0.attachmentError == nil }.map { record in
+            let address = try CartridgeAddress.of(record)
+            guard let stats = record.runtimeStats else {
+                throw RelaySwitchError.protocolError("attaches '\(record.id)' with no runtime_stats")
+            }
+            guard addresses.insert(address.description).inserted else {
+                throw RelaySwitchError.protocolError("attaches \(address) twice: a host refuses two artifacts of one identity")
+            }
+            return (record: record, address: address, pools: try RelaySwitch.poolCapacities(stats, cartridgeId: record.id))
+        }
+        return Announcement(payload: payload, limits: limits, attached: attached)
     }
 }
 
@@ -723,34 +753,14 @@ public final class RelaySwitch: @unchecked Sendable {
 
                 // Intercept RelayNotify before sending to queue
                 if frame.frameType == .relayNotify {
-                    // The manifest and the limits are both read before
-                    // anything is changed. One missing either, or with a limit
-                    // that is not a positive integer, cannot be read, as one
-                    // whose manifest cannot: the host keeps its connection,
-                    // the limits it had and the calls it serves, and is not
-                    // ready until it announces something that can be read.
-                    let announced = Result { (try frame.relayNotifyManifest(), try frame.relayNotifyLimits()) }
-                    // Its failure is carried out of the lock and thrown —
-                    // never thrown with the lock held (that would deadlock
-                    // this thread's own catch handler below).
-                    var updateFailure: Error?
+                    // Read whole first. One that cannot be read leaves the host
+                    // its connection, the limits it had and the calls it
+                    // serves, and makes it not ready until it announces
+                    // something that can.
+                    let announced = Result { try Announcement.read(frame) }
                     lock.lock()
-                    if !isShutdown {
-                        do {
-                            switch announced {
-                            case .success(let (manifest, limits)):
-                                try announcedLocked(masterIdx, manifest: manifest, limits: limits)
-                            case .failure(let error):
-                                unreadableLocked(masterIdx, error)
-                            }
-                        } catch {
-                            updateFailure = error
-                        }
-                    }
+                    if !isShutdown { announcedLocked(masterIdx, announced) }
                     lock.unlock()
-                    if let updateFailure {
-                        throw RelaySwitchError.protocolError("master \(masterIdx): RelayNotify update failed: \(updateFailure)")
-                    }
                     continue
                 }
 
@@ -910,14 +920,16 @@ public final class RelaySwitch: @unchecked Sendable {
         guard notifyFrame.frameType == .relayNotify else {
             throw RelaySwitchError.protocolError("new master \(masterIdx): expected RelayNotify, got \(notifyFrame.frameType)")
         }
-        let manifest: Data
+        // Without limits nothing can be said to it, so it does not join.
+        // Whatever else of its announcement cannot be read, it joins, and is not
+        // ready until it makes one that can.
         let limits: Limits
         do {
-            manifest = try notifyFrame.relayNotifyManifest()
             limits = try notifyFrame.relayNotifyLimits()
         } catch {
             throw RelaySwitchError.protocolError("new master \(masterIdx): \(error)")
         }
+        let announced = Result { try Announcement.read(notifyFrame) }
 
         // The current policy goes first, before a question or anything
         // routed: the host gives it to each cartridge it connects. `setPolicy`
@@ -937,7 +949,7 @@ public final class RelaySwitch: @unchecked Sendable {
             masters.append(MasterConnection(id: socket.id, socketWriter: socketWriter, limits: limits))
             connection = 0
         }
-        try announcedLocked(masterIdx, manifest: manifest, limits: limits)
+        announcedLocked(masterIdx, announced)
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.readerLoop(masterIdx: masterIdx, connection: connection, reader: socketReader)
@@ -990,17 +1002,17 @@ public final class RelaySwitch: @unchecked Sendable {
     /// Test seams (internal): the host of `idx` announces, time passes without
     /// an answer, and the open question put to cartridge `id` is answered, each
     /// at once, as the reader and the clock do it.
-    internal func announcedForTest(_ idx: Int, _ manifest: Data) throws {
+    internal func announcedForTest(_ idx: Int, _ manifest: Data) {
         lock.lock()
         defer { lock.unlock() }
-        try announcedLocked(idx, manifest: manifest, limits: masters[idx].limits)
+        let limits = masters[idx].limits
+        announcedLocked(idx, Result { try Announcement.read(manifest: manifest, limits: limits) })
     }
 
     internal func tickForTest(_ idx: Int) {
         lock.lock()
         defer { lock.unlock() }
-        guard !masters[idx].view.isReady, masters[idx].unreadable == nil else { return }
-        askLocked(idx, masters[idx].view.tick())
+        tickLocked(idx)
     }
 
     internal func answeredForTest(_ cartridge: String, _ frames: (_ rid: MessageId, _ xid: MessageId) -> [Frame]) {
@@ -1090,33 +1102,15 @@ public final class RelaySwitch: @unchecked Sendable {
     /// Refresh every admission slot this master advertises and mark the rest of
     /// its slots unavailable. Caller must hold `lock`. Mirrors
     /// `configure_master_admission`.
-    internal func configureMasterAdmissionLocked(
-        _ masterIdx: Int,
-        _ cartridges: [InstalledCartridgeRecord]
-    ) throws {
+    ///
+    /// A record the host did not attach is inventory, not a handler: nothing is
+    /// admitted against it, and it costs the master none of its admission.
+    private func configureMasterAdmissionLocked(_ masterIdx: Int, _ announcement: Announcement) {
         var available = Set<AdmissionKey>()
-        for record in cartridges {
-            // A record the host did not attach (attachment error set) is
-            // inventory, not a handler: it was never spawned, has no runtime
-            // stats, and the cap table leaves it out, so nothing is admitted
-            // against it. It must not cost the master its admission.
-            if record.attachmentError != nil { continue }
-            guard let stats = record.runtimeStats else {
-                throw RelaySwitchError.protocolError(
-                    "cartridge '\(record.id)' on master \(masterIdx) is missing mandatory runtime_stats"
-                )
-            }
+        for (record, _, pools) in announcement.attached {
             let key = Self.admissionKey(masterIdx: masterIdx, record: record)
-            // Two artifacts of one identity on a master are refused by its
-            // host when they attach, so each key here is one cartridge.
-            guard available.insert(key).inserted else {
-                throw RelaySwitchError.protocolError(
-                    "master \(masterIdx) advertises cartridge \(record.id) \(record.version) "
-                        + "(\(record.channel), \(record.registryURL ?? "dev"), sha256 \(record.sha256)) attached twice: "
-                        + "a host refuses two artifacts of one identity")
-            }
-            admission.configurePools(
-                key, pools: try Self.poolCapacities(stats, cartridgeId: record.id))
+            available.insert(key)
+            admission.configurePools(key, pools: pools)
         }
         admission.reconcileMaster(masterIdx, available: available)
     }
@@ -2228,29 +2222,27 @@ public final class RelaySwitch: @unchecked Sendable {
     /// attaches once it has answered a question on this connection.
     ///
     /// An announcement that cannot be read makes the host not ready, with why,
-    /// until it makes one that can: what it attaches now is not known.
+    /// until it makes one that can: what it attaches now is not known, and what
+    /// it said before, its limits too, is left as it was.
     ///
     /// Caller MUST hold `lock`.
-    private func announcedLocked(_ masterIdx: Int, manifest: Data, limits: Limits) throws {
-        let master = masters[masterIdx]
-        master.manifest = manifest
-        master.limits = limits
-        let payload: RelayNotifyCapabilitiesPayload
-        do {
-            payload = try Self.parseRelayNotifyPayload(manifest)
-        } catch {
-            return unreadableLocked(masterIdx, error)
+    private func announcedLocked(_ masterIdx: Int, _ announced: Result<Announcement, Error>) {
+        let announcement: Announcement
+        switch announced {
+        case .success(let read): announcement = read
+        case .failure(let error): return unreadableLocked(masterIdx, error)
         }
+        let master = masters[masterIdx]
+        master.limits = announcement.limits
         master.unreadable = nil
-        master.installedCartridges = payload.installedCartridges
-        master.discovered = payload.discovered
-        master.hostProtocolStats = payload.hostProtocolStats
+        master.installedCartridges = announcement.payload.installedCartridges
+        master.discovered = announcement.payload.discovered
+        master.hostProtocolStats = announcement.payload.hostProtocolStats
         // Refresh admission from the fresh inventory: a cartridge that left it
         // goes unavailable (starting its grace window), one that returned is
         // configured again, which releases anything queued on it.
-        try configureMasterAdmissionLocked(masterIdx, payload.installedCartridges)
-        let attached = try payload.installedCartridges.filter { $0.attachmentError == nil }
-            .map { try CartridgeAddress.of($0).description }
+        configureMasterAdmissionLocked(masterIdx, announcement)
+        let attached = announcement.attached.map(\.address.description)
         master.unanswered.removeAll { !attached.contains($0.cartridge) }
         let next = master.view.announced(attached)
         dropClosedQuestionsLocked(masterIdx)
@@ -2382,20 +2374,29 @@ public final class RelaySwitch: @unchecked Sendable {
         clock.asyncAfter(deadline: .now() + patience.next) { [weak self] in self?.tick(masterIdx, connection) }
     }
 
-    /// Time has passed without an answer: the next cartridge is asked as well.
+    /// Time has passed without an answer: the next cartridge is asked as well,
+    /// if one is still to be.
     private func tick(_ masterIdx: Int, _ connection: UInt64) {
         lock.lock()
         defer { lock.unlock() }
         let master = masters[masterIdx]
         guard !isShutdown, master.connection == connection else { return }
         master.clockRuns = false
-        guard !master.dead, !master.view.isReady, master.unreadable == nil else { return }
-        askLocked(masterIdx, master.view.tick())
+        if !master.dead { tickLocked(masterIdx) }
     }
 
-    /// Drop the questions of a host that are not waited for any more: it was
-    /// heard, or no longer attaches the one asked. An answer that still comes
-    /// is a straggler of an ended request. Caller holds `lock`.
+    /// Caller holds `lock`.
+    private func tickLocked(_ masterIdx: Int) {
+        let next = masters[masterIdx].view.tick()
+        dropClosedQuestionsLocked(masterIdx)
+        askLocked(masterIdx, next)
+    }
+
+    /// Drop the questions of a host whose answer no longer counts: it was heard,
+    /// or the questions began again. One put to a cartridge that has left the
+    /// announcement stays, for the host says that it refuses the cartridge
+    /// before it says so to the call. An answer that still comes to a dropped
+    /// one is a straggler of an ended request. Caller holds `lock`.
     private func dropClosedQuestionsLocked(_ masterIdx: Int) {
         let view = masters[masterIdx].view
         for (key, question) in questions where question.masterIdx == masterIdx && !view.waitsFor(question.cartridge) {

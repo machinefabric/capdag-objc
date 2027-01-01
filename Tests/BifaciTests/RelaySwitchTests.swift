@@ -382,6 +382,21 @@ final class CborRelaySwitchTests: XCTestCase {
         }
     }
 
+    // TEST25119: a host that says it refuses the cartridge asked before it answers the question with that refusal has answered: it is ready by it, though the next cartridge asked stays silent
+    func test25119_aRefusalAnnouncedBeforeItIsAnsweredStillCounts() throws {
+        let host = PlayedHost(answers: [:])
+        try host.announce([PlayedHost.attached("one"), PlayedHost.attached("two")])
+        let switch_ = try RelaySwitch(sockets: [host.socket], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        eventually("the first is asked") { host.asked == ["one"] }
+        try host.announce([PlayedHost.refused("one", .handshakeFailed, "one is broken"), PlayedHost.attached("two")])
+        eventually("the next is asked") { host.asked == ["one", "two"] }
+        XCTAssertEqual(switch_.getMasterHealth().map(\.healthy), [false])
+        host.answer("one", .error("CARTRIDGE_UNAVAILABLE"))
+        try switch_.waitUntilReady(within: 5)
+        XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap("two")), 0)
+    }
+
     // TEST25062: a cartridge attached after a host joined with nothing is asked and routed to, without a new connection, and what the host attaches next is routed to at once
     func test25062_anAttachmentAfterAnEmptyStartIsAskedAndRouted() throws {
         let host = PlayedHost(answers: ["one": .echo])
@@ -463,6 +478,35 @@ final class CborRelaySwitchTests: XCTestCase {
         try host.announce([PlayedHost.attached("one")])
         try switch_.waitUntilReady(within: 5)
         XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap("one")), 0)
+        XCTAssertEqual(host.asked, ["one"])
+    }
+
+    // TEST25117: an announcement is read whole before anything of it is taken: a host whose first one attaches a cartridge twice joins, not ready and with why, holds its place, and is ready after the next on the same connection; a later such one leaves what the host announced before as it was, until one that can be read
+    func test25117_anAnnouncementIsReadWholeBeforeAnyOfItIsTaken() throws {
+        let host = PlayedHost(answers: ["one": .echo])
+        let twice = [PlayedHost.attached("one"), PlayedHost.attached("one")]
+        try host.announce(twice)
+        let switch_ = try RelaySwitch(sockets: [host.socket], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        func notReady() -> Bool {
+            switch_.getMasterHealth().first.map { !$0.healthy && $0.lastError?.contains("twice") == true } == true
+        }
+        XCTAssertTrue(notReady(), "\(switch_.getMasterHealth())")
+        XCTAssertEqual(switch_.installedCartridges().map(\.id), [])
+        XCTAssertFalse(switch_.slotAcceptsAttach("host"))
+        XCTAssertEqual(host.asked, [])
+
+        try host.announce([PlayedHost.attached("one")])
+        try switch_.waitUntilReady(within: 5)
+        XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap("one")), 0)
+
+        try host.announce([PlayedHost.attached("two")] + twice, discovered: false)
+        eventually("it is not ready") { notReady() }
+        XCTAssertEqual(switch_.installedCartridges().map(\.id), ["one"], "nothing of it was taken")
+        XCTAssertEqual(switch_.getMasterHealth().map(\.discovered), [true])
+        XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("one")))
+        try host.announce([PlayedHost.attached("one")])
+        try switch_.waitUntilReady(within: 5)
         XCTAssertEqual(host.asked, ["one"])
     }
 
