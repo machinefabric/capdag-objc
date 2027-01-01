@@ -2286,6 +2286,49 @@ extension Source {
     }
 }
 
+/// Lean's CapDAG.Registry.Standing.Standing.
+public enum Standing {
+    /// Lean's CapDAG.Registry.Standing.Standing.attached.
+    case attached
+    /// Lean's CapDAG.Registry.Standing.Standing.heldBack.
+    case heldBack(awaits: HeldFor)
+    /// Lean's CapDAG.Registry.Standing.Standing.refused.
+    case refused(why: RefusedFor)
+}
+
+extension Standing: Equatable {}
+
+extension Standing {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.Standing.
+    public static var lungoFingerprint: String { "54fd061f0b36ba1a2ca83c8650ca3ab3ee3ff3645704180e393dcbaf0376b072" }
+
+    /// Describes CapDAG.Registry.Standing.Standing for polymorphic functions.
+    public static var lungoType: LungoType<Standing> {
+        LungoType<Standing>(
+            expr: Lungo.inductiveExpr(54),
+            encode: { w, v in
+                switch v {
+                case .attached:
+                    w.u32(0)
+                case .heldBack(let awaits):
+                    w.u32(1)
+                    try HeldFor.lungoType.encode(&w, awaits)
+                case .refused(let why):
+                    w.u32(2)
+                    try RefusedFor.lungoType.encode(&w, why)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .attached
+                case 1: return .heldBack(awaits: try HeldFor.lungoType.decode(&r))
+                case 2: return .refused(why: try RefusedFor.lungoType.decode(&r))
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.Standing")
+                }
+            })
+    }
+}
+
 /// Lean's CapDAG.Registry.Standing.RegistryAnswer.
 public enum RegistryAnswer {
     /// Lean's CapDAG.Registry.Standing.RegistryAnswer.listed.
@@ -2305,7 +2348,7 @@ extension RegistryAnswer {
     /// Describes CapDAG.Registry.Standing.RegistryAnswer for polymorphic functions.
     public static var lungoType: LungoType<RegistryAnswer> {
         LungoType<RegistryAnswer>(
-            expr: Lungo.inductiveExpr(54),
+            expr: Lungo.inductiveExpr(55),
             encode: { w, v in
                 switch v {
                 case .listed:
@@ -2355,7 +2398,7 @@ extension CartridgeFacts {
     /// Describes CapDAG.Registry.Standing.CartridgeFacts for polymorphic functions.
     public static var lungoType: LungoType<CartridgeFacts> {
         LungoType<CartridgeFacts>(
-            expr: Lungo.inductiveExpr(55),
+            expr: Lungo.inductiveExpr(56),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.bool.encode(&w, v.`copy`)
@@ -2369,43 +2412,6 @@ extension CartridgeFacts {
                 let c = try r.u32()
                 guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.CartridgeFacts") }
                 return CartridgeFacts(`copy`: try Lungo.bool.decode(&r), faulty: try Lungo.bool.decode(&r), quarantined: try Lungo.bool.decode(&r), disabled: try Lungo.bool.decode(&r), voucher: try CartridgeVoucher.lungoType.decode(&r), greeting: try CartridgeGreeting.lungoType.decode(&r))
-            })
-    }
-}
-
-/// Lean's CapDAG.Registry.Standing.StandingDecision.
-public enum StandingDecision {
-    /// Lean's CapDAG.Registry.Standing.StandingDecision.stands.
-    case stands(standing: Standing)
-    /// Lean's CapDAG.Registry.Standing.StandingDecision.greet.
-    case greet
-}
-
-extension StandingDecision: Equatable {}
-
-extension StandingDecision {
-    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.StandingDecision.
-    public static var lungoFingerprint: String { "2a1d6ae34c668664b16f1ccbff6475376aa81663c1e4e23352e9be982b49a129" }
-
-    /// Describes CapDAG.Registry.Standing.StandingDecision for polymorphic functions.
-    public static var lungoType: LungoType<StandingDecision> {
-        LungoType<StandingDecision>(
-            expr: Lungo.inductiveExpr(56),
-            encode: { w, v in
-                switch v {
-                case .stands(let standing):
-                    w.u32(0)
-                    try Standing.lungoType.encode(&w, standing)
-                case .greet:
-                    w.u32(1)
-                }
-            },
-            decode: { r in
-                switch try r.u32() {
-                case 0: return .stands(standing: try Standing.lungoType.decode(&r))
-                case 1: return .greet
-                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.StandingDecision")
-                }
             })
     }
 }
@@ -3191,6 +3197,98 @@ extension Build {
     }
 }
 
+/// Lean's CapDAG.Registry.Standing.HeldFor.
+public enum HeldFor {
+    /// Lean's CapDAG.Registry.Standing.HeldFor.registry.
+    case registry
+    /// Lean's CapDAG.Registry.Standing.HeldFor.greeting.
+    case greeting
+}
+
+extension HeldFor: Equatable {}
+
+extension HeldFor {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.HeldFor.
+    public static var lungoFingerprint: String { "61213bc381176c0bee7f85d24f03426f948807e41ed4bce19ff0836166d58dfc" }
+
+    /// Describes CapDAG.Registry.Standing.HeldFor for polymorphic functions.
+    public static var lungoType: LungoType<HeldFor> {
+        LungoType<HeldFor>(
+            expr: Lungo.inductiveExpr(74),
+            encode: { w, v in
+                switch v {
+                case .registry:
+                    w.u32(0)
+                case .greeting:
+                    w.u32(1)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .registry
+                case 1: return .greeting
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.HeldFor")
+                }
+            })
+    }
+}
+
+/// Lean's CapDAG.Registry.Standing.RefusedFor.
+public enum RefusedFor {
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.copy.
+    case `copy`
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.faulty.
+    case faulty
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.quarantined.
+    case quarantined
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.disabled.
+    case disabled
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.notListed.
+    case notListed
+    /// Lean's CapDAG.Registry.Standing.RefusedFor.noGreeting.
+    case noGreeting
+}
+
+extension RefusedFor: Equatable {}
+
+extension RefusedFor {
+    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.RefusedFor.
+    public static var lungoFingerprint: String { "91a09ee40115cb1635e96b7871a0fe92c843b3878a68b769c1f2bbbc14713aff" }
+
+    /// Describes CapDAG.Registry.Standing.RefusedFor for polymorphic functions.
+    public static var lungoType: LungoType<RefusedFor> {
+        LungoType<RefusedFor>(
+            expr: Lungo.inductiveExpr(75),
+            encode: { w, v in
+                switch v {
+                case .copy:
+                    w.u32(0)
+                case .faulty:
+                    w.u32(1)
+                case .quarantined:
+                    w.u32(2)
+                case .disabled:
+                    w.u32(3)
+                case .notListed:
+                    w.u32(4)
+                case .noGreeting:
+                    w.u32(5)
+                }
+            },
+            decode: { r in
+                switch try r.u32() {
+                case 0: return .copy
+                case 1: return .faulty
+                case 2: return .quarantined
+                case 3: return .disabled
+                case 4: return .notListed
+                case 5: return .noGreeting
+                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.RefusedFor")
+                }
+            })
+    }
+}
+
 /// Lean's CapDAG.Registry.Standing.CartridgeVoucher.
 public enum CartridgeVoucher {
     /// Lean's CapDAG.Registry.Standing.CartridgeVoucher.nobody.
@@ -3208,7 +3306,7 @@ extension CartridgeVoucher {
     /// Describes CapDAG.Registry.Standing.CartridgeVoucher for polymorphic functions.
     public static var lungoType: LungoType<CartridgeVoucher> {
         LungoType<CartridgeVoucher>(
-            expr: Lungo.inductiveExpr(74),
+            expr: Lungo.inductiveExpr(76),
             encode: { w, v in
                 switch v {
                 case .nobody:
@@ -3247,7 +3345,7 @@ extension CartridgeGreeting {
     /// Describes CapDAG.Registry.Standing.CartridgeGreeting for polymorphic functions.
     public static var lungoType: LungoType<CartridgeGreeting> {
         LungoType<CartridgeGreeting>(
-            expr: Lungo.inductiveExpr(75),
+            expr: Lungo.inductiveExpr(77),
             encode: { w, v in
                 switch v {
                 case .notYet:
@@ -3264,48 +3362,6 @@ extension CartridgeGreeting {
                 case 1: return .greeted
                 case 2: return .failed
                 case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.CartridgeGreeting")
-                }
-            })
-    }
-}
-
-/// Lean's CapDAG.Registry.Standing.Standing.
-public enum Standing {
-    /// Lean's CapDAG.Registry.Standing.Standing.attached.
-    case attached
-    /// Lean's CapDAG.Registry.Standing.Standing.heldBack.
-    case heldBack
-    /// Lean's CapDAG.Registry.Standing.Standing.refused.
-    case refused(why: RefusedFor)
-}
-
-extension Standing: Equatable {}
-
-extension Standing {
-    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.Standing.
-    public static var lungoFingerprint: String { "0f38ff9d65960a28a7aff4c5660b919045de6fb3ffd6d2bae291450b2300cbce" }
-
-    /// Describes CapDAG.Registry.Standing.Standing for polymorphic functions.
-    public static var lungoType: LungoType<Standing> {
-        LungoType<Standing>(
-            expr: Lungo.inductiveExpr(76),
-            encode: { w, v in
-                switch v {
-                case .attached:
-                    w.u32(0)
-                case .heldBack:
-                    w.u32(1)
-                case .refused(let why):
-                    w.u32(2)
-                    try RefusedFor.lungoType.encode(&w, why)
-                }
-            },
-            decode: { r in
-                switch try r.u32() {
-                case 0: return .attached
-                case 1: return .heldBack
-                case 2: return .refused(why: try RefusedFor.lungoType.decode(&r))
-                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.Standing")
                 }
             })
     }
@@ -3334,7 +3390,7 @@ extension RunAct {
     /// Describes CapDAG.Run.Control.RunAct for polymorphic functions.
     public static var lungoType: LungoType<RunAct> {
         LungoType<RunAct>(
-            expr: Lungo.inductiveExpr(77),
+            expr: Lungo.inductiveExpr(78),
             encode: { w, v in
                 switch v {
                 case .none:
@@ -3379,7 +3435,7 @@ extension Values {
     /// Describes TaggedUrn.Values for polymorphic functions.
     public static var lungoType: LungoType<Values> {
         LungoType<Values>(
-            expr: Lungo.inductiveExpr(78),
+            expr: Lungo.inductiveExpr(79),
             encode: { w, v in
                 switch v {
                 case .oneOf(let vs):
@@ -3422,7 +3478,7 @@ extension Taken {
     /// Describes CapDAG.Offer.Taken for polymorphic functions.
     public static var lungoType: LungoType<Taken> {
         LungoType<Taken>(
-            expr: Lungo.inductiveExpr(79),
+            expr: Lungo.inductiveExpr(80),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.node)
@@ -3457,7 +3513,7 @@ extension Given {
     /// Describes CapDAG.Offer.Given for polymorphic functions.
     public static var lungoType: LungoType<Given> {
         LungoType<Given>(
-            expr: Lungo.inductiveExpr(80),
+            expr: Lungo.inductiveExpr(81),
             encode: { w, v in
                 w.u32(0)
                 try Lungo.nat.encode(&w, v.node)
@@ -3467,62 +3523,6 @@ extension Given {
                 let c = try r.u32()
                 guard c == 0 else { throw LungoMalformed("constructor index \(c) of CapDAG.Offer.Given") }
                 return Given(node: try Lungo.nat.decode(&r), several: try Lungo.bool.decode(&r))
-            })
-    }
-}
-
-/// Lean's CapDAG.Registry.Standing.RefusedFor.
-public enum RefusedFor {
-    /// Lean's CapDAG.Registry.Standing.RefusedFor.copy.
-    case `copy`
-    /// Lean's CapDAG.Registry.Standing.RefusedFor.faulty.
-    case faulty
-    /// Lean's CapDAG.Registry.Standing.RefusedFor.quarantined.
-    case quarantined
-    /// Lean's CapDAG.Registry.Standing.RefusedFor.disabled.
-    case disabled
-    /// Lean's CapDAG.Registry.Standing.RefusedFor.notListed.
-    case notListed
-    /// Lean's CapDAG.Registry.Standing.RefusedFor.noGreeting.
-    case noGreeting
-}
-
-extension RefusedFor: Equatable {}
-
-extension RefusedFor {
-    /// The layout fingerprint of Lean's CapDAG.Registry.Standing.RefusedFor.
-    public static var lungoFingerprint: String { "91a09ee40115cb1635e96b7871a0fe92c843b3878a68b769c1f2bbbc14713aff" }
-
-    /// Describes CapDAG.Registry.Standing.RefusedFor for polymorphic functions.
-    public static var lungoType: LungoType<RefusedFor> {
-        LungoType<RefusedFor>(
-            expr: Lungo.inductiveExpr(81),
-            encode: { w, v in
-                switch v {
-                case .copy:
-                    w.u32(0)
-                case .faulty:
-                    w.u32(1)
-                case .quarantined:
-                    w.u32(2)
-                case .disabled:
-                    w.u32(3)
-                case .notListed:
-                    w.u32(4)
-                case .noGreeting:
-                    w.u32(5)
-                }
-            },
-            decode: { r in
-                switch try r.u32() {
-                case 0: return .copy
-                case 1: return .faulty
-                case 2: return .quarantined
-                case 3: return .disabled
-                case 4: return .notListed
-                case 5: return .noGreeting
-                case let c: throw LungoMalformed("constructor index \(c) of CapDAG.Registry.Standing.RefusedFor")
-                }
             })
     }
 }
@@ -4791,6 +4791,18 @@ public func serves(_ copies: [Source]) throws -> LungoNat? {
         returns: .value(Lungo.option(Lungo.nat)))
 }
 
+/// Lean's CapDAG.Registry.Standing.formerStays : Option CapDAG.Registry.Standing.Standing → Bool → CapDAG.Registry.Standing.Standing → Bool
+public func formerStays(_ former: Standing?, _ same: Bool, _ now: Standing) throws -> Bool {
+    return try program.invoke(
+        entry(capdagFormal__call_l_CapDAG_dRegistry_dStanding_dformerStays), typeArgs: [],
+        args: { w in
+            try Lungo.option(Standing.lungoType).encode(&w, former)
+            try Lungo.bool.encode(&w, same)
+            try Standing.lungoType.encode(&w, now)
+        },
+        returns: .value(Lungo.bool))
+}
+
 /// Lean's CapDAG.Registry.Standing.listingOf : Bool → Bool → CapDAG.Registry.Standing.RegistryAnswer
 public func listingOf(_ lists: Bool, _ since: Bool) throws -> RegistryAnswer {
     return try program.invoke(
@@ -4802,14 +4814,14 @@ public func listingOf(_ lists: Bool, _ since: Bool) throws -> RegistryAnswer {
         returns: .value(RegistryAnswer.lungoType))
 }
 
-/// Lean's CapDAG.Registry.Standing.standingOf : CapDAG.Registry.Standing.CartridgeFacts → CapDAG.Registry.Standing.StandingDecision
-public func standingOf(_ facts: CartridgeFacts) throws -> StandingDecision {
+/// Lean's CapDAG.Registry.Standing.standingOf : CapDAG.Registry.Standing.CartridgeFacts → CapDAG.Registry.Standing.Standing
+public func standingOf(_ facts: CartridgeFacts) throws -> Standing {
     return try program.invoke(
         entry(capdagFormal__call_l_CapDAG_dRegistry_dStanding_dstandingOf), typeArgs: [],
         args: { w in
             try CartridgeFacts.lungoType.encode(&w, facts)
         },
-        returns: .value(StandingDecision.lungoType))
+        returns: .value(Standing.lungoType))
 }
 
 /// Lean's CapDAG.Registry.Standing.twinsOf : List String → List Nat
@@ -6147,7 +6159,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "ee070859091416dccdc78647ab1b46eb2f41ec0f3521fbe0ecaa2edf3ee4b373",
+      "fingerprint": "dcbb6b78d85c5bd60f3f8a22e12b8d064094dd576a517aa1d01311642a0f25be",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Announce.lean",
@@ -6180,7 +6192,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "f698fa85d2d8d5bfef1a22506de6ee422220819ccbca872ea86dc5c777dce0f0",
+      "fingerprint": "fce6a805f0d2972759398d323a226cfcd4270ffce4809ec4f4bfe4b27ff5eeac",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Announce.lean",
@@ -6495,7 +6507,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "5248f2e0eed297335fc449be477cffea1221d17a3e39fd69caf4199df348148e",
+      "fingerprint": "3dd4e1dc2036a25f864abe9e11c20ee71807809a71898bd6f64870561fcacd14",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Announce.lean",
@@ -6506,6 +6518,38 @@ public let assuranceJSON = #"""
         "end": {
           "line": 83,
           "column": 80
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Bifaci.Announce.one_that_left_is_forgotten",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Bifaci.Announce.HostView.hostAnswered"
+      ],
+      "specifications": [],
+      "statement": "∀ (v : CapDAG.Bifaci.Announce.HostView) (c : String),\n  v.attached.contains c = false →\n    (v.hostAnswered c false).ask = none →\n      (v.asked.any fun q => q.cartridge == c && q.opened) = true → (v.hostAnswered c false).view.wasAsked c = false",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "Quot.sound",
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "d54ff7fc620de436fff64734d94d11223154554e8dc56cbced330dea0127616d",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Bifaci/Laws/Announce.lean",
+        "start": {
+          "line": 229,
+          "column": 1
+        },
+        "end": {
+          "line": 243,
+          "column": 27
         }
       }
     },
@@ -6623,11 +6667,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Announce.lean",
         "start": {
-          "line": 245,
+          "line": 261,
           "column": 1
         },
         "end": {
-          "line": 255,
+          "line": 271,
           "column": 19
         }
       }
@@ -6685,11 +6729,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Laws/Announce.lean",
         "start": {
-          "line": 229,
+          "line": 245,
           "column": 1
         },
         "end": {
-          "line": 243,
+          "line": 259,
           "column": 14
         }
       }
@@ -13161,11 +13205,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 54,
+          "line": 74,
           "column": 1
         },
         "end": {
-          "line": 57,
+          "line": 77,
           "column": 89
         }
       }
@@ -13177,7 +13221,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Standing.standingOf"
       ],
       "specifications": [],
-      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts =\n      CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.attached ↔\n    facts.copy = false ∧\n      facts.faulty = false ∧\n        facts.quarantined = false ∧\n          facts.disabled = false ∧\n            (facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.nobody ∨\n                facts.voucher =\n                  CapDAG.Registry.Standing.CartridgeVoucher.registry\n                    (some CapDAG.Registry.Standing.RegistryListing.listed)) ∧\n              facts.greeting = CapDAG.Registry.Standing.CartridgeGreeting.greeted",
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts = CapDAG.Registry.Standing.Standing.attached ↔\n    facts.copy = false ∧\n      facts.faulty = false ∧\n        facts.quarantined = false ∧\n          facts.disabled = false ∧\n            (facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.nobody ∨\n                facts.voucher =\n                  CapDAG.Registry.Standing.CartridgeVoucher.registry\n                    (some CapDAG.Registry.Standing.RegistryListing.listed)) ∧\n              facts.greeting = CapDAG.Registry.Standing.CartridgeGreeting.greeted",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -13187,7 +13231,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "b0ed07caeebf32c3c2da8537ceace53359a51f6e0acf256fce9d4e56e4ce6287",
+      "fingerprint": "5663020810420b388acad3c991397043b7ad979248796768b342413929342685",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
@@ -13198,6 +13242,37 @@ public let assuranceJSON = #"""
         "end": {
           "line": 27,
           "column": 81
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.decided_stands",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.formerStays"
+      ],
+      "specifications": [],
+      "statement": "∀ (former : Option CapDAG.Registry.Standing.Standing) (same : Bool) (now : CapDAG.Registry.Standing.Standing),\n  now ≠ CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.greeting →\n    CapDAG.Registry.Standing.formerStays former same now = false",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "b2c9f1751d0866ac703a00836735ee16dc998ab4e9dd1a9c7ed971837909789f",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 53,
+          "column": 1
+        },
+        "end": {
+          "line": 58,
+          "column": 61
         }
       }
     },
@@ -13223,11 +13298,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 48,
+          "line": 68,
           "column": 1
         },
         "end": {
-          "line": 52,
+          "line": 72,
           "column": 51
         }
       }
@@ -13239,18 +13314,17 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Standing.standingOf"
       ],
       "specifications": [],
-      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  facts.greeting ≠ CapDAG.Registry.Standing.CartridgeGreeting.notYet →\n    ∃ s, CapDAG.Registry.Standing.standingOf facts = CapDAG.Registry.Standing.StandingDecision.stands s",
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  facts.greeting ≠ CapDAG.Registry.Standing.CartridgeGreeting.notYet →\n    CapDAG.Registry.Standing.standingOf facts ≠\n      CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.greeting",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
-          "Quot.sound",
           "propext"
         ],
         "depends_on_sorry": false
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "318e63263d863939dc70e41838d075427f9786db2abd3f23b31790d50f871174",
+      "fingerprint": "be01830ba01499a34d8ba3eb9c04580ce1cf04776a06ba5b4a7b1b527a288777",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
@@ -13271,7 +13345,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Standing.standingOf"
       ],
       "specifications": [],
-      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts = CapDAG.Registry.Standing.StandingDecision.greet →\n    facts.copy = false ∧\n      facts.faulty = false ∧\n        facts.quarantined = false ∧\n          facts.disabled = false ∧\n            facts.voucher ≠ CapDAG.Registry.Standing.CartridgeVoucher.registry none ∧\n              facts.voucher ≠\n                  CapDAG.Registry.Standing.CartridgeVoucher.registry\n                    (some CapDAG.Registry.Standing.RegistryListing.notListed) ∧\n                CapDAG.Registry.Standing.standingOf\n                    { copy := facts.copy, faulty := facts.faulty, quarantined := facts.quarantined,\n                      disabled := facts.disabled, voucher := facts.voucher,\n                      greeting := CapDAG.Registry.Standing.CartridgeGreeting.greeted } =\n                  CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.attached",
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts =\n      CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.greeting →\n    facts.copy = false ∧\n      facts.faulty = false ∧\n        facts.quarantined = false ∧\n          facts.disabled = false ∧\n            facts.voucher ≠ CapDAG.Registry.Standing.CartridgeVoucher.registry none ∧\n              facts.voucher ≠\n                  CapDAG.Registry.Standing.CartridgeVoucher.registry\n                    (some CapDAG.Registry.Standing.RegistryListing.notListed) ∧\n                facts.greeting = CapDAG.Registry.Standing.CartridgeGreeting.notYet ∧\n                  CapDAG.Registry.Standing.standingOf\n                      { copy := facts.copy, faulty := facts.faulty, quarantined := facts.quarantined,\n                        disabled := facts.disabled, voucher := facts.voucher,\n                        greeting := CapDAG.Registry.Standing.CartridgeGreeting.greeted } =\n                    CapDAG.Registry.Standing.Standing.attached",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -13281,7 +13355,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "c465305beb0b2bda8ac488ed24bb2d876a21dfab27c78750f2402677c9428187",
+      "fingerprint": "26ab00d3caaac20a6ccb161f0e5536ac6a477b5c7d22d024618f5f36048e3afa",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
@@ -13302,7 +13376,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Standing.standingOf"
       ],
       "specifications": [],
-      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts =\n      CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.heldBack →\n    facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.registry none",
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts),\n  CapDAG.Registry.Standing.standingOf facts =\n      CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.registry →\n    facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.registry none",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -13312,7 +13386,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "a956b07809f1b2cbfd7fda6e600ddc03de90ef42b4ff2a97c12737f26379a60c",
+      "fingerprint": "d5292f72b1d66051e7e146e4903d967961ff81629f00210c8701dbda32df0448",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
@@ -13349,11 +13423,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 71,
+          "line": 91,
           "column": 1
         },
         "end": {
-          "line": 81,
+          "line": 101,
           "column": 70
         }
       }
@@ -13378,11 +13452,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 59,
+          "line": 79,
           "column": 1
         },
         "end": {
-          "line": 61,
+          "line": 81,
           "column": 100
         }
       }
@@ -13394,7 +13468,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Standing.verdictAfter"
       ],
       "specifications": [],
-      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts) (held : Option CapDAG.Registry.Standing.RegistryListing),\n  facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.registry held →\n    CapDAG.Registry.Standing.standingOf facts =\n        CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.attached →\n      CapDAG.Registry.Standing.standingOf\n          { copy := facts.copy, faulty := facts.faulty, quarantined := facts.quarantined, disabled := facts.disabled,\n            voucher :=\n              CapDAG.Registry.Standing.CartridgeVoucher.registry\n                (CapDAG.Registry.Standing.verdictAfter held CapDAG.Registry.Standing.RegistryAnswer.noAnswer),\n            greeting := facts.greeting } =\n        CapDAG.Registry.Standing.StandingDecision.stands CapDAG.Registry.Standing.Standing.attached",
+      "statement": "∀ (facts : CapDAG.Registry.Standing.CartridgeFacts) (held : Option CapDAG.Registry.Standing.RegistryListing),\n  facts.voucher = CapDAG.Registry.Standing.CartridgeVoucher.registry held →\n    CapDAG.Registry.Standing.standingOf facts = CapDAG.Registry.Standing.Standing.attached →\n      CapDAG.Registry.Standing.standingOf\n          { copy := facts.copy, faulty := facts.faulty, quarantined := facts.quarantined, disabled := facts.disabled,\n            voucher :=\n              CapDAG.Registry.Standing.CartridgeVoucher.registry\n                (CapDAG.Registry.Standing.verdictAfter held CapDAG.Registry.Standing.RegistryAnswer.noAnswer),\n            greeting := facts.greeting } =\n        CapDAG.Registry.Standing.Standing.attached",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -13404,17 +13478,79 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "1b17c8420a8a11eae0c547930f45411f759e5389b645aab7db18fbbb162140dd",
+      "fingerprint": "cfa6839037f9d58e79d7b149d5eaf75bb8e31713aae410da6d80eaea1470f4d7",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 63,
+          "line": 83,
           "column": 1
         },
         "end": {
-          "line": 69,
+          "line": 89,
           "column": 10
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.only_these_stay",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.formerStays"
+      ],
+      "specifications": [],
+      "statement": "∀ (former : Option CapDAG.Registry.Standing.Standing) (same : Bool) (now : CapDAG.Registry.Standing.Standing),\n  CapDAG.Registry.Standing.formerStays former same now = true →\n    former = some CapDAG.Registry.Standing.Standing.attached ∨\n      former = some (CapDAG.Registry.Standing.Standing.refused CapDAG.Registry.Standing.RefusedFor.noGreeting) ∧\n        same = true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "22ebaa4639a82d58a3fe2694a6f86ff7400530b1bba89cd5d781f58b132305b8",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 60,
+          "column": 1
+        },
+        "end": {
+          "line": 66,
+          "column": 27
+        }
+      }
+    },
+    {
+      "name": "CapDAG.Registry.Standing.undecided_takes_nothing_away",
+      "relation": "lungo.law",
+      "subjects": [
+        "CapDAG.Registry.Standing.formerStays"
+      ],
+      "specifications": [],
+      "statement": "∀ (same : Bool),\n  CapDAG.Registry.Standing.formerStays (some CapDAG.Registry.Standing.Standing.attached) same\n      (CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.greeting) =\n    true",
+      "status": "proved",
+      "evidence_trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false
+      },
+      "assumptions": [],
+      "package": "capdagFormal",
+      "fingerprint": "26ba93d1d4ce858b228a83198464475c573bb956a61f31f06041f1981c203276",
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Laws/Standing.lean",
+        "start": {
+          "line": 48,
+          "column": 1
+        },
+        "end": {
+          "line": 51,
+          "column": 74
         }
       }
     },
@@ -15184,7 +15320,8 @@ public let assuranceJSON = #"""
       },
       "claims": [
         "CapDAG.Bifaci.Announce.answer_judges_no_cartridge",
-        "CapDAG.Bifaci.Announce.one_answer_is_enough"
+        "CapDAG.Bifaci.Announce.one_answer_is_enough",
+        "CapDAG.Bifaci.Announce.one_that_left_is_forgotten"
       ],
       "assumptions": [],
       "facilities": [],
@@ -15197,7 +15334,7 @@ public let assuranceJSON = #"""
           "column": 1
         },
         "end": {
-          "line": 115,
+          "line": 119,
           "column": 17
         }
       }
@@ -15283,11 +15420,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 129,
+          "line": 133,
           "column": 1
         },
         "end": {
-          "line": 130,
+          "line": 134,
           "column": 97
         }
       }
@@ -15314,11 +15451,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 132,
+          "line": 136,
           "column": 1
         },
         "end": {
-          "line": 133,
+          "line": 137,
           "column": 95
         }
       }
@@ -15346,11 +15483,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 135,
+          "line": 139,
           "column": 1
         },
         "end": {
-          "line": 137,
+          "line": 141,
           "column": 93
         }
       }
@@ -15380,11 +15517,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 117,
+          "line": 121,
           "column": 1
         },
         "end": {
-          "line": 122,
+          "line": 126,
           "column": 85
         }
       }
@@ -15410,11 +15547,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Bifaci/Announce.lean",
         "start": {
-          "line": 124,
+          "line": 128,
           "column": 1
         },
         "end": {
-          "line": 127,
+          "line": 131,
           "column": 78
         }
       }
@@ -19425,6 +19562,40 @@ public let assuranceJSON = #"""
       }
     },
     {
+      "name": "CapDAG.Registry.Standing.formerStays",
+      "module": "CapDAG.Registry.Standing",
+      "async": false,
+      "trust": {
+        "axioms": [
+          "propext"
+        ],
+        "depends_on_sorry": false,
+        "unsafe_dependencies": [],
+        "partial_dependencies": [],
+        "extern_dependencies": []
+      },
+      "claims": [
+        "CapDAG.Registry.Standing.decided_stands",
+        "CapDAG.Registry.Standing.only_these_stay",
+        "CapDAG.Registry.Standing.undecided_takes_nothing_away"
+      ],
+      "assumptions": [],
+      "facilities": [],
+      "roles": [],
+      "source": {
+        "package": "capdagFormal",
+        "file": "CapDAG/Registry/Standing.lean",
+        "start": {
+          "line": 142,
+          "column": 1
+        },
+        "end": {
+          "line": 152,
+          "column": 15
+        }
+      }
+    },
+    {
       "name": "CapDAG.Registry.Standing.listingOf",
       "module": "CapDAG.Registry.Standing",
       "async": false,
@@ -19446,11 +19617,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Standing.lean",
         "start": {
-          "line": 50,
+          "line": 55,
           "column": 1
         },
         "end": {
-          "line": 53,
+          "line": 58,
           "column": 69
         }
       }
@@ -19481,12 +19652,12 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Standing.lean",
         "start": {
-          "line": 122,
+          "line": 127,
           "column": 1
         },
         "end": {
-          "line": 135,
-          "column": 50
+          "line": 140,
+          "column": 40
         }
       }
     },
@@ -19519,11 +19690,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Standing.lean",
         "start": {
-          "line": 137,
+          "line": 154,
           "column": 1
         },
         "end": {
-          "line": 142,
+          "line": 159,
           "column": 79
         }
       }
@@ -19550,11 +19721,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Standing.lean",
         "start": {
-          "line": 55,
+          "line": 60,
           "column": 1
         },
         "end": {
-          "line": 59,
+          "line": 64,
           "column": 22
         }
       }

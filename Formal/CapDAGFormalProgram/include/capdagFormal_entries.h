@@ -121,6 +121,7 @@ int32_t capdagFormal__call_l_CapDAG_dRegistry_dHeld_dtakeVersion(const uint8_t *
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dInstall_dresolve(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dServe_dorder(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dServe_dserves(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dRegistry_dStanding_dformerStays(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dStanding_dlistingOf(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dStanding_dstandingOf(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dRegistry_dStanding_dtwinsOf(const uint8_t *input, size_t len, lungo_buffer *out);
