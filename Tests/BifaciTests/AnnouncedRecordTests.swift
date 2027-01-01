@@ -67,9 +67,9 @@ func registered(_ path: String, _ dir: String, _ capGroups: [CapGroup]) throws -
 }
 
 /// The same, refused for `kind`.
-func refusedRecord(_ dir: String, _ kind: CartridgeAttachmentErrorKind, _ message: String) throws -> InstalledCartridgeRecord {
+func refusedRecord(_ dir: String, _ kind: CartridgeAttachmentErrorKind, _ message: String) throws -> RefusedDirSpec {
     let record = try XCTUnwrap(buildInstalledCartridgeRecord(cartridgeDir: dir, attachmentError: nil))
-    return InstalledCartridgeRecord(
+    return RefusedDirSpec(versionDir: dir, record: InstalledCartridgeRecord(
         registryURL: record.registryURL, id: record.id, channel: record.channel, version: record.version, sha256: record.sha256,
-        attachmentError: .now(kind: kind, message: message), declaredCaps: [], runtimeStats: nil)
+        attachmentError: .now(kind: kind, message: message), declaredCaps: [], runtimeStats: nil))
 }

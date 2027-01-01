@@ -1298,18 +1298,30 @@ public struct RegisteredDirSpec: Sendable {
     }
 }
 
+/// A cartridge a host refuses or holds back, in the folder it lies in: two of one
+/// identity, as a cartridge and a copy of it, are each refused for their own reason.
+public struct RefusedDirSpec: Sendable {
+    public let versionDir: String
+    /// What is announced of it, with why. The folder is not.
+    public let record: InstalledCartridgeRecord
+
+    public init(versionDir: String, record: InstalledCartridgeRecord) {
+        precondition(record.attachmentError != nil, "BUG: a cartridge is refused without saying why")
+        self.versionDir = versionDir
+        self.record = record
+    }
+}
+
 /// What one discovery found, whole: everything installed, each attached or with
 /// why it is not. A host takes it in place of the one before
 /// (`CartridgeHost.syncRoster`).
 public struct Roster: Sendable {
     /// The cartridges the host attaches, started when they are called.
     public let attached: [RegisteredDirSpec]
-    /// The record of each one refused or held back, with its attachment error:
-    /// never started, and announced with why.
-    public let refused: [InstalledCartridgeRecord]
+    /// Each one refused or held back: never started, and announced with why.
+    public let refused: [RefusedDirSpec]
 
-    public init(attached: [RegisteredDirSpec] = [], refused: [InstalledCartridgeRecord] = []) {
-        precondition(refused.allSatisfy { $0.attachmentError != nil }, "BUG: a cartridge is refused without saying why")
+    public init(attached: [RegisteredDirSpec] = [], refused: [RefusedDirSpec] = []) {
         self.attached = attached
         self.refused = refused
     }
@@ -1318,17 +1330,17 @@ public struct Roster: Sendable {
     /// are no longer where they were.
     public static func of(_ discovered: [DiscoveredCartridge], replaced: Set<CartridgeAddress> = []) -> Roster {
         var attached: [RegisteredDirSpec] = []
-        var refused: [InstalledCartridgeRecord] = []
+        var refused: [RefusedDirSpec] = []
         for cartridge in discovered {
             switch cartridge {
             case .directory(let entryPoint, let interpreter, let versionDir, _, _, _, _, let capGroups, _, let bundled):
                 attached.append(RegisteredDirSpec(
                     entryPoint: entryPoint, interpreter: interpreter, versionDir: versionDir, address: cartridge.address,
                     capGroups: capGroups, bundled: bundled, replaced: replaced.contains(cartridge.address)))
-            case .incompatible(_, let id, let channel, let registryURL, let version, let sha256, let declaredCaps, let error):
-                refused.append(InstalledCartridgeRecord(
+            case .incompatible(let versionDir, let id, let channel, let registryURL, let version, let sha256, let declaredCaps, let error):
+                refused.append(RefusedDirSpec(versionDir: versionDir, record: InstalledCartridgeRecord(
                     registryURL: registryURL, id: id, channel: channel.asString, version: version, sha256: sha256,
-                    attachmentError: error, declaredCaps: declaredCaps, runtimeStats: nil))
+                    attachmentError: error, declaredCaps: declaredCaps, runtimeStats: nil)))
             }
         }
         return Roster(attached: attached, refused: refused)

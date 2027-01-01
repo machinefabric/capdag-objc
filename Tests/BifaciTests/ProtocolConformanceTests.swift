@@ -1056,9 +1056,9 @@ final class ProtocolConformanceTests: XCTestCase {
             guard let kind else {
                 return Roster(attached: [RegisteredDirSpec(entryPoint: "/c/bin", versionDir: "/c", address: address, capGroups: [], bundled: false)], refused: [])
             }
-            return Roster(attached: [], refused: [InstalledCartridgeRecord(
+            return Roster(attached: [], refused: [RefusedDirSpec(versionDir: "/c", record: InstalledCartridgeRecord(
                 registryURL: nil, id: "c", channel: "release", version: "1.0.0", sha256: "ab",
-                attachmentError: .now(kind: kind, message: "refused as \(kind.rawValue)"), declaredCaps: [], runtimeStats: nil)])
+                attachmentError: .now(kind: kind, message: "refused as \(kind.rawValue)"), declaredCaps: [], runtimeStats: nil))])
         }
         let target = CartridgeAddress(registryURL: nil, channel: .release, id: "c", version: "1.0.0", sha256: "ab")
         for (number, row) in rows("hosted").enumerated() {

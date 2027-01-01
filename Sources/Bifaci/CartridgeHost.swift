@@ -1709,7 +1709,7 @@ public final class CartridgeHost: @unchecked Sendable {
     private func apply(_ roster: Roster) {
         stateLock.lock()
         discovered = true
-        refused = roster.refused
+        refused = roster.refused.map(\.record)
         // Slots are stable for the lifetime of the host: reader and death
         // events carry the index they were given, so none is renumbered.
         var taken = Set<Int>()
@@ -1728,9 +1728,9 @@ public final class CartridgeHost: @unchecked Sendable {
                 cartridge.replaced = roster.attached[place].replaced
                 cartridge.attachmentError = nil
                 attachLocked(idx)
-            } else if let record = roster.refused.first(where: { record in
-                cartridge.identity.map { Self.sameArtifact($0, record) } == true
-            }) {
+            } else if let record = roster.refused.first(where: { found in
+                found.versionDir == cartridge.cartridgeDir && cartridge.identity.map { Self.sameArtifact($0, found.record) } == true
+            })?.record {
                 cartridge.attachmentError = record.attachmentError
                 cartridge.refusedByRoster = true
                 let disabled = record.attachmentError?.kind == .disabled

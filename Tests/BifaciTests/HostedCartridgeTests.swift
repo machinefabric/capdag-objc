@@ -63,10 +63,10 @@ final class HostedCartridgeTests: XCTestCase {
             CartridgeAddress(registryURL: nil, channel: .release, id: id, version: "1.0.0", sha256: content)
         }
 
-        func refused(_ kind: CartridgeAttachmentErrorKind, _ message: String) -> InstalledCartridgeRecord {
-            InstalledCartridgeRecord(
+        func refused(_ kind: CartridgeAttachmentErrorKind, _ message: String) -> RefusedDirSpec {
+            RefusedDirSpec(versionDir: dir.path, record: InstalledCartridgeRecord(
                 registryURL: nil, id: id, channel: "release", version: "1.0.0", sha256: "a",
-                attachmentError: .now(kind: kind, message: message), declaredCaps: [], runtimeStats: nil)
+                attachmentError: .now(kind: kind, message: message), declaredCaps: [], runtimeStats: nil))
         }
     }
 
@@ -381,9 +381,9 @@ final class HostedCartridgeTests: XCTestCase {
     // TEST25114: a script whose module is only in the environment of the interpreter its install recorded greets and answers a call under it, and does not greet with none recorded
     func test25114_aScriptRunsUnderTheInterpreterItsInstallRecorded() throws {
         let scripted = try Scripted(runs: productsDirectory.appendingPathComponent("capdag-lifecycle-cartridge"))
-        XCTAssertEqual(try scripted.look(nil, Greetings()).refused.map(\.attachmentError?.kind), [.handshakeFailed])
+        XCTAssertEqual(try scripted.look(nil, Greetings()).refused.map(\.record.attachmentError?.kind), [.handshakeFailed])
         let roster = try scripted.look(try scripted.python("venv"), Greetings())
-        XCTAssertEqual(roster.refused.map(\.attachmentError?.message), [])
+        XCTAssertEqual(roster.refused.map(\.record.attachmentError?.message), [])
         let running = Running()
         running.host.syncRoster(roster)
         let call = try running.call(try XCTUnwrap(roster.attached.first).address)
@@ -434,6 +434,39 @@ final class HostedCartridgeTests: XCTestCase {
         try answers()
         XCTAssertEqual(Array(scripted.started.dropFirst(before)), ["two"])
         XCTAssertEqual(scripted.entries.last, "other.py")
+    }
+
+    // TEST25324: an attached cartridge that runs, with a copy of it in another folder, is refused with its own record when its operator disables it, and is stopped at once, whichever folder comes first; the copy keeps its own, and both are announced
+    func test25324_aRefusedCartridgeIsToldByTheRecordOfItsOwnFolder() throws {
+        for copyFirst in [true, false] {
+            let cartridge = try paced("one")
+            let (original, address) = (cartridge.found(), cartridge.address())
+            func refused(_ dir: String, _ kind: CartridgeAttachmentErrorKind, _ why: String) -> DiscoveredCartridge {
+                .incompatible(
+                    versionDir: dir, id: address.id, channel: address.channel, registryURL: nil, version: address.version,
+                    sha256: address.sha256, declaredCaps: [], error: .now(kind: kind, message: why))
+            }
+            func roster(_ it: DiscoveredCartridge) -> Roster {
+                let copy = refused("/elsewhere/one-again/1.0.0", .duplicate, "a copy of it")
+                return .of(copyFirst ? [copy, it] : [it, copy])
+            }
+            let running = Running()
+            running.host.syncRoster(roster(.directory(
+                entryPoint: original.entryPoint, interpreter: nil, versionDir: original.versionDir, id: address.id, channel: address.channel,
+                registryURL: nil, version: address.version, capGroups: original.capGroups, sha256: address.sha256, bundled: false)))
+            let served = try running.call(address, whole: false)
+            eventually("it runs") { running.host.runningCartridges().count == 1 }
+            let pid = running.host.runningCartridges()[0].pid
+
+            running.host.syncRoster(roster(refused(original.versionDir, .disabled, "one is disabled")))
+            eventually("it is stopped at once") { !isAlive(pid) && running.end(of: served.rid) != nil }
+            let later = try running.call(address)
+            eventually("a later call is told") { running.end(of: later.rid) != nil }
+            XCTAssertEqual(running.end(of: later.rid)?.err?.errorMessage, "one is disabled")
+            let said = try XCTUnwrap(running.announced.last?.installedCartridges).compactMap(\.attachmentError)
+            XCTAssertEqual(Set(said.map { "\($0.kind.rawValue): \($0.message)" }), ["disabled: one is disabled", "duplicate: a copy of it"])
+            XCTAssertEqual(said.count, 2)
+        }
     }
 
     // TEST25169: the calls a running cartridge serves, and those it had made, end as CARTRIDGE_RETIRED of the environment when its host stops it because it may no longer be used: one disabled at once, one refused otherwise or gone when its time to finish is over. Each says why, and a call that comes after is told the refusal itself

@@ -581,7 +581,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
 
         let roster = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity(), policy: policy))
         XCTAssertEqual(starts(root), ["runs"])
-        let said = Dictionary(uniqueKeysWithValues: roster.refused.map { ($0.id, $0.attachmentError!) })
+        let said = Dictionary(uniqueKeysWithValues: roster.refused.map(\.record).map { ($0.id, $0.attachmentError!) })
         XCTAssertEqual(said.mapValues(\.kind), [
             "copied": .duplicate, "crashed": .quarantined, "disabled": .disabled, "unlisted": .notListed, "unanswered": .registryUnverified,
         ])
@@ -607,19 +607,19 @@ final class CartridgeDiscoveryTests: XCTestCase {
         let second = try look()
         XCTAssertEqual(starts(root), ["breaks", "runs"])
         XCTAssertEqual(first.attached.map(\.address), second.attached.map(\.address))
-        XCTAssertEqual(second.refused.map(\.attachmentError?.kind), [.handshakeFailed])
-        XCTAssertEqual(second.refused.map(\.attachmentError), first.refused.map(\.attachmentError), "with the reason it had")
+        XCTAssertEqual(second.refused.map(\.record.attachmentError?.kind), [.handshakeFailed])
+        XCTAssertEqual(second.refused.map(\.record.attachmentError), first.refused.map(\.record.attachmentError), "with the reason it had")
         greetings.forgetFailure(of: first.attached[0].address.sha256)
         _ = try look()
         XCTAssertEqual(starts(root), ["breaks", "runs"], "another's failure is not forgotten with it")
-        greetings.forgetFailure(of: try XCTUnwrap(first.refused.first).sha256)
+        greetings.forgetFailure(of: try XCTUnwrap(first.refused.first).record.sha256)
         _ = try look()
         greetings.forgetFailures()
         _ = try look()
         XCTAssertEqual(starts(root), ["breaks", "breaks", "breaks", "runs"])
 
         policy.disabledIds["runs"] = "disabled"
-        let declared = try XCTUnwrap(try look().refused.first { $0.id == "runs" }).declaredCaps
+        let declared = try XCTUnwrap(try look().refused.first { $0.record.id == "runs" }).record.declaredCaps
         XCTAssertEqual(declared, first.attached[0].capGroups.flatMap { $0.caps.map(\.urn) })
         policy.disabledIds = [:]
         try place("runs", in: root, "# other bytes\n" + greeter)
@@ -649,13 +649,13 @@ final class CartridgeDiscoveryTests: XCTestCase {
         try place("runs", in: root, greeter, folder: "runs-again")
         let roster = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity()))
         XCTAssertEqual(roster.attached.map { (($0.versionDir as NSString).deletingLastPathComponent as NSString).lastPathComponent }, ["runs"])
-        let copy = try XCTUnwrap(roster.refused.first?.attachmentError)
+        let copy = try XCTUnwrap(roster.refused.first?.record.attachmentError)
         XCTAssertEqual(copy.kind, .duplicate)
         for folder in ["/runs/1.0.0", "/runs-again/1.0.0"] { XCTAssertTrue(copy.message.contains(folder), copy.message) }
 
         try FileManager.default.removeItem(atPath: "\(root)/dev/v\(CSBakedCartridgeRegistryVersion)/nightly/runs")
         let alone = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity()))
-        XCTAssertEqual(alone.refused.map(\.attachmentError?.kind), [.misplaced])
+        XCTAssertEqual(alone.refused.map(\.record.attachmentError?.kind), [.misplaced])
     }
 
     // TEST25233: an answer of a registry says for good that it lists a version, and that it does not only when it was given after the cartridge was installed: an older one is no answer, and the cartridge is held back
@@ -682,7 +682,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: "\(name)/2.0.0", withIntermediateDirectories: true)
         XCTAssertEqual(Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity())).attached.map(\.address.version), ["1.0.0"])
         try FileManager.default.removeItem(atPath: "\(name)/1.0.0")
-        let alone = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity())).refused
+        let alone = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity())).refused.map(\.record)
         XCTAssertEqual(alone.map(\.attachmentError?.kind), [.manifestInvalid])
         XCTAssertEqual(alone.map(\.id), ["runs"])
         XCTAssertTrue(alone.first?.attachmentError?.message.contains("\(name)/2.0.0 has no cartridge.json") == true)
@@ -699,7 +699,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         let host = DiscoveryIdentity(
             channel: .nightly, registryURL: "https://other.example.com/cartridges", fabricManifestVersion: 1,
             cartridgeRegistryVersion: CSBakedCartridgeRegistryVersion, bundle: .none("this directory is not a build's bundle"))
-        let refused = Roster.of(try discoverCartridges(root, identity: host)).refused
+        let refused = Roster.of(try discoverCartridges(root, identity: host)).refused.map(\.record)
         XCTAssertEqual(refused.map(\.attachmentError?.kind), [.manifestInvalid, .manifestInvalid])
         XCTAssertEqual(Set(refused.map(\.registryURL)), [cartridgesAnchor, nil])
     }
@@ -720,7 +720,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         try String(contentsOfFile: record, encoding: .utf8)
             .replacingOccurrences(of: "\"entry\":\"cart\"", with: "\"entry\":\"\(up)\"")
             .write(toFile: record, atomically: true, encoding: .utf8)
-        let refused = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity())).refused
+        let refused = Roster.of(try discoverCartridges(root, identity: nightlyDevIdentity())).refused.map(\.record)
         XCTAssertEqual(refused.map(\.attachmentError?.kind), [.manifestInvalid, .manifestInvalid])
         for cartridge in refused {
             XCTAssertTrue(cartridge.attachmentError?.message.contains("escapes version directory") == true, cartridge.attachmentError?.message ?? "")
@@ -800,7 +800,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
 
         var attached: [String] { picture.roster.attached.map { "\($0.address.id) \($0.address.version)" }.sorted() }
         var refused: [String: CartridgeAttachmentErrorKind] {
-            Dictionary(uniqueKeysWithValues: picture.roster.refused.map { ($0.id, $0.attachmentError!.kind) })
+            Dictionary(uniqueKeysWithValues: picture.roster.refused.map { ($0.record.id, $0.record.attachmentError!.kind) })
         }
     }
 
@@ -881,7 +881,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(began), 1.5)
         XCTAssertEqual(owner.refused["silent"], .awaitsGreeting)
         XCTAssertEqual(
-            owner.picture.roster.refused.first { $0.id == "silent" }?.attachmentError?.message,
+            owner.picture.roster.refused.first { $0.record.id == "silent" }?.record.attachmentError?.message,
             "It is being started for the first time, to see what it can do.")
         eventually("the sound one is attached") { owner.attached == ["runs 1.0.0"] }
         XCTAssertEqual(owner.refused, ["silent": .awaitsGreeting])
@@ -944,7 +944,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         try after.look()
         XCTAssertEqual(after.attached, ["runs 1.0.0"])
         XCTAssertEqual(after.picture.roster.attached.first?.capGroups, before.picture.roster.attached.first?.capGroups)
-        XCTAssertEqual(after.picture.roster.refused.first?.declaredCaps.isEmpty, false)
+        XCTAssertEqual(after.picture.roster.refused.first?.record.declaredCaps.isEmpty, false)
         XCTAssertEqual(starts(root), ["runs", "unwanted"])
 
         try FileManager.default.removeItem(atPath: (version("runs", "1.0.0", in: root) as NSString).deletingLastPathComponent)
@@ -1023,7 +1023,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         try Data().write(to: URL(fileURLWithPath: "\(root)-go"))
         eventually("its greeting ends") { owner.ended == ["kept"] }
         XCTAssertEqual(owner.refused, ["one": .disabled])
-        XCTAssertEqual(owner.picture.roster.refused.first?.declaredCaps.isEmpty, false)
+        XCTAssertEqual(owner.picture.roster.refused.first?.record.declaredCaps.isEmpty, false)
 
         // So it is for a look that found it disabled, and read the folder before its
         // greeting ended.
@@ -1037,7 +1037,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
             eventually("its greeting ends") { owner.ended == ["kept", "kept"] }
         })
         XCTAssertEqual(owner.refused, ["one": .disabled, "two": .disabled])
-        XCTAssertTrue(owner.picture.roster.refused.allSatisfy { !$0.declaredCaps.isEmpty })
+        XCTAssertTrue(owner.picture.roster.refused.allSatisfy { !$0.record.declaredCaps.isEmpty })
     }
 
     // TEST25310: a cartridge that writes into its folder as it starts, and greets later than several looks take, is started once: it is the install that is under way, whatever bytes a look finds there; a sound one installed meanwhile is used at once; a look that read the folder before the greeting ended and hands its picture over after it finds it decided; so it is with one that never greets
