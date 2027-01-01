@@ -1808,9 +1808,9 @@ int32_t capdagFormal_order(const lungo_value *copies, lungo_value **result, lung
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_serves(const lungo_value *copies, lungo_value **result, lungo_error **error);
 
-/* CapDAG.Registry.Standing.formerStays : Option CapDAG.Registry.Standing.Standing → Bool → CapDAG.Registry.Standing.Standing → Bool */
+/* CapDAG.Registry.Standing.formerStays : Option CapDAG.Registry.Standing.Standing → Bool → Bool → CapDAG.Registry.Standing.Standing → Bool */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
-int32_t capdagFormal_former_stays(const lungo_value *former, const lungo_value *same, const lungo_value *now, lungo_value **result, lungo_error **error);
+int32_t capdagFormal_former_stays(const lungo_value *former, const lungo_value *same, const lungo_value *callable, const lungo_value *now, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Registry.Standing.listingOf : Bool → Bool → CapDAG.Registry.Standing.RegistryAnswer */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */

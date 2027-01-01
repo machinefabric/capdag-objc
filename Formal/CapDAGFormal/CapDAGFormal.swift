@@ -4791,13 +4791,14 @@ public func serves(_ copies: [Source]) throws -> LungoNat? {
         returns: .value(Lungo.option(Lungo.nat)))
 }
 
-/// Lean's CapDAG.Registry.Standing.formerStays : Option CapDAG.Registry.Standing.Standing → Bool → CapDAG.Registry.Standing.Standing → Bool
-public func formerStays(_ former: Standing?, _ same: Bool, _ now: Standing) throws -> Bool {
+/// Lean's CapDAG.Registry.Standing.formerStays : Option CapDAG.Registry.Standing.Standing → Bool → Bool → CapDAG.Registry.Standing.Standing → Bool
+public func formerStays(_ former: Standing?, _ same: Bool, _ callable: Bool, _ now: Standing) throws -> Bool {
     return try program.invoke(
         entry(capdagFormal__call_l_CapDAG_dRegistry_dStanding_dformerStays), typeArgs: [],
         args: { w in
             try Lungo.option(Standing.lungoType).encode(&w, former)
             try Lungo.bool.encode(&w, same)
+            try Lungo.bool.encode(&w, callable)
             try Standing.lungoType.encode(&w, now)
         },
         returns: .value(Lungo.bool))
@@ -13205,11 +13206,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 74,
+          "line": 75,
           "column": 1
         },
         "end": {
-          "line": 77,
+          "line": 78,
           "column": 89
         }
       }
@@ -13252,7 +13253,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Standing.formerStays"
       ],
       "specifications": [],
-      "statement": "∀ (former : Option CapDAG.Registry.Standing.Standing) (same : Bool) (now : CapDAG.Registry.Standing.Standing),\n  now ≠ CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.greeting →\n    CapDAG.Registry.Standing.formerStays former same now = false",
+      "statement": "∀ (former : Option CapDAG.Registry.Standing.Standing) (same callable : Bool) (now : CapDAG.Registry.Standing.Standing),\n  now ≠ CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.greeting →\n    CapDAG.Registry.Standing.formerStays former same callable now = false",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -13262,16 +13263,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "b2c9f1751d0866ac703a00836735ee16dc998ab4e9dd1a9c7ed971837909789f",
+      "fingerprint": "95cdf18c3de69a2c07c780388a95a456b93a344431c6e23064fc6a4060a561b0",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 53,
+          "line": 54,
           "column": 1
         },
         "end": {
-          "line": 58,
+          "line": 59,
           "column": 61
         }
       }
@@ -13298,11 +13299,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 68,
+          "line": 69,
           "column": 1
         },
         "end": {
-          "line": 72,
+          "line": 73,
           "column": 51
         }
       }
@@ -13423,11 +13424,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 91,
+          "line": 92,
           "column": 1
         },
         "end": {
-          "line": 101,
+          "line": 102,
           "column": 70
         }
       }
@@ -13452,11 +13453,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 79,
+          "line": 80,
           "column": 1
         },
         "end": {
-          "line": 81,
+          "line": 82,
           "column": 100
         }
       }
@@ -13483,11 +13484,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 83,
+          "line": 84,
           "column": 1
         },
         "end": {
-          "line": 89,
+          "line": 90,
           "column": 10
         }
       }
@@ -13499,7 +13500,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Standing.formerStays"
       ],
       "specifications": [],
-      "statement": "∀ (former : Option CapDAG.Registry.Standing.Standing) (same : Bool) (now : CapDAG.Registry.Standing.Standing),\n  CapDAG.Registry.Standing.formerStays former same now = true →\n    former = some CapDAG.Registry.Standing.Standing.attached ∨\n      former = some (CapDAG.Registry.Standing.Standing.refused CapDAG.Registry.Standing.RefusedFor.noGreeting) ∧\n        same = true",
+      "statement": "∀ (former : Option CapDAG.Registry.Standing.Standing) (same callable : Bool) (now : CapDAG.Registry.Standing.Standing),\n  CapDAG.Registry.Standing.formerStays former same callable now = true →\n    former = some CapDAG.Registry.Standing.Standing.attached ∧ callable = true ∨\n      former = some (CapDAG.Registry.Standing.Standing.refused CapDAG.Registry.Standing.RefusedFor.noGreeting) ∧\n        same = true",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -13509,16 +13510,16 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "22ebaa4639a82d58a3fe2694a6f86ff7400530b1bba89cd5d781f58b132305b8",
+      "fingerprint": "4b3969f2ab5cc4512a15d61d6eb6272dae0994056ddbb525c16b2d040dc0d01e",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
         "start": {
-          "line": 60,
+          "line": 61,
           "column": 1
         },
         "end": {
-          "line": 66,
+          "line": 67,
           "column": 27
         }
       }
@@ -13530,7 +13531,7 @@ public let assuranceJSON = #"""
         "CapDAG.Registry.Standing.formerStays"
       ],
       "specifications": [],
-      "statement": "∀ (same : Bool),\n  CapDAG.Registry.Standing.formerStays (some CapDAG.Registry.Standing.Standing.attached) same\n      (CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.greeting) =\n    true",
+      "statement": "∀ (same : Bool),\n  CapDAG.Registry.Standing.formerStays (some CapDAG.Registry.Standing.Standing.attached) same true\n      (CapDAG.Registry.Standing.Standing.heldBack CapDAG.Registry.Standing.HeldFor.greeting) =\n    true",
       "status": "proved",
       "evidence_trust": {
         "axioms": [
@@ -13540,7 +13541,7 @@ public let assuranceJSON = #"""
       },
       "assumptions": [],
       "package": "capdagFormal",
-      "fingerprint": "26ba93d1d4ce858b228a83198464475c573bb956a61f31f06041f1981c203276",
+      "fingerprint": "baf63ad2a27a472044cd458d3e2bd99c1afddd548066884b125f0557e99d8262",
       "source": {
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Laws/Standing.lean",
@@ -13549,8 +13550,8 @@ public let assuranceJSON = #"""
           "column": 1
         },
         "end": {
-          "line": 51,
-          "column": 74
+          "line": 52,
+          "column": 79
         }
       }
     },
@@ -19590,7 +19591,7 @@ public let assuranceJSON = #"""
           "column": 1
         },
         "end": {
-          "line": 152,
+          "line": 155,
           "column": 15
         }
       }
@@ -19690,11 +19691,11 @@ public let assuranceJSON = #"""
         "package": "capdagFormal",
         "file": "CapDAG/Registry/Standing.lean",
         "start": {
-          "line": 154,
+          "line": 157,
           "column": 1
         },
         "end": {
-          "line": 159,
+          "line": 162,
           "column": 79
         }
       }
