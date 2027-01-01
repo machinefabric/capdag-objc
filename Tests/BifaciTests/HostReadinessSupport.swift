@@ -47,6 +47,7 @@ final class PlayedHost: @unchecked Sendable {
     private let seq = SeqAssigner()
     private let lock = NSLock()
     private var askedIds: [String] = []
+    private var heardFrames: [Frame] = []
     private var openQuestions: [String: (rid: MessageId, xid: MessageId, nonce: Data)] = [:]
     private var answers: [String: Answer]
 
@@ -60,6 +61,9 @@ final class PlayedHost: @unchecked Sendable {
         self.answers = answers
         Thread.detachNewThread { [self] in serve() }
     }
+
+    /// Every frame the switch has written to this host, in order.
+    var heard: [Frame] { lock.lock(); defer { lock.unlock() }; return heardFrames }
 
     /// The cartridges asked, in order.
     var asked: [String] { lock.lock(); defer { lock.unlock() }; return askedIds }
@@ -132,6 +136,9 @@ final class PlayedHost: @unchecked Sendable {
     private func serve() {
         var call: (id: String, rid: MessageId, xid: MessageId, nonce: Data)?
         while let frame = try? engineWrites.read() {
+            lock.lock()
+            heardFrames.append(frame)
+            lock.unlock()
             switch frame.frameType {
             case .req:
                 var req = frame

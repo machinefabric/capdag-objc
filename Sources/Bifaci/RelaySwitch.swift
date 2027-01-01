@@ -761,6 +761,9 @@ public final class RelaySwitch: @unchecked Sendable {
                     lock.lock()
                     if !isShutdown { announcedLocked(masterIdx, announced) }
                     lock.unlock()
+                    // Taken in; and handed on, for whoever shows what is
+                    // installed.
+                    enqueueFrame(masterIdx: masterIdx, connection: connection, frame: frame, error: nil)
                     continue
                 }
 
@@ -1012,7 +1015,8 @@ public final class RelaySwitch: @unchecked Sendable {
     internal func tickForTest(_ idx: Int) {
         lock.lock()
         defer { lock.unlock() }
-        tickLocked(idx)
+        // Time goes by for a switch only while its clock runs.
+        if masters[idx].clockRuns { clockRangLocked(idx) }
     }
 
     internal func answeredForTest(_ cartridge: String, _ frames: (_ rid: MessageId, _ xid: MessageId) -> [Frame]) {
@@ -1948,9 +1952,9 @@ public final class RelaySwitch: @unchecked Sendable {
             }
 
         case .relayNotify:
-            // An announcement is taken in by the reader of its connection, in
-            // order with everything else there; none reaches this queue.
-            throw RelaySwitchError.protocolError("RelayNotify from master \(sourceIdx) reached the frame queue")
+            // Taken in already by the reader of its connection, in order with
+            // everything else there.
+            return frame
 
         case .cancel, .closeStream:
             // Cancel / CloseStream from cartridge — route to destination like a
@@ -2381,12 +2385,13 @@ public final class RelaySwitch: @unchecked Sendable {
         defer { lock.unlock() }
         let master = masters[masterIdx]
         guard !isShutdown, master.connection == connection else { return }
-        master.clockRuns = false
-        if !master.dead { tickLocked(masterIdx) }
+        clockRangLocked(masterIdx)
     }
 
     /// Caller holds `lock`.
-    private func tickLocked(_ masterIdx: Int) {
+    private func clockRangLocked(_ masterIdx: Int) {
+        masters[masterIdx].clockRuns = false
+        guard !masters[masterIdx].dead else { return }
         let next = masters[masterIdx].view.tick()
         dropClosedQuestionsLocked(masterIdx)
         askLocked(masterIdx, next)

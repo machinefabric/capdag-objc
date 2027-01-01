@@ -991,8 +991,8 @@ final class ProtocolConformanceTests: XCTestCase {
         }
     }
 
-    // TEST25218: the real switch makes of what a host announces and answers what the model does, at every step of every script: which cartridge it asks next, whether the host is ready or silent, and which cartridges calls go to
-    func test25218_theSwitchFollowsTheModelOfAHost() throws {
+    // TEST25153: the real switch makes of every announcement, answer and passing of time what the model does, at every step of every script, with time passing only while its own clock runs: which cartridge it asks next, whether the host is ready or silent, and which cartridges calls go to
+    func test25153_theSwitchFollowsTheModelOfAHost() throws {
         for (number, row) in rows("announce").enumerated() {
             if text(row["kind"]) == "proves" {
                 XCTAssertEqual(HostView.proves(text(row["code"])!), flag(row["proves"]), "\(row)")

@@ -367,6 +367,10 @@ final class CborRelaySwitchTests: XCTestCase {
         try eventually("the second is routed to") { try switch_.routableMaster(forCap: PlayedHost.cap("second")) == 0 }
         XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("first")))
         XCTAssertEqual(host.asked, ["first"], "a host heard once on a connection is not asked again")
+        // And it is handed on as the host gave it.
+        let handed = try XCTUnwrap(switch_.readFromMasters(timeout: 2))
+        XCTAssertEqual(
+            try RelaySwitch.parseRelayNotifyPayload(handed.relayNotifyManifest()).installedCartridges.map { $0.attachmentError?.kind }, [.disabled, nil])
     }
 
     // TEST25061: a host whose first cartridge is refused when it is asked serves the others: the refusal is the host's answer, whichever of its words it is, and nothing is written down against the cartridge
@@ -479,6 +483,42 @@ final class CborRelaySwitchTests: XCTestCase {
         try switch_.waitUntilReady(within: 5)
         XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap("one")), 0)
         XCTAssertEqual(host.asked, ["one"])
+    }
+
+    // TEST25165: a switch numbers the frames it writes to each host, each flow from 0 and without a gap, the question whether the host answers too, and anew on a new connection: a host takes a flow's frames by their numbers, and one that starts elsewhere is never answered
+    func test25165_everyFlowWrittenToAHostIsNumberedFromNothing() throws {
+        func numbered(_ host: PlayedHost, flows: Int, line: UInt = #line) {
+            let frames = host.heard.filter { $0.isFlowFrame() }
+            let byFlow = Dictionary(grouping: frames, by: { FlowKey.fromFrame($0) })
+            XCTAssertEqual(byFlow.count, flows, line: line)
+            for (flow, written) in byFlow {
+                XCTAssertEqual(written.map(\.seq), (0..<UInt64(written.count)).map { $0 }, "\(flow)", line: line)
+                XCTAssertGreaterThan(written.count, 1, line: line)
+            }
+        }
+        let first = PlayedHost(answers: ["one": .echo])
+        let other = PlayedHost(id: "other", answers: ["two": .echo])
+        try first.announce([PlayedHost.attached("one")])
+        try other.announce([PlayedHost.attached("two")])
+        let switch_ = try RelaySwitch.joined(sockets: [first.socket, other.socket], policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        func call(_ id: String) throws {
+            let rid = MessageId.newUUID()
+            try switch_.sendToMaster(Frame.req(id: rid, capUrn: PlayedHost.cap(id), payload: Data(), contentType: "text/plain"))
+            try switch_.sendToMaster(Frame.end(id: rid))
+        }
+        try call("one")
+        try call("two")
+        eventually("both calls are written") { first.heard.filter { $0.frameType == .end }.count == 2 && other.heard.filter { $0.frameType == .end }.count == 2 }
+        numbered(first, flows: 2)
+        numbered(other, flows: 2)
+
+        try first.socket.read.close()
+        eventually("its connection is known to have ended") { switch_.slotAcceptsAttach("host") }
+        let again = PlayedHost(answers: ["one": .echo])
+        try again.announce([PlayedHost.attached("one")])
+        _ = try switch_.addReadyMaster(again.socket)
+        numbered(again, flows: 1)
     }
 
     // TEST25117: an announcement is read whole before anything of it is taken: a host whose first one attaches a cartridge twice joins, not ready and with why, holds its place, and is ready after the next on the same connection; a later such one leaves what the host announced before as it was, until one that can be read
@@ -1866,7 +1906,6 @@ final class CborRelaySwitchTests: XCTestCase {
                     "id": "test-cartridge",
                     "version": "0.0.0",
                     "sha256": String(repeating: "0", count: 64),
-                    "cap_groups": [] as [Any],
                     "attachment_error": [
                         "kind": "duplicate",
                         "message": "there are two of it",
