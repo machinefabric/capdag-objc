@@ -611,6 +611,9 @@ struct HostView {
     /// Whether calls go to the host.
     var isReady: Bool { decided { try CapDAGFormal.hostReady(view) } }
 
+    /// Whether time counts for it: the clock to the next question runs.
+    var isTimed: Bool { decided { try CapDAGFormal.hostTimed(view) } }
+
     /// Whether every attached cartridge was asked and none answered.
     var isSilent: Bool { decided { try CapDAGFormal.hostSilent(view) } }
 

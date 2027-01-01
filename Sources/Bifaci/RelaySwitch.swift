@@ -257,6 +257,9 @@ private final class MasterConnection: @unchecked Sendable {
     var connection: UInt64 = 0
     /// Whether the time to the next question is running.
     var clockRuns = false
+    /// Counts the times it was set or stopped, so that one that was stopped and
+    /// rings all the same says nothing.
+    var clockTurn: UInt64 = 0
     /// True once the slot's CONNECTION is gone — its reader exited
     /// (EOF/error) or `handleMasterDeath` declared it dead — and false
     /// while a socket is attached, ready or not. Attachment is decided
@@ -1027,13 +1030,14 @@ public final class RelaySwitch: @unchecked Sendable {
     }
 
     /// The flows of the open questions, by the cartridge asked on each; the
-    /// model's view of the host; and the cartridges calls go to.
-    internal func viewForTest(_ idx: Int) -> (questions: [RequestKey: String], view: HostView, routes: [String]) {
+    /// model's view of the host; the cartridges calls go to; and whether the clock
+    /// to the next question runs.
+    internal func viewForTest(_ idx: Int) -> (questions: [RequestKey: String], view: HostView, routes: [String], clockRuns: Bool) {
         lock.lock()
         defer { lock.unlock() }
         var routes: [String] = []
         for entry in capTable where entry.masterIdx == idx && !routes.contains(entry.cartridge.id) { routes.append(entry.cartridge.id) }
-        return (questions.mapValues(\.cartridge), masters[idx].view, routes)
+        return (questions.mapValues(\.cartridge), masters[idx].view, routes, masters[idx].clockRuns)
     }
 
     /// Count of healthy masters. Mirrors Rust `healthy_master_count`.
@@ -2268,11 +2272,12 @@ public final class RelaySwitch: @unchecked Sendable {
         master.view.malformed()
         master.unanswered = []
         dropClosedQuestionsLocked(masterIdx)
+        setClockLocked(masterIdx)
         rebuildTablesLocked()
     }
 
     /// Put the question to `cartridge`, if there is one to ask, and let the
-    /// time to the next run while the host is not ready. Caller holds `lock`.
+    /// time to the next run while it counts. Caller holds `lock`.
     private func askLocked(_ masterIdx: Int, _ cartridge: String?) {
         let master = masters[masterIdx]
         var asking = cartridge
@@ -2312,7 +2317,7 @@ public final class RelaySwitch: @unchecked Sendable {
             clock.asyncAfter(deadline: .now() + patience.silence) { [weak self] in self?.silenceOf(key) }
             asking = nil
         }
-        runClockLocked(masterIdx)
+        setClockLocked(masterIdx)
     }
 
     /// `cartridge` gave no answer, for `why`: the next to ask. Caller holds `lock`.
@@ -2368,23 +2373,27 @@ public final class RelaySwitch: @unchecked Sendable {
         askLocked(masterIdx, next)
     }
 
-    /// Let the time to the next question run, unless it runs already or nothing
-    /// is left to ask. Caller holds `lock`.
-    private func runClockLocked(_ masterIdx: Int) {
+    /// Let the time to the next question run exactly while the model counts it.
+    /// Called after everything that changes its view. Caller holds `lock`.
+    private func setClockLocked(_ masterIdx: Int) {
         let master = masters[masterIdx]
-        guard !master.clockRuns, !master.dead, !master.view.isReady, master.unreadable == nil else { return }
-        master.clockRuns = true
-        let connection = master.connection
-        clock.asyncAfter(deadline: .now() + patience.next) { [weak self] in self?.tick(masterIdx, connection) }
+        let runs = !master.dead && master.view.isTimed
+        guard runs != master.clockRuns else { return }
+        master.clockRuns = runs
+        // The one that was set before is not waited for any more.
+        master.clockTurn += 1
+        guard runs else { return }
+        let (connection, turn) = (master.connection, master.clockTurn)
+        clock.asyncAfter(deadline: .now() + patience.next) { [weak self] in self?.tick(masterIdx, connection, turn) }
     }
 
     /// Time has passed without an answer: the next cartridge is asked as well,
     /// if one is still to be.
-    private func tick(_ masterIdx: Int, _ connection: UInt64) {
+    private func tick(_ masterIdx: Int, _ connection: UInt64, _ turn: UInt64) {
         lock.lock()
         defer { lock.unlock() }
         let master = masters[masterIdx]
-        guard !isShutdown, master.connection == connection else { return }
+        guard !isShutdown, master.connection == connection, master.clockRuns, master.clockTurn == turn else { return }
         clockRangLocked(masterIdx)
     }
 

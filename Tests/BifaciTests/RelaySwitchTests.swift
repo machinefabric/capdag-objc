@@ -521,6 +521,20 @@ final class CborRelaySwitchTests: XCTestCase {
         numbered(again, flows: 1)
     }
 
+    // TEST25218: of two announcements a host sends before the switch has joined it, the second stands, also when the two come together
+    func test25218_theLaterOfTwoAnnouncementsAtJoiningStands() throws {
+        for _ in 0..<20 {
+            let host = PlayedHost(answers: ["two": .echo])
+            try host.announce([PlayedHost.attached("one")])
+            try host.announce([PlayedHost.attached("two")])
+            let switch_ = try RelaySwitch(sockets: [host.socket], policy: HostPolicy(network: .full))
+            defer { switch_.shutdown() }
+            try eventually("the second is routed to") { try switch_.routableMaster(forCap: PlayedHost.cap("two")) == 0 }
+            XCTAssertEqual(switch_.installedCartridges().map(\.id), ["two"])
+            XCTAssertNil(try switch_.routableMaster(forCap: PlayedHost.cap("one")))
+        }
+    }
+
     // TEST25117: an announcement is read whole before anything of it is taken: a host whose first one attaches a cartridge twice joins, not ready and with why, holds its place, and is ready after the next on the same connection; a later such one leaves what the host announced before as it was, until one that can be read
     func test25117_anAnnouncementIsReadWholeBeforeAnyOfItIsTaken() throws {
         let host = PlayedHost(answers: ["one": .echo])

@@ -254,7 +254,7 @@ final class HostedCartridgeTests: XCTestCase {
         XCTAssertEqual(running.announced.last?.installedCartridges.first?.attachmentError, nil)
     }
 
-    // TEST25226: a host that has not looked yet announces that, with nothing installed, and each later announcement is everything at once: a roster applied while a cartridge runs never leaves one out
+    // TEST25226: a host that has not looked yet announces that, with nothing installed, and each later announcement is everything at once: a roster applied while a cartridge runs never leaves one out, and leaves the running one the capabilities it stated itself
     func test25226_aHostAnnouncesEverythingAtOnce() throws {
         let one = try paced("one")
         let two = try paced("two")
@@ -278,6 +278,9 @@ final class HostedCartridgeTests: XCTestCase {
         for announcement in looked {
             XCTAssertEqual(announcement.installedCartridges.map(\.id), ["one", "two"])
         }
+        // What a running one said it can do stands over what a look knows of it.
+        let said = try XCTUnwrap(running.announced.last?.installedCartridges.first).capUrns()
+        XCTAssertTrue(said.contains { $0.contains("test-drain") }, "\(said)")
     }
 
     // TEST25227: a call cancelled while its cartridge starts ends at once in the cancel's words, and the calls that wait with it are answered
@@ -460,6 +463,65 @@ final class HostedCartridgeTests: XCTestCase {
                 XCTAssertEqual(err.errorMessage, kind == nil ? "Cartridge \(entry) \(why)" : "Cartridge \(entry) was stopped: \(why)")
             }
             XCTAssertTrue(running.host.runningCartridges().isEmpty, why)
+        }
+    }
+
+    /// Cartridges that do not end, or whose pipes do not, when they are asked to:
+    /// each a script, what it is to be refused with, and whether what it started
+    /// is out of its host's reach.
+    private static let unending: [(name: String, script: String, leavesItsGroup: Bool)] = [
+        ("a child holds its output", "sleep 60 2>/dev/null &\necho $! >> \"$at/children\"\nsleep 60", false),
+        ("a child holds its error output", "sleep 60 >/dev/null &\necho $! >> \"$at/children\"\nsleep 60", false),
+        ("a child that left its group holds both", "python3 -c 'import os,time; os.setsid(); time.sleep(60)' &\necho $! >> \"$at/children\"\nsleep 60", true),
+        ("it answers wrongly and heeds no request to end", "trap '' TERM\nprintf '\\000\\000\\000\\001x'\nwhile :; do sleep 1; done", false),
+    ]
+
+    private func unending(_ script: String) throws -> Paced {
+        let cartridge = try paced("one")
+        let entry = cartridge.dir.appendingPathComponent("bin")
+        try "#!/bin/sh\nat='\(cartridge.dir.path)'\necho $$ >> \"$at/started\"\n\(script)\n".write(to: entry, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entry.path)
+        return cartridge
+    }
+
+    private func children(_ cartridge: Paced) -> [pid_t] {
+        ((try? String(contentsOf: cartridge.dir.appendingPathComponent("children"), encoding: .utf8)) ?? "").split(separator: "\n").compactMap { pid_t($0) }
+    }
+
+    /// Once `cartridge` has failed: it is gone, and so is what it started, unless
+    /// that left its group, when the test ends it.
+    private func isGone(_ cartridge: Paced, _ name: String, leavesItsGroup: Bool) {
+        for pid in cartridge.started { eventually("\(name): it is gone") { !isAlive(pid) } }
+        for pid in children(cartridge) {
+            if leavesItsGroup { kill(pid, SIGKILL) } else { eventually("\(name): what it started is gone") { !isAlive(pid) } }
+        }
+    }
+
+    // TEST25250: a greeting ends at its limit, or as soon as it has failed, whatever the cartridge does: a process it started holds its output or its error output, also out of its group, or it heeds no request to end; it is ended with everything in its group
+    func test25250_noGreetingEndsOnlyWhenTheCartridgeLetsIt() throws {
+        for (name, script, leavesItsGroup) in Self.unending {
+            let cartridge = try unending(script)
+            let began = Date()
+            XCTAssertThrowsError(try probeCartridgeCapGroups(path: cartridge.dir.appendingPathComponent("bin").path, limit: 1), name)
+            XCTAssertLessThan(Date().timeIntervalSince(began), 5, name)
+            isGone(cartridge, name, leavesItsGroup: leavesItsGroup)
+        }
+    }
+
+    // TEST25251: a start ends in the same way, and its call is told
+    func test25251_noStartEndsOnlyWhenTheCartridgeLetsIt() throws {
+        for (name, script, leavesItsGroup) in Self.unending {
+            let cartridge = try unending(script)
+            let host = CartridgeHost(startLimit: 1)
+            host.setPolicy(HostPolicy(network: .full))
+            let running = Running(host)
+            host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+            let began = Date()
+            let call = try running.call(cartridge.address())
+            eventually("\(name): its call is told") { running.end(of: call.rid) != nil }
+            XCTAssertLessThan(Date().timeIntervalSince(began), 9, name)
+            XCTAssertEqual(running.end(of: call.rid)?.err?.errorCode, "CARTRIDGE_UNAVAILABLE", name)
+            isGone(cartridge, name, leavesItsGroup: leavesItsGroup)
         }
     }
 }

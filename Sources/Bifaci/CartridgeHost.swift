@@ -596,34 +596,70 @@ final class CartridgeStartStep<T>: @unchecked Sendable {
             done.signal()
         }
     }
+
+    /// Let the step end once its cartridge has been stopped, which ends the
+    /// output it reads, but for no longer than that takes: a process the
+    /// cartridge started, and that left its group, may hold the output open.
+    /// Closing this side of the pipe ends the step then.
+    func waitOnceStopped() {
+        _ = done.wait(timeout: .now() + CARTRIDGE_STOP_GRACE)
+    }
 }
 
-/// Wait, by asking, up to `limit` for `pid` to exit, and collect it. A process
-/// still running then is killed, and collected.
-func awaitCartridgeExit(pid: pid_t, limit: TimeInterval) -> CartridgeProcessEnd {
-    let deadline = Date().addingTimeInterval(limit)
-    var status: Int32 = 0
-    while true {
-        let reaped = waitpid(pid, &status, WNOHANG)
-        if reaped == pid {
-            return .exited(status)
-        }
-        if reaped < 0 {
-            let error = String(cString: strerror(errno))
-            kill(pid, SIGKILL)
-            return .unknown("waitpid failed: \(error)")
-        }
-        if Date() >= deadline {
-            break
-        }
-        Thread.sleep(forTimeInterval: CARTRIDGE_REAP_POLL)
-    }
-    kill(pid, SIGKILL)
-    if waitpid(pid, &status, 0) < 0 {
-        return .unknown("waitpid failed after the kill: \(String(cString: strerror(errno)))")
-    }
-    return .killed
+/// Signal the cartridge `pid` and every process it has started. A cartridge its
+/// host starts leads a process group of its own (`Launch.spawn`), and what it
+/// starts is in it, unless it leaves it. One that leads none is signalled alone.
+func signalCartridge(_ pid: pid_t, _ signal: Int32) {
+    kill(-pid, signal)
+    kill(pid, signal)
 }
+
+/// How long a killed process is given to be gone, which takes the system next to
+/// nothing.
+private let CARTRIDGE_KILL_WAIT_LIMIT: TimeInterval = 5
+
+/// Wait, by asking, up to `limit` for `pid` to exit, and collect it. A process
+/// still running then is killed. What it started and left behind is killed in
+/// either case, or it would hold the cartridge's pipes open: that is done before
+/// the process is collected, while its number is nobody else's.
+func awaitCartridgeExit(pid: pid_t, limit: TimeInterval) -> CartridgeProcessEnd {
+    /// Whether it exits by `deadline`; an error when it cannot be asked.
+    func exits(by deadline: Date) -> Result<Bool, CartridgeWaitError> {
+        while true {
+            var info = siginfo_t()
+            guard waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0 else {
+                return .failure(CartridgeWaitError(why: "waitid failed: \(String(cString: strerror(errno)))"))
+            }
+            if info.si_pid == pid { return .success(true) }
+            if Date() >= deadline { return .success(false) }
+            Thread.sleep(forTimeInterval: CARTRIDGE_REAP_POLL)
+        }
+    }
+    func collect() -> Int32? {
+        var status: Int32 = 0
+        return waitpid(pid, &status, 0) == pid ? status : nil
+    }
+    let exited: Bool
+    switch exits(by: Date().addingTimeInterval(limit)) {
+    case .success(let did): exited = did
+    case .failure(let error):
+        signalCartridge(pid, SIGKILL)
+        return .unknown(error.why)
+    }
+    signalCartridge(pid, SIGKILL)
+    if exited {
+        return collect().map { .exited($0) } ?? .unknown("waitpid failed: \(String(cString: strerror(errno)))")
+    }
+    guard case .success(true) = exits(by: Date().addingTimeInterval(CARTRIDGE_KILL_WAIT_LIMIT)) else {
+        // The system holds it. Whoever waits for it is told, and it is collected
+        // once it is let go.
+        Thread.detachNewThread { _ = collect() }
+        return .unknown("it was killed, and was still there \(Int(CARTRIDGE_KILL_WAIT_LIMIT)) s later")
+    }
+    return collect() == nil ? .unknown("waitpid failed after the kill: \(String(cString: strerror(errno)))") : .killed
+}
+
+private struct CartridgeWaitError: Error { let why: String }
 
 private let cartridgeSignalNames: [Int32: String] = [
     SIGHUP: "SIGHUP", SIGINT: "SIGINT", SIGQUIT: "SIGQUIT", SIGILL: "SIGILL",
@@ -1005,18 +1041,8 @@ private class ManagedCartridge {
     /// Kill the cartridge process if running. Waits for exit.
     func killProcess() {
         guard let p = pid else { return }
-        kill(p, SIGTERM)
-        var status: Int32 = 0
-        let result = waitpid(p, &status, WNOHANG)
-        if result == 0 {
-            // Still running after SIGTERM
-            Thread.sleep(forTimeInterval: 0.5)
-            let result2 = waitpid(p, &status, WNOHANG)
-            if result2 == 0 {
-                kill(p, SIGKILL)
-                _ = waitpid(p, &status, 0)
-            }
-        }
+        signalCartridge(p, SIGTERM)
+        _ = awaitCartridgeExit(pid: p, limit: CARTRIDGE_STOP_GRACE)
         pid = nil
     }
 
@@ -1505,7 +1531,15 @@ public final class CartridgeHost: @unchecked Sendable {
     /// `discovered`: whether the host knows what is installed on it. One whose
     /// owner still has to look says false, and is told what was found with
     /// `syncRoster`; until then it announces that it has not looked.
-    public init(discovered: Bool = true) {
+    public convenience init(discovered: Bool = true) {
+        self.init(discovered: discovered, startLimit: CARTRIDGE_START_TIMEOUT)
+    }
+
+    /// The time a cartridge has to start (`CARTRIDGE_START_TIMEOUT`).
+    private let startLimit: TimeInterval
+
+    internal init(discovered: Bool = true, startLimit: TimeInterval) {
+        self.startLimit = startLimit
         self.discovered = discovered
         // What it has to announce is there before anything is known of it: who
         // connects it asks for that first.
@@ -1682,7 +1716,8 @@ public final class CartridgeHost: @unchecked Sendable {
                     && cartridge.identity.map { found.address.names($0) } == true
             }) {
                 taken.insert(place)
-                cartridge.capGroups = roster.attached[place].capGroups
+                // One that runs has said itself what it can do.
+                if !cartridge.hosted.isRunning { cartridge.capGroups = roster.attached[place].capGroups }
                 cartridge.path = roster.attached[place].entryPoint
                 cartridge.interpreter = roster.attached[place].interpreter
                 cartridge.attachmentError = nil
@@ -1696,7 +1731,7 @@ public final class CartridgeHost: @unchecked Sendable {
                 onLocked(idx, .refuse(atOnce: disabled))
                 // A start under way is ended for one that is to stop now; its
                 // end finds the cartridge refused.
-                if disabled, let pid = cartridge.startingPid { kill(pid, SIGKILL) }
+                if disabled, let pid = cartridge.startingPid { signalCartridge(pid, SIGKILL) }
             } else {
                 cartridge.attachmentError = nil
                 cartridge.refusedByRoster = false
@@ -1971,8 +2006,7 @@ public final class CartridgeHost: @unchecked Sendable {
         // Main loop: wait for events from any source (relay or cartridges).
         //
         // Per-iteration `autoreleasepool` is essential here: this loop
-        // runs on a bare `Thread { }` started from
-        // `CartridgeDaemonImplementation.handleEngineConnection`,
+        // runs on a bare `Thread { }` of whoever holds the host,
         // and the dispatch into handleRelayFrame / handleCartridgeFrame
         // / sendToRelay touches Foundation calls (FileHandle writes,
         // CBOR encode allocations) that emit autoreleased objects.
@@ -2098,7 +2132,7 @@ public final class CartridgeHost: @unchecked Sendable {
     /// holds `stateLock`.
     private func stopStartLocked(_ cartridge: ManagedCartridge) {
         guard let pid = cartridge.startingPid else { return }
-        kill(pid, SIGKILL)
+        signalCartridge(pid, SIGKILL)
         cartridge.startingPid = nil
     }
 
@@ -2466,7 +2500,7 @@ public final class CartridgeHost: @unchecked Sendable {
                 let pid = cartridges[cartridgeIdx].pid
                 stateLock.unlock()
                 if let pid = pid {
-                    kill(pid, SIGKILL)
+                    signalCartridge(pid, SIGKILL)
                 }
             } else {
                 // Cooperative cancel: forward Cancel frame to the cartridge
@@ -2893,7 +2927,7 @@ public final class CartridgeHost: @unchecked Sendable {
             var waitLimit: TimeInterval = 0
             if reason == .rosterRetired {
                 // Asked to end, and given the time a process that does needs.
-                kill(p, SIGTERM)
+                signalCartridge(p, SIGTERM)
                 waitLimit = CARTRIDGE_STOP_GRACE
             } else if reason == nil {
                 switch stream {
@@ -3491,7 +3525,7 @@ public final class CartridgeHost: @unchecked Sendable {
         if loopRuns && cartridge.attachmentError?.kind != .disabled {
             cartridge.startingPid = pid
         } else {
-            kill(pid, SIGKILL)
+            signalCartridge(pid, SIGKILL)
         }
         stateLock.unlock()
 
@@ -3527,13 +3561,13 @@ public final class CartridgeHost: @unchecked Sendable {
         // The start — HELLO, then the identity check — has one deadline from
         // the spawn. A process that ends before it greets ends its output,
         // which ends the handshake at once.
-        let startDeadline = DispatchTime.now() + CARTRIDGE_START_TIMEOUT
+        let startDeadline = DispatchTime.now() + startLimit
         let greeting = CartridgeStartStep { try performHandshakeWithManifest(reader: reader, writer: writer) }
         if greeting.done.wait(timeout: startDeadline) == .timedOut {
-            kill(pid, SIGKILL)
-            greeting.done.wait() // the process is stopped, so its output ends
+            signalCartridge(pid, SIGKILL)
+            greeting.waitOnceStopped()
             return failed(.handshakeFailed, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { _ in
-                "Cartridge '\(path)' was started but did not greet its host within \(Int(CARTRIDGE_START_TIMEOUT)) s, so it was stopped"
+                "Cartridge '\(path)' was started but did not greet its host within \(Int(startLimit)) s, so it was stopped"
             }
         }
         let handshake: HandshakeResult
@@ -3561,7 +3595,7 @@ public final class CartridgeHost: @unchecked Sendable {
         do {
             capGroups = try Self.extractCapGroups(from: handshake.manifest)
         } catch let refused as ManifestExtractError {
-            kill(pid, SIGKILL)
+            signalCartridge(pid, SIGKILL)
             let kind = refused.attachmentKind
             return failed(kind, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { _ in
                 "Cartridge \(kind == .manifestInvalid ? "manifest invalid" : "manifest incompatible") for \(path): \(refused)"
@@ -3575,14 +3609,14 @@ public final class CartridgeHost: @unchecked Sendable {
         // start's deadline.
         let identity = CartridgeStartStep { try Self.verifyCartridgeIdentity(reader: reader, writer: writer) }
         if identity.done.wait(timeout: startDeadline) == .timedOut {
-            kill(pid, SIGKILL)
-            identity.done.wait() // the process is stopped, so its output ends
+            signalCartridge(pid, SIGKILL)
+            identity.waitOnceStopped()
             return failed(.identityRejected, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { _ in
-                "Cartridge '\(path)' greeted its host but did not answer the identity check within \(Int(CARTRIDGE_START_TIMEOUT)) s of starting, so it was stopped"
+                "Cartridge '\(path)' greeted its host but did not answer the identity check within \(Int(startLimit)) s of starting, so it was stopped"
             }
         }
         if case .failure(let error) = identity.outcome! {
-            kill(pid, SIGKILL)
+            signalCartridge(pid, SIGKILL)
             return failed(.identityRejected, exitWithin: CARTRIDGE_EXIT_WAIT_LIMIT) { _ in
                 "Identity verification failed for \(path): \(error.localizedDescription)"
             }
@@ -3623,7 +3657,7 @@ public final class CartridgeHost: @unchecked Sendable {
                 stateLock.unlock()
                 started.writer.close()
                 if let pid = started.pid {
-                    kill(pid, SIGTERM)
+                    signalCartridge(pid, SIGTERM)
                     _ = awaitCartridgeExit(pid: pid, limit: CARTRIDGE_STOP_GRACE)
                 }
                 started.stdout.closeFile()

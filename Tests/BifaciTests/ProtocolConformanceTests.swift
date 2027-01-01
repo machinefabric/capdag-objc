@@ -991,7 +991,7 @@ final class ProtocolConformanceTests: XCTestCase {
         }
     }
 
-    // TEST25153: the real switch makes of every announcement, answer and passing of time what the model does, at every step of every script, with time passing only while its own clock runs: which cartridge it asks next, whether the host is ready or silent, and which cartridges calls go to
+    // TEST25153: the real switch makes of every announcement, answer and passing of time what the model does, at every step of every script, with time passing only while its own clock runs: which cartridge it asks next, whether the host is ready or silent, whether the clock runs, and which cartridges calls go to
     func test25153_theSwitchFollowsTheModelOfAHost() throws {
         for (number, row) in rows("announce").enumerated() {
             if text(row["kind"]) == "proves" {
@@ -1036,13 +1036,14 @@ final class ProtocolConformanceTests: XCTestCase {
                 default:
                     return XCTFail("the model's script has the operation \(op)")
                 }
-                let (questions, view, routes) = relay.viewForTest(0)
+                let (questions, view, routes, clockRuns) = relay.viewForTest(0)
                 let asked = questions.filter { !before.contains($0.key) }.map(\.value)
                 let want = steps[place]
                 let at = "script \(number), step \(place): \(row["ops"]!)"
                 XCTAssertEqual(asked, try text(want["ask"]).map { [try address($0)] } ?? [], at)
                 XCTAssertEqual(view.isReady, flag(want["ready"]), at)
                 XCTAssertEqual(view.isSilent, flag(want["silent"]), at)
+                XCTAssertEqual(clockRuns, flag(want["timed"]), "the clock: " + at)
                 XCTAssertEqual(routes, want["routes"] as! [String], at)
             }
         }

@@ -449,24 +449,6 @@ public func heldVersionDir(_ versionDirs: [String], in folder: RegistryFolder, p
 
 // MARK: - Probe
 
-/// Whether the time a cartridge had to greet has run out.
-private final class GreetingClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var out = false
-
-    var rang: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return out
-    }
-
-    func ring() {
-        lock.lock()
-        out = true
-        lock.unlock()
-    }
-}
-
 /// Probe a cartridge binary for its capability surface.
 ///
 /// Spawns the binary, performs the bifaci HELLO handshake, parses the
@@ -480,69 +462,57 @@ private final class GreetingClock: @unchecked Sendable {
 public func probeCartridgeCapGroups(
     path: String, interpreter: String? = nil, limit: TimeInterval = CARTRIDGE_START_TIMEOUT
 ) throws -> [CapGroup] {
-    // Through the launcher, because a dev cartridge's entry may be a script.
-    // See `Launch`.
-    let process = Launch.process(path, interpreter: interpreter)
-
-    let stdinPipe = Pipe()
-    let stdoutPipe = Pipe()
-    // Its stderr is never this process's: whoever ran it owns that stream.
-    // It is drained, and its end quoted if the probe fails.
-    let stderrPipe = Pipe()
-    process.standardInput = stdinPipe
-    process.standardOutput = stdoutPipe
-    process.standardError = stderrPipe
-
+    // Started as its host starts it: in a process group of its own, which ends
+    // with it.
+    let spawned: Launch.SpawnedCartridge
     do {
-        try process.run()
+        spawned = try Launch.spawn(path, interpreter: interpreter)
     } catch {
         throw CartridgeDiscoveryError.readDirFailed(path: path, underlying: "Failed to spawn cartridge \(path): \(error)")
     }
-    let stderr = ProbeStderr(stderrPipe.fileHandleForReading)
+    // Its stderr is never this process's: whoever ran it owns that stream.
+    // It is drained, and its end quoted if the probe fails.
+    let stderr = ProbeStderr(spawned.stderr)
+    let reader = FrameReader(handle: spawned.stdout)
+    let writer = FrameWriter(handle: spawned.stdin)
 
-    let reader = FrameReader(handle: stdoutPipe.fileHandleForReading)
-    let writer = FrameWriter(handle: stdinPipe.fileHandleForWriting)
-
+    // No wait here ends only when the cartridge lets it. The cartridge is ended
+    // with what it started, by force when it heeds no request; and what left its
+    // group and still holds a pipe is not waited for: this side is closed.
+    func stop(asked: Bool) {
+        writer.close()
+        if asked { signalCartridge(spawned.pid, SIGTERM) }
+        _ = awaitCartridgeExit(pid: spawned.pid, limit: asked ? CARTRIDGE_STOP_GRACE : 0)
+    }
     defer {
-        if process.isRunning {
-            process.terminate()
-        }
+        try? spawned.stdout.close()
+        try? spawned.stderr.close()
     }
 
     // A failure is said once the process has ended, with what it wrote on
     // stderr by then.
-    func failed(_ message: String) -> CartridgeDiscoveryError {
-        if process.isRunning {
-            process.terminate()
-        }
-        process.waitUntilExit()
+    func failed(_ message: String, asked: Bool = true) -> CartridgeDiscoveryError {
+        stop(asked: asked)
         return CartridgeDiscoveryError.readDirFailed(path: path, underlying: stderr.quote(message))
     }
 
-    // Stopping the process ends its output, which ends the read that waits on
-    // it. It is killed: one that says nothing may not heed a request to end.
-    let late = GreetingClock()
-    let pid = process.processIdentifier
-    let clock = DispatchWorkItem {
-        late.ring()
-        kill(pid, SIGKILL)
+    let greeting = CartridgeStartStep { try performHandshakeWithManifest(reader: reader, writer: writer) }
+    guard greeting.done.wait(timeout: .now() + limit) == .success else {
+        // One that says nothing may not heed a request to end.
+        signalCartridge(spawned.pid, SIGKILL)
+        greeting.waitOnceStopped()
+        throw failed(
+            "cartridge \(path) was started but did not greet its host within \(Int(limit)) s, so it was stopped", asked: false)
     }
-    DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: clock)
-    let result: HandshakeResult
-    do {
-        result = try performHandshakeWithManifest(reader: reader, writer: writer)
-        clock.cancel()
-    } catch {
-        clock.cancel()
-        throw failed(late.rang
-            ? "cartridge \(path) was started but did not greet its host within \(Int(limit)) s, so it was stopped"
-            : "cartridge \(path) HELLO failed: \(error)")
+    let manifestData: Data
+    switch greeting.outcome! {
+    case .success(let result): manifestData = result.manifest
+    case .failure(let error): throw failed("cartridge \(path) HELLO failed: \(error)")
     }
-
-    let manifestData = result.manifest
 
     do {
         let manifest = try JSONDecoder().decode(Manifest.self, from: manifestData)
+        stop(asked: true)
         return manifest.capGroups
     } catch {
         let preview = String(data: manifestData.prefix(500), encoding: .utf8) ?? "<non-utf8>"
