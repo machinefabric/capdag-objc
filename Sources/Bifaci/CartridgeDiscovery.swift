@@ -616,6 +616,13 @@ private struct Scanned: Sendable {
     func address(_ sha256: String) -> CartridgeAddress {
         CartridgeAddress(registryURL: registryURL, channel: channel, id: id, version: version, sha256: sha256)
     }
+
+    /// The hash it goes by because it has greeted (`Greetings.name`). A bundled one
+    /// goes by what its build recorded, and is held to it at each start.
+    func name(in greetings: Greetings, since: UInt64) -> String? {
+        guard case .success(let onDisk) = onDisk, onDisk.recorded == nil else { return nil }
+        return greetings.name(of: install, entry: onDisk.cartridge.entry, interpreter: onDisk.cartridge.interpreter, since: since)
+    }
 }
 
 /// A cartridge with no fault on disk. `recorded`: a bundled one's record in its
@@ -634,6 +641,9 @@ private struct CartridgeRefused: Error { let error: CartridgeAttachmentError }
 /// over at once: whoever has to greet first is held back, and named in `toGreet`.
 public struct Look: Sendable {
     fileprivate let found: [Considered]
+    fileprivate let greetings: Greetings
+    /// When it began, as `greetings` counts.
+    fileprivate let began: UInt64
 
     /// Look at `cartridgesRoot`. An empty or absent root is not an error: nothing
     /// is installed. A root or a folder in it that cannot be read is one. Blocking.
@@ -641,6 +651,7 @@ public struct Look: Sendable {
     public static func at(
         _ cartridgesRoot: String, identity: DiscoveryIdentity, policy: DiscoveryPolicy = OpenPolicy(), greetings: Greetings
     ) throws -> Look {
+        let began = greetings.now
         let scanned = try scanCartridges(cartridgesRoot, identity: identity)
 
         // Each one's hash, which is part of what it is. A bundled cartridge's is the
@@ -651,14 +662,19 @@ public struct Look: Sendable {
                 try (try? scanned[place].onDisk.get())?.recorded?.sha256 ?? computeCartridgeDirectoryHash(atPath: scanned[place].versionDir)
             }
         }
-        let found = zip(zip(scanned, hashes.all), originals(scanned, hashes.all)).map { found, original -> Considered in
-            let (scanned, hashed) = found
-            var unhashed: String?
-            if case .failure(let why) = hashed { unhashed = "\(why)" }
-            return Considered(
-                scanned: scanned, sha256: (try? hashed.get()) ?? "", unhashed: unhashed, original: original, policy: policy, greetings: greetings)
+        // One that has greeted goes by the hash it was decided under, and not by what
+        // it has written beside itself since.
+        let names = zip(scanned, hashes.all).map { one, hash in
+            hash.map { one.name(in: greetings, since: began) ?? $0 }
         }
-        return Look(found: found)
+        let found = scanned.indices.map { [hashes = hashes.all, originals = originals(scanned, names)] place -> Considered in
+            var unhashed: String?
+            if case .failure(let why) = hashes[place] { unhashed = "\(why)" }
+            return Considered(
+                scanned: scanned[place], sha256: (try? names[place].get()) ?? "", bytes: (try? hashes[place].get()) ?? "", unhashed: unhashed,
+                original: originals[place], policy: policy, greetings: greetings)
+        }
+        return Look(found: found, greetings: greetings, began: began)
     }
 
     /// Who is to be greeted.
@@ -672,12 +688,20 @@ public struct Look: Sendable {
         for one in found where one.toGreet != nil {
             for former in picture?.formers(of: one) ?? [] {
                 let place = Place(former)
-                let now = place.versionDir == one.scanned.versionDir
-                    ? one.sha256 : try? computeCartridgeDirectoryHash(atPath: place.versionDir)
-                if now == place.sha256 { there.insert(place) }
+                if stillHolds(place, former, beside: one) { there.insert(place) }
             }
         }
         return Formers(there: there)
+    }
+
+    /// Whether the folder of `former` still holds it: the install that goes by its
+    /// hash, or its very bytes.
+    private func stillHolds(_ place: Place, _ former: DiscoveredCartridge, beside one: Considered) -> Bool {
+        if case .directory(let entryPoint, _, let versionDir, _, _, _, _, _, _, _) = former,
+           greetings.goes(InstallMark(versionDir).starting(entryPoint), by: place.sha256) { return true }
+        let now = place.versionDir == one.scanned.versionDir
+            ? one.sha256 : try? computeCartridgeDirectoryHash(atPath: place.versionDir)
+        return now == place.sha256
     }
 
     /// The picture of what this look found, in place of `standing`, whose `formers`
@@ -695,7 +719,7 @@ public struct Look: Sendable {
                     callable: !$0.replaced || runs($0.cartridge.address), now: one.stands.standing)
             }
             return one
-        })
+        }, began: began)
     }
 }
 
@@ -731,8 +755,10 @@ private struct Former: Sendable {
 /// stands by that.
 private struct Considered: Sendable {
     let scanned: Scanned
-    /// Empty when the directory cannot be read.
+    /// The hash it goes by. Empty when the directory cannot be read.
     private(set) var sha256: String
+    /// The hash its directory has.
+    private var bytes: String
     private let unhashed: String?
     /// The folder of the installed cartridge this one is a copy of.
     private let original: String?
@@ -744,9 +770,12 @@ private struct Considered: Sendable {
     /// What stands in its place meanwhile.
     var former: Former?
 
-    init(scanned: Scanned, sha256: String, unhashed: String?, original: String?, policy: DiscoveryPolicy, greetings: Greetings) {
+    init(
+        scanned: Scanned, sha256: String, bytes: String, unhashed: String?, original: String?, policy: DiscoveryPolicy, greetings: Greetings
+    ) {
         self.scanned = scanned
         self.sha256 = sha256
+        self.bytes = bytes
         self.unhashed = unhashed
         self.original = original
         (stands, toGreet) = Self.decide(scanned, sha256: sha256, unhashed: unhashed, original: original, policy: policy, greetings: greetings)
@@ -758,7 +787,7 @@ private struct Considered: Sendable {
     /// Its greeting has ended, and `now` is the hash of its folder since: decide
     /// where it stands. Nothing stands in its place any more once it is decided.
     mutating func decide(policy: DiscoveryPolicy, greetings: Greetings, now: String?) {
-        if let now { sha256 = now }
+        if let now { (sha256, bytes) = (now, now) }
         (stands, toGreet) = Self.decide(scanned, sha256: sha256, unhashed: unhashed, original: original, policy: policy, greetings: greetings)
         if toGreet == nil { former = nil }
     }
@@ -766,6 +795,25 @@ private struct Considered: Sendable {
     mutating func refuse(_ error: CartridgeAttachmentError) {
         stands = stands.refused(error)
         toGreet = nil
+    }
+
+    /// The hash it goes by, when its greeting ended after the look had read who had
+    /// greeted.
+    func newName(in greetings: Greetings, since: UInt64) -> String? {
+        guard unhashed == nil, greetings.ended(scanned.install, since: since) else { return nil }
+        return scanned.name(in: greetings, since: since)
+    }
+
+    /// Have what it said known under the bytes it has now, for the next process.
+    /// Returns every hash that is its own.
+    func remember(in greetings: Greetings) -> [String] {
+        if bytes != sha256, case .success(let onDisk) = scanned.onDisk, onDisk.recorded == nil {
+            func key(_ sha256: String) -> GreetingKey {
+                GreetingKey(sha256: sha256, entry: onDisk.cartridge.entry, interpreter: onDisk.cartridge.interpreter)
+            }
+            if let said = greetings.of(key(sha256)), case .said = said { greetings.keep(key(bytes), said) }
+        }
+        return [sha256, bytes]
     }
 
     /// Where a cartridge stands, and how it is greeted when it is held back for
@@ -795,6 +843,7 @@ private struct Considered: Sendable {
         let listing = policy.listing(asked)
         let key = sound.map { GreetingKey(sha256: sha256, entry: $0.cartridge.entry, interpreter: $0.cartridge.interpreter) }
         let greeted = sound?.recorded.map { Greeted.said($0.capGroups) } ?? key.flatMap { greetings.of($0) }
+        if case .said = greeted, sound?.recorded == nil { greetings.know(found.install, as: sha256) }
         let voucher: StandingModel.Voucher
         switch listing {
         case .listed: voucher = .registry(held: .listed)
@@ -860,9 +909,12 @@ private struct Considered: Sendable {
 /// person disables a cartridge.
 public struct Picture: Sendable {
     private var ones: [Considered]
+    /// When its look began, as the greetings count.
+    private let began: UInt64
 
-    fileprivate init(ones: [Considered]) {
+    fileprivate init(ones: [Considered], began: UInt64) {
         self.ones = ones
+        self.began = began
         refuseTwins()
     }
 
@@ -881,19 +933,32 @@ public struct Picture: Sendable {
         Roster.of(cartridges, replaced: Set(ones.compactMap { $0.former?.replaced == true ? $0.announced.address : nil }))
     }
 
-    /// The greeting of `one` has ended, and is kept under `sha256`: decide about
-    /// every cartridge that waited for it, by what `policy` says now.
-    public mutating func decide(_ one: ToGreet, sha256: String, policy: DiscoveryPolicy, greetings: Greetings) {
-        for at in ones.indices where ones[at].toGreet?.key == one.key {
-            ones[at].decide(policy: policy, greetings: greetings, now: ones[at].scanned.versionDir == one.versionDir ? sha256 : nil)
+    /// The greeting of `one` has ended, and is kept under `sha256`: decide, by what
+    /// `policy` says now, about that install, whatever bytes the look read there, and
+    /// about the same bytes in another folder. An install that landed in its folder
+    /// meanwhile is not meant. Returns whether any was.
+    @discardableResult
+    public mutating func decide(_ one: ToGreet, sha256: String, policy: DiscoveryPolicy, greetings: Greetings) -> Bool {
+        var any = false
+        for at in ones.indices {
+            if ones[at].scanned.install == one.install {
+                ones[at].decide(policy: policy, greetings: greetings, now: sha256)
+            } else if ones[at].scanned.versionDir != one.versionDir && ones[at].toGreet?.key == one.key {
+                ones[at].decide(policy: policy, greetings: greetings, now: nil)
+            } else { continue }
+            any = true
         }
         refuseTwins()
+        return any
     }
 
     /// Decide about everyone whose greeting has ended since the look read who had.
     public mutating func decide(policy: DiscoveryPolicy, greetings: Greetings) {
-        for at in ones.indices where ones[at].toGreet.map({ greetings.of($0.key) != nil }) == true {
-            ones[at].decide(policy: policy, greetings: greetings, now: nil)
+        for at in ones.indices {
+            let name = ones[at].newName(in: greetings, since: began)
+            if name != nil || ones[at].toGreet.map({ greetings.of($0.key) != nil }) == true {
+                ones[at].decide(policy: policy, greetings: greetings, now: name)
+            }
         }
         refuseTwins()
     }
@@ -933,10 +998,11 @@ public struct Picture: Sendable {
         }
     }
 
-    /// Forget what is kept of every cartridge that is not in this picture, those
-    /// that stand in another's place included.
+    /// Have what is kept be of the cartridges in this picture, those that stand in
+    /// another's place included, by the hash each goes by and by the one its folder
+    /// has. What was kept since the look began is not its to forget.
     public func forgetGone(_ greetings: Greetings) {
-        greetings.retain(Set((found + cartridges).map(\.address.sha256)))
+        greetings.retain(Set(ones.flatMap { $0.remember(in: greetings) } + cartridges.map(\.address.sha256)), since: began)
     }
 
     /// Who could go on standing in the place of `one`: what was announced of the
@@ -972,6 +1038,7 @@ public func discoverCartridges(
     let deadline = DispatchTime.now() + limit + CARTRIDGE_STOP_GRACE
     let greeter = Greeter(greetings: greetings, watch: watch, limit: limit) { one, end in
         held.lock.withLock {
+            held.greeter?.release(one)
             switch end {
             case .kept(let sha256): held.picture.decide(one, sha256: sha256, policy: policy, greetings: greetings)
             case .replaced: held.replaced.insert(one.versionDir)
@@ -979,10 +1046,14 @@ public func discoverCartridges(
         }
         held.ended.signal()
     }
+    held.greeter = greeter
     while true {
-        let waiting = held.lock.withLock { held.picture.toGreet.filter { !held.replaced.contains($0.versionDir) } }
-        if waiting.isEmpty { break }
-        greeter.greet(waiting)
+        let isOver = held.lock.withLock {
+            let waiting = held.picture.toGreet.filter { !held.replaced.contains($0.versionDir) }
+            if !waiting.isEmpty { greeter.greet(waiting) }
+            return waiting.isEmpty
+        }
+        if isOver { break }
         if held.ended.wait(timeout: deadline) == .timedOut { break }
     }
     return held.lock.withLock { held.picture.cartridges }
@@ -993,6 +1064,8 @@ private final class Held: @unchecked Sendable {
     let lock = NSLock()
     let ended = DispatchSemaphore(value: 0)
     var picture: Picture
+    /// Who greets for it, while it is waited for.
+    weak var greeter: Greeter?
     /// Where another install landed meanwhile.
     var replaced: Set<String> = []
 
@@ -1129,7 +1202,7 @@ private func scanChannelRoot(
         }
         let folderName = (nameDir as NSString).lastPathComponent
         let folderVersion = (versionDir as NSString).lastPathComponent
-        let install = InstallMark(versionDir)
+        var install = InstallMark(versionDir)
         func faulty(registryURL: String?, _ kind: CartridgeAttachmentErrorKind, _ message: String) -> Scanned {
             Scanned(
                 versionDir: versionDir, id: folderName, channel: identity.channel, registryURL: registryURL,
@@ -1165,6 +1238,8 @@ private func scanChannelRoot(
                 "cartridge.json failed to load in the registry folder '\(registryFolder.slug)': \(e)"))
             continue
         }
+
+        install = install.starting(cj.resolveEntryPoint(versionDir))
 
         let onDisk: Result<OnDisk, CartridgeRefused>
         switch admission(cj, terms: identity.attachTerms) {

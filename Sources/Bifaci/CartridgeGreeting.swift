@@ -38,6 +38,10 @@ public enum Greeted: Sendable {
 /// WHO HAS GREETED THIS HOST, and who has failed to, each with what came of it: no
 /// look has any of them started again.
 ///
+/// An install that has greeted goes by the hash it was decided under for as long as
+/// it is that install (`InstallMark`), whatever it writes beside itself: that is its
+/// name here, and no check of its bytes.
+///
 /// Kept in a folder of the host's own, as `cartridge-greetings.json`, the same
 /// file in every language. It holds nothing that a greeting does not give again:
 /// one that cannot be read is said in the log and begun anew, and one that cannot
@@ -48,7 +52,17 @@ public final class Greetings: @unchecked Sendable {
 
     private let lock = NSLock()
     private var held: [GreetingKey: Greeted] = [:]
+    /// The hash each install goes by, which this process has known greet.
+    private var names: [InstallMark: Name] = [:]
+    /// When each outcome was kept in this process, and how often one was.
+    private var keptAt: [GreetingKey: UInt64] = [:]
+    private var serial: UInt64 = 0
     private let file: URL?
+
+    private struct Name {
+        let sha256: String
+        let at: UInt64
+    }
     private let log: @Sendable (_ message: String) -> Void
 
     /// Greetings remembered for as long as this is there.
@@ -84,8 +98,49 @@ public final class Greetings: @unchecked Sendable {
         }
     }
 
-    /// Keep how the greeting of `cartridge` ended.
-    func keep(_ cartridge: GreetingKey, _ greeted: Greeted) { change { $0[cartridge] = greeted } }
+    /// Keep how the greeting of `cartridge` ended. `install`, where one is given,
+    /// goes by these bytes from now on; none is where an install that goes by
+    /// another hash is to be known by the next process.
+    func keep(_ cartridge: GreetingKey, _ greeted: Greeted, as install: InstallMark? = nil) {
+        change { held in
+            serial += 1
+            keptAt[cartridge] = serial
+            if let install { names[install] = Name(sha256: cartridge.sha256, at: serial) }
+            held[cartridge] = greeted
+        }
+    }
+
+    /// The moment a look begins: what is kept after it, the look has not read.
+    var now: UInt64 { lock.withLock { serial } }
+
+    /// `install` is known, by `sha256`, to have greeted: it goes by that, unless it
+    /// goes by another already.
+    func know(_ install: InstallMark, as sha256: String) {
+        lock.withLock {
+            if names[install] == nil { names[install] = Name(sha256: sha256, at: serial) }
+        }
+    }
+
+    /// The hash `install`, started as `entry` by `interpreter`, goes by; nil when it
+    /// is the one its folder has. One that did not greet goes by none once its bytes
+    /// are others: it is tried again. Only a look that began at `since`, before its
+    /// greeting ended, may have read bytes it had before.
+    func name(of install: InstallMark, entry: String, interpreter: String?, since: UInt64) -> String? {
+        lock.withLock {
+            guard let name = names[install] else { return nil }
+            switch held[GreetingKey(sha256: name.sha256, entry: entry, interpreter: interpreter)] {
+            case .said: return name.sha256
+            case .failed: return name.at > since ? name.sha256 : nil
+            case nil: return nil
+            }
+        }
+    }
+
+    /// Whether the greeting of `install` ended after `since`.
+    func ended(_ install: InstallMark, since: UInt64) -> Bool { lock.withLock { (names[install]?.at ?? 0) > since } }
+
+    /// Whether `install` goes by `sha256`.
+    func goes(_ install: InstallMark, by sha256: String) -> Bool { lock.withLock { names[install]?.sha256 == sha256 } }
 
     /// Forget who failed to greet, so that the next look has them tried again.
     public func forgetFailures() { forgetFailures { _ in true } }
@@ -102,8 +157,15 @@ public final class Greetings: @unchecked Sendable {
         }
     }
 
-    /// Forget everyone whose bytes are not among `hashes`.
-    public func retain(_ hashes: Set<String>) { change { $0 = $0.filter { hashes.contains($0.key.sha256) } } }
+    /// Forget everyone whose bytes are not among `hashes`, but for what was kept
+    /// after `since`: who names the hashes had not read it.
+    public func retain(_ hashes: Set<String>, since: UInt64 = .max) {
+        change { held in
+            held = held.filter { hashes.contains($0.key.sha256) || (keptAt[$0.key] ?? 0) > since }
+            keptAt = keptAt.filter { held[$0.key] != nil }
+            names = names.filter { hashes.contains($0.value.sha256) || $0.value.at > since }
+        }
+    }
 
     /// Change what is held, and write it down when that made it another.
     private func change(_ body: (inout [GreetingKey: Greeted]) -> Void) {
@@ -216,15 +278,32 @@ public struct ToGreet: Sendable {
     let install: InstallMark
 }
 
-/// What tells one install in a version folder from the next: its record, as the
-/// file system has it. What a cartridge writes into its own folder when it is
-/// started changes the folder's hash, and is no other install.
-struct InstallMark: Equatable, Sendable {
+/// One install: its version folder, its record there and the program it is started
+/// as, the two as the file system has them. What a cartridge writes beside itself
+/// changes the folder's hash, and is no other install.
+struct InstallMark: Hashable, Sendable {
+    let versionDir: String
     private let record: [Int64]
+    private var program: [Int64] = []
 
+    /// The install whose record stands in `versionDir`, whose program is not known
+    /// yet.
     init(_ versionDir: String) {
+        self.versionDir = versionDir
+        record = Self.file((versionDir as NSString).appendingPathComponent("cartridge.json"))
+    }
+
+    /// The same, started as `entryPoint`.
+    func starting(_ entryPoint: String) -> InstallMark {
+        var mark = self
+        mark.program = Self.file(entryPoint)
+        return mark
+    }
+
+    /// Which file is at `path`, and how it was left; empty when none is.
+    private static func file(_ path: String) -> [Int64] {
         var held = stat()
-        record = stat((versionDir as NSString).appendingPathComponent("cartridge.json"), &held) == 0
+        return stat(path, &held) == 0
             ? [Int64(bitPattern: held.st_ino), Int64(held.st_size), Int64(held.st_mtimespec.tv_sec), Int64(held.st_mtimespec.tv_nsec)] : []
     }
 }
@@ -234,7 +313,9 @@ struct InstallMark: Equatable, Sendable {
 public protocol GreetingWatch: Sendable {
     /// Whether `entryPoint` is to be started while no other is.
     func greetsAlone(_ entryPoint: String) -> Bool
-    /// `entryPoint` is about to be started, and has been greeted or given up.
+    /// `entryPoint` is about to be started, and has been greeted or given up. The
+    /// same one is started again before that when another install lands in its
+    /// folder meanwhile.
     func greets(_ entryPoint: String)
     func greeted(_ entryPoint: String)
 }
@@ -248,8 +329,10 @@ public struct Unwatched: GreetingWatch {
 }
 
 /// GREETS WHO HAS NOT BEEN HEARD YET, up to eight at once, each within `limit`, and
-/// tells its owner as each has ended. One under way is never started a second time,
-/// and nothing ends it or waits for it.
+/// tells its owner as each has ended. An install under way is never started a second
+/// time, whatever bytes it has by now, and the same bytes in two folders are greeted
+/// once. One that lands in the folder of another under way is started beside it.
+/// Nothing ends a greeting or waits for it.
 public final class Greeter: @unchecked Sendable {
     /// How many are greeted at the same time.
     public static let together = 8
@@ -271,10 +354,13 @@ public final class Greeter: @unchecked Sendable {
 
     private let lock = NSLock()
     private var waiting: [(one: ToGreet, alone: Bool)] = []
-    private var underWay: Set<GreetingKey> = []
+    private var underWay: [ToGreet] = []
     /// The one under way is greeted alone.
     private var oneIsAlone = false
 
+    /// `ended` is told as a greeting has ended and is kept. Its owner then decides by
+    /// it and calls `release`, in one step with `greet`: nobody may find the
+    /// cartridge neither under way nor decided.
     public init(
         greetings: Greetings, watch: GreetingWatch = Unwatched(), limit: TimeInterval = CARTRIDGE_START_TIMEOUT,
         ended: @escaping @Sendable (_ one: ToGreet, _ end: End) -> Void
@@ -291,10 +377,31 @@ public final class Greeter: @unchecked Sendable {
     public func greet(_ wanted: [ToGreet]) {
         let wanted = wanted.map { (one: $0, alone: watch.greetsAlone($0.entryPoint)) }
         lock.withLock {
-            var seen = underWay
-            waiting = wanted.filter { seen.insert($0.one.key).inserted && greetings.of($0.one.key) == nil }
+            var taken = underWay
+            waiting = wanted.filter { next in
+                guard greetings.of(next.one.key) == nil, !taken.contains(where: { Self.isGreeted(next.one, by: $0) }) else { return false }
+                taken.append(next.one)
+                return true
+            }
         }
         startWaiting()
+    }
+
+    /// Whether the greeting of `other` is that of `one` too: it is the same install,
+    /// or the same bytes in another folder.
+    private static func isGreeted(_ one: ToGreet, by other: ToGreet) -> Bool {
+        one.install == other.install || (one.versionDir != other.versionDir && one.key == other.key)
+    }
+
+    /// The greeting of `one` is over for its owner too, who has decided by it.
+    public func release(_ one: ToGreet) {
+        lock.withLock {
+            guard let at = underWay.firstIndex(where: { $0.install == one.install }) else {
+                preconditionFailure("BUG: \(one.entryPoint) is released, and is not being greeted")
+            }
+            underWay.remove(at: at)
+            oneIsAlone = false
+        }
     }
 
     /// Start as many as may be: those to be greeted alone first, each while no
@@ -308,7 +415,7 @@ public final class Greeter: @unchecked Sendable {
                 if alone != nil && !underWay.isEmpty { break }
                 oneIsAlone = alone != nil
                 let next = waiting.remove(at: alone ?? 0).one
-                underWay.insert(next.key)
+                underWay.append(next)
                 starting.append(next)
             }
             return starting
@@ -334,15 +441,11 @@ public final class Greeter: @unchecked Sendable {
         // by the bytes that are there now, which the next look finds.
         let now = try? computeCartridgeDirectoryHash(atPath: one.versionDir)
         let end: End
-        if let now, InstallMark(one.versionDir) == one.install {
-            greetings.keep(GreetingKey(sha256: now, entry: one.key.entry, interpreter: one.key.interpreter), greeted)
+        if let now, InstallMark(one.versionDir).starting(one.entryPoint) == one.install {
+            greetings.keep(GreetingKey(sha256: now, entry: one.key.entry, interpreter: one.key.interpreter), greeted, as: one.install)
             end = .kept(sha256: now)
         } else {
             end = .replaced
-        }
-        lock.withLock {
-            underWay.remove(one.key)
-            oneIsAlone = false
         }
         ended(one, end)
         startWaiting()

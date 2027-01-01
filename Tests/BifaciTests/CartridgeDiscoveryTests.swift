@@ -521,6 +521,8 @@ final class CartridgeDiscoveryTests: XCTestCase {
         private let lock = NSLock()
         private var now = 0
         private(set) var most = 0
+        /// How many starts go on.
+        var goOn: Int { lock.withLock { now } }
         private(set) var greetedIds: [String] = []
 
         func copyOfOwn(_ cartridge: FoundCartridge) -> String? { copies[cartridge.id] }
@@ -686,6 +688,22 @@ final class CartridgeDiscoveryTests: XCTestCase {
         XCTAssertTrue(alone.first?.attachmentError?.message.contains("\(name)/2.0.0 has no cartridge.json") == true)
     }
 
+    // TEST25303: a cartridge whose record cannot be read is of the registry its folder is of, and never of its host's own
+    func test25303_anUnreadableRecordIsOfItsFoldersRegistry() throws {
+        let root = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try storeCharter(root: root, folder: cartridgesSlug)
+        for slug in [cartridgesSlug, "dev"] {
+            try installFixture(root: root, slug: slug, channelFolder: "nightly", name: "cart", version: "1.0.0", cartridgeJSON: "{", entry: "cart")
+        }
+        let host = DiscoveryIdentity(
+            channel: .nightly, registryURL: "https://other.example.com/cartridges", fabricManifestVersion: 1,
+            cartridgeRegistryVersion: CSBakedCartridgeRegistryVersion, bundle: .none("this directory is not a build's bundle"))
+        let refused = Roster.of(try discoverCartridges(root, identity: host)).refused
+        XCTAssertEqual(refused.map(\.attachmentError?.kind), [.manifestInvalid, .manifestInvalid])
+        XCTAssertEqual(Set(refused.map(\.registryURL)), [cartridgesAnchor, nil])
+    }
+
     // TEST25113: a cartridge whose entry lies outside its version folder, by its path or through a link, is refused and never started: its hash would not cover the program that runs
     func test25113_anEntryOutsideItsFolderIsNeverStarted() throws {
         let root = try makeTempRoot()
@@ -749,6 +767,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
                 // A greeting may outlast the test that began it.
                 guard let self else { return }
                 self.lock.withLock {
+                    self.greeter.release(one)
                     switch end {
                     case .kept(let sha256):
                         self.endedStorage.append("kept")
@@ -763,12 +782,20 @@ final class CartridgeDiscoveryTests: XCTestCase {
         var ended: [String] { lock.withLock { endedStorage } }
 
         /// Look, and greet who has to.
-        func look(runs: @escaping (CartridgeAddress) -> Bool = { _ in false }) throws {
+        /// `meanwhile`: what happens once the look has read the folders, and before
+        /// its picture is taken.
+        func look(runs: @escaping (CartridgeAddress) -> Bool = { _ in false }, meanwhile: () -> Void = {}) throws {
             let found = try Look.at(root, identity: identity, policy: policy, greetings: greetings)
+            meanwhile()
             let before = lock.withLock { held }
             let formers = found.formers(before)
-            lock.withLock { held = found.picture(after: before, formers: formers, runs: runs) }
-            greeter.greet(picture.toGreet)
+            lock.withLock {
+                var new = found.picture(after: before, formers: formers, runs: runs)
+                new.decide(policy: policy, greetings: greetings)
+                held = new
+                greeter.greet(new.toGreet)
+            }
+            picture.forgetGone(greetings)
         }
 
         var attached: [String] { picture.roster.attached.map { "\($0.address.id) \($0.address.version)" }.sorted() }
@@ -809,6 +836,12 @@ final class CartridgeDiscoveryTests: XCTestCase {
         XCTAssertNil(next.of(GreetingKey(sha256: "aa", entry: "bin/cart", interpreter: "/usr/bin/python3")))
         next.forgetFailures()
         next.retain(["bb"])
+        let (began, late) = (next.now, GreetingKey(sha256: "dd", entry: "cart", interpreter: nil))
+        next.keep(late, .said([]))
+        next.retain(["bb"], since: began)
+        XCTAssertNotNil(next.of(late), "a look that began before it was kept does not forget it")
+        next.retain(["bb"])
+        XCTAssertNil(next.of(late))
         XCTAssertNil(open().of(broken))
         XCTAssertNil(open().of(key))
     }
@@ -905,7 +938,6 @@ final class CartridgeDiscoveryTests: XCTestCase {
         let before = Owner(root, nightlyDevIdentity(), greetings: Greetings(keptIn: folder) { XCTFail($0) })
         try before.look()
         eventually("both greet") { before.attached.count == 2 }
-        before.picture.forgetGone(before.greetings)
 
         let after = Owner(root, nightlyDevIdentity(), greetings: Greetings(keptIn: folder) { XCTFail($0) })
         after.policy.disabledIds["unwanted"] = "disabled"
@@ -916,10 +948,9 @@ final class CartridgeDiscoveryTests: XCTestCase {
         XCTAssertEqual(starts(root), ["runs", "unwanted"])
 
         try FileManager.default.removeItem(atPath: (version("runs", "1.0.0", in: root) as NSString).deletingLastPathComponent)
-        try after.look()
         let gone = before.picture.roster.attached.first { $0.address.id == "runs" }!.address.sha256
         XCTAssertFalse(after.greetings.declared(gone).isEmpty)
-        after.picture.forgetGone(after.greetings)
+        try after.look()
         XCTAssertTrue(after.greetings.declared(gone).isEmpty, "what no installed version has is dropped")
         XCTAssertFalse(after.greetings.declared(after.picture.found[0].address.sha256).isEmpty)
     }
@@ -993,5 +1024,121 @@ final class CartridgeDiscoveryTests: XCTestCase {
         eventually("its greeting ends") { owner.ended == ["kept"] }
         XCTAssertEqual(owner.refused, ["one": .disabled])
         XCTAssertEqual(owner.picture.roster.refused.first?.declaredCaps.isEmpty, false)
+
+        // So it is for a look that found it disabled, and read the folder before its
+        // greeting ended.
+        try FileManager.default.removeItem(atPath: "\(root)-go")
+        try place("two", in: root, "while ! [ -e '\(root)-go' ]; do sleep 0.02; done\n" + greeter)
+        try owner.look()
+        eventually("the other is being greeted") { self.starts(root) == ["one", "two"] }
+        owner.policy.disabledIds["two"] = "disabled"
+        try owner.look(meanwhile: {
+            FileManager.default.createFile(atPath: "\(root)-go", contents: nil)
+            eventually("its greeting ends") { owner.ended == ["kept", "kept"] }
+        })
+        XCTAssertEqual(owner.refused, ["one": .disabled, "two": .disabled])
+        XCTAssertTrue(owner.picture.roster.refused.allSatisfy { !$0.declaredCaps.isEmpty })
+    }
+
+    // TEST25310: a cartridge that writes into its folder as it starts, and greets later than several looks take, is started once: it is the install that is under way, whatever bytes a look finds there; a sound one installed meanwhile is used at once; a look that read the folder before the greeting ended and hands its picture over after it finds it decided; so it is with one that never greets
+    func test25310_oneThatWritesAsItGreetsIsStartedOnce() throws {
+        for greets in [true, false] {
+            let root = try makeTempRoot()
+            defer { for path in [root, "\(root)-starts", "\(root)-go"] { try? FileManager.default.removeItem(atPath: path) } }
+            let dir = version("writes", "1.0.0", in: root)
+            try place("writes", in: root, """
+            date > '\(dir)/first'
+            while ! [ -e '\(root)-go' ]; do sleep 0.02; done
+            date > '\(dir)/second'
+            \(greets ? greeter : "exit 3")
+            """)
+            let before = try computeCartridgeDirectoryHash(atPath: dir)
+            let owner = Owner(root, nightlyDevIdentity())
+            try owner.look()
+            try eventually("it has written") { try computeCartridgeDirectoryHash(atPath: dir) != before }
+            try place("sound", in: root, greeter)
+            for _ in 0..<4 {
+                try owner.look()
+                eventually("the sound one is used") { owner.attached == ["sound 1.0.0"] }
+                XCTAssertEqual(owner.refused, ["writes": .awaitsGreeting])
+                XCTAssertEqual(owner.policy.goOn, 1, "one place")
+            }
+            try owner.look(meanwhile: {
+                FileManager.default.createFile(atPath: "\(root)-go", contents: nil)
+                eventually("its greeting ends") { owner.ended.count == 2 }
+            })
+            for _ in 0..<3 {
+                XCTAssertEqual(owner.attached, greets ? ["sound 1.0.0", "writes 1.0.0"] : ["sound 1.0.0"])
+                XCTAssertEqual(owner.refused, greets ? [:] : ["writes": .handshakeFailed])
+                XCTAssertEqual(
+                    owner.picture.cartridges.first { $0.address.id == "writes" }?.address.sha256, try computeCartridgeDirectoryHash(atPath: dir))
+                try owner.look()
+            }
+            XCTAssertEqual(starts(root), ["sound", "writes"], "one process each")
+            XCTAssertEqual(owner.policy.goOn, 0)
+        }
+    }
+
+    // TEST25311: an install that lands in the folder while the one before it is being greeted is another, though its bytes are the same: it is started at once and used, and the end of the other decides nothing of it
+    func test25311_anInstallThatLandsWhileAnotherGreetsWaitsForNothing() throws {
+        let root = try makeTempRoot()
+        defer { for path in [root, "\(root)-starts", "\(root)-go"] { try? FileManager.default.removeItem(atPath: path) } }
+        let does = "[ -e '\(root)-go' ] || exec sleep 100\n" + greeter
+        try place("one", in: root, does)
+        let owner = Owner(root, nightlyDevIdentity(), limit: 4)
+        try owner.look()
+        eventually("it is being greeted") { self.starts(root) == ["one"] }
+        try Data().write(to: URL(fileURLWithPath: "\(root)-go"))
+        try place("one", in: root, does)
+        try owner.look()
+        eventually("the new one is used") { owner.attached == ["one 1.0.0"] }
+        XCTAssertEqual(owner.policy.goOn, 1, "the one before it is still being greeted")
+        XCTAssertEqual(owner.ended, ["kept"])
+        eventually("that one ends") { owner.ended == ["kept", "replaced"] }
+        try owner.look()
+        XCTAssertEqual(owner.attached, ["one 1.0.0"])
+        XCTAssertEqual(starts(root), ["one", "one"])
+    }
+
+    // TEST25316: a cartridge that has greeted and writes beside itself later stays what it is, attached, disabled and while an update stands to be greeted: no look starts it, and its name is the one it was decided under; the next process on the same data knows it by the bytes it has then; another program under the same record is another install, and is greeted
+    func test25316_oneThatWritesBesideItselfLaterStaysWhatItIs() throws {
+        let root = try makeTempRoot()
+        let folder = URL(fileURLWithPath: "\(root)-kept")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { for path in [root, "\(root)-starts", folder.path] { try? FileManager.default.removeItem(atPath: path) } }
+        let dir = version("serves", "1.0.0", in: root)
+        try place("serves", in: root, greeter)
+        let owner = Owner(root, nightlyDevIdentity(), greetings: Greetings(keptIn: folder) { XCTFail($0) })
+        try owner.look()
+        eventually("it is attached") { owner.attached == ["serves 1.0.0"] }
+        func its() -> CartridgeAddress? { owner.picture.cartridges.first?.address }
+        let address = its()
+        for turn in 0..<3 {
+            try Data("\(turn)".utf8).write(to: URL(fileURLWithPath: "\(dir)/log-\(turn)"))
+            owner.policy.disabledIds["serves"] = turn == 1 ? "disabled" : nil
+            try owner.look()
+            XCTAssertEqual(its(), address)
+            XCTAssertEqual(owner.attached, turn == 1 ? [] : ["serves 1.0.0"])
+        }
+        XCTAssertNotEqual(address?.sha256, try computeCartridgeDirectoryHash(atPath: dir))
+
+        let next = Owner(root, nightlyDevIdentity(), greetings: Greetings(keptIn: folder) { XCTFail($0) })
+        try next.look()
+        XCTAssertEqual(next.attached, ["serves 1.0.0"], "known to the next process")
+        try Data("more".utf8).write(to: URL(fileURLWithPath: "\(dir)/log-more"))
+        try next.look()
+        XCTAssertEqual(next.attached, ["serves 1.0.0"], "and it stays what it is there too")
+        XCTAssertEqual(starts(root), ["serves"])
+
+        try place("serves", in: root, "exec sleep 100", version: "2.0.0")
+        try owner.look()
+        XCTAssertEqual(owner.picture.roster.attached.map(\.address), [address].compactMap { $0 })
+        XCTAssertEqual(owner.picture.roster.attached.first?.replaced, false, "its folder holds it")
+        try FileManager.default.removeItem(atPath: version("serves", "2.0.0", in: root))
+
+        try "#!/bin/sh\necho serves >> '\(root)-starts'\nexit 3\n".write(toFile: "\(dir)/cart", atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: "\(dir)/cart")
+        try next.look()
+        eventually("another program is heard itself") { next.refused == ["serves": .handshakeFailed] }
     }
 }
