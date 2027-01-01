@@ -104,6 +104,26 @@ public struct SocketPair: Sendable {
     }
 }
 
+/// The socket of a host's connection, which the switch has to itself.
+private final class MasterSocket: @unchecked Sendable {
+    /// Held as long as their descriptors are used here.
+    private let handles: [FileHandle]
+    private let descriptors: [Int32]
+
+    init(_ socket: SocketPair) {
+        handles = [socket.read, socket.write]
+        descriptors = handles.map(\.fileDescriptor)
+    }
+
+    /// End the connection: the host reads its end, and a thread that reads from it
+    /// or writes to it here waits no longer. The descriptors close with their
+    /// handles, once no thread uses them. A connection its host has ended is
+    /// no longer connected, which is what is wanted.
+    func end() {
+        for descriptor in descriptors { _ = Darwin.shutdown(descriptor, SHUT_RDWR) }
+    }
+}
+
 /// Composite routing key: (XID, RID) — uniquely identifies a request flow.
 /// Alias onto the unified request table's key type (L7).
 typealias RoutingKey = RequestKey
@@ -613,7 +633,7 @@ public final class RelaySwitch: @unchecked Sendable {
     /// cannot fall between a new master's send and its joining.
     private var policy: HostPolicy
 
-    /// Shutdown flag — when true, reader threads and the probe driver exit.
+    /// Shutdown flag — when true, reader threads and whoever waits for a frame exit.
     ///
     /// Deliberately NOT guarded by `lock`, and read/written through its own
     /// tiny lock instead. The reference stores this as an `AtomicBool`
@@ -629,20 +649,48 @@ public final class RelaySwitch: @unchecked Sendable {
     /// flag can never contend with the switch's own critical sections.
     private let shutdownLock = NSLock()
     private var shutdownFlag = false
+    /// The socket of each slot's connection, by slot, until the switch ends. Guarded by
+    /// `shutdownLock`, so that they are ended without waiting on `lock`.
+    private var sockets: [Int: MasterSocket] = [:]
 
     /// The shutdown flag. Safe to read and write from any thread, including
     /// `deinit`, without holding `lock`.
     private var isShutdown: Bool {
-        get {
-            shutdownLock.lock()
-            defer { shutdownLock.unlock() }
-            return shutdownFlag
-        }
-        set {
-            shutdownLock.lock()
-            defer { shutdownLock.unlock() }
-            shutdownFlag = newValue
-        }
+        shutdownLock.lock()
+        defer { shutdownLock.unlock() }
+        return shutdownFlag
+    }
+
+    /// End every connection, once: each host reads the end of it, and each reader
+    /// thread, and whoever waits for a frame, is done.
+    private func end() {
+        shutdownLock.lock()
+        shutdownFlag = true
+        let ended = sockets
+        sockets = [:]
+        shutdownLock.unlock()
+        for socket in ended.values { socket.end() }
+        frameSemaphore.signal()
+    }
+
+    /// Take `socket` as the one of slot `masterIdx`; the one before it there has
+    /// ended, and is let go. False once the switch is shut down.
+    private func take(_ socket: MasterSocket, for masterIdx: Int) -> Bool {
+        shutdownLock.lock()
+        let former = sockets[masterIdx]
+        let taken = !shutdownFlag
+        if taken { sockets[masterIdx] = socket }
+        shutdownLock.unlock()
+        if taken { former?.end() }
+        return taken
+    }
+
+    /// End `socket`, whose host did not join.
+    private func refuse(_ socket: MasterSocket, for masterIdx: Int) {
+        shutdownLock.lock()
+        if sockets[masterIdx] === socket { sockets[masterIdx] = nil }
+        shutdownLock.unlock()
+        socket.end()
     }
 
     /// The questions put to hosts that may still be answered, by the flow each
@@ -697,19 +745,17 @@ public final class RelaySwitch: @unchecked Sendable {
 
     // MARK: - Shutdown
 
-    /// Shutdown the relay switch, stopping all reader threads.
-    /// Call this before closing file handles to prevent crashes.
+    /// Shut the switch down: every host's connection ends, and with it its reader
+    /// thread, and whoever waits for a frame is told that there is none.
     public func shutdown() {
         // The flag has its own lock, so signalling shutdown never waits on the
         // switch mutex — a caller must be able to stop a switch whose critical
         // sections are busy.
-        isShutdown = true
-
-        // Wake a waiting reader
-        frameSemaphore.signal()
+        end()
     }
 
-    /// deinit signals shutdown — WITHOUT taking `lock`.
+    /// A switch that nobody holds any more ends as one that is shut down does,
+    /// WITHOUT taking `lock`.
     ///
     /// Mirrors the reference's `Drop`, which stores into an `AtomicBool` and
     /// touches no mutex. Taking `lock` here meant deallocation could block on
@@ -717,86 +763,88 @@ public final class RelaySwitch: @unchecked Sendable {
     /// blocks the thread that happened to release the last reference — which
     /// is how this became a whole-suite hang with `deinit` parked in
     /// `__psynch_mutexwait`.
-    deinit {
-        isShutdown = true
-        frameSemaphore.signal()
-    }
+    deinit { end() }
 
     // MARK: - Reader Loop
 
-    private func readerLoop(masterIdx: Int, connection: UInt64, reader: FrameReader) {
-        var mutableReader = reader
-        // On exit the slot is detached: the connection is gone whether
-        // or not the pump has processed the error yet, so a reattach
-        // for this id is legitimate from this moment.
-        defer {
-            lock.lock()
-            if masters[masterIdx].connection == connection {
-                masters[masterIdx].detached = true
-            }
-            lock.unlock()
+    /// Read a host's connection until it ends, on a thread of its own: it waits
+    /// for as long as the connection lasts. It holds no switch while it waits,
+    /// so one that nobody holds any more goes, and ends the connection.
+    private func startReader(masterIdx: Int, connection: UInt64, reader: FrameReader) {
+        onThreadOfItsOwn("RelaySwitch.reader") { [weak self] in
+            while autoreleasepool(invoking: { Self.readNext(masterIdx: masterIdx, connection: connection, reader: reader) { self } }) {}
+            self?.connectionEnded(masterIdx: masterIdx, connection: connection)
         }
-        while true {
-            // Check shutdown flag before reading
-            if isShutdown { return }
+    }
 
-            do {
-                // A gap this master leaves unfilled past its deadline ends
-                // the master when the deadline comes, though nothing more
-                // arrives.
-                guard let waiting = reorderBuffer(masterIdx: masterIdx) else { return }
-                try awaitFrameOrOverdueGap(mutableReader, waiting)
-                guard let frame = try mutableReader.read() else {
-                    enqueueFrame(masterIdx: masterIdx, connection: connection, frame: nil, error: nil)
-                    return
-                }
-
-                // Check shutdown after read
-                if isShutdown { return }
-
-                // Intercept RelayNotify before sending to queue
-                if frame.frameType == .relayNotify {
-                    // Read whole first. One that cannot be read leaves the host
-                    // its connection, the limits it had and the calls it
-                    // serves, and makes it not ready until it announces
-                    // something that can.
-                    let announced = Result { try Announcement.read(frame) }
-                    lock.lock()
-                    if !isShutdown { announcedLocked(masterIdx, announced) }
-                    lock.unlock()
-                    // Taken in; and handed on, for whoever shows what is
-                    // installed.
-                    enqueueFrame(masterIdx: masterIdx, connection: connection, frame: frame, error: nil)
-                    continue
-                }
-
-                // Pass through reorder buffer
-                guard let buffer = reorderBuffer(masterIdx: masterIdx) else { return }
-
-                let readyFrames = try buffer.accept(frame, nowNanos: relayNowNanos())
-
-                for readyFrame in readyFrames {
-                    if readyFrame.frameType.isTerminal {
-                        let key = FlowKey.fromFrame(readyFrame)
-                        buffer.cleanupFlow(key)
-                    }
-
-                    // An answer to a question of the switch's own is the
-                    // switch's, and never the engine's.
-                    lock.lock()
-                    let ours = answeredLocked(readyFrame)
-                    lock.unlock()
-                    if ours { continue }
-
-                    enqueueFrame(masterIdx: masterIdx, connection: connection, frame: readyFrame, error: nil)
-                }
-            } catch {
-                // Don't enqueue errors if we're shutting down
-                if isShutdown { return }
-
-                enqueueFrame(masterIdx: masterIdx, connection: connection, frame: nil, error: error)
-                return
+    /// Wait for the next frame and hand it to the switch. Returns whether there is
+    /// more to read.
+    private static func readNext(masterIdx: Int, connection: UInt64, reader: FrameReader, _ owner: () -> RelaySwitch?) -> Bool {
+        // A gap this master leaves unfilled past its deadline ends the master
+        // when the deadline comes, though nothing more arrives.
+        guard let waiting = owner()?.reorderBuffer(masterIdx: masterIdx) else { return false }
+        let read = Result {
+            try awaitFrameOrOverdueGap(reader, waiting)
+            return try reader.read()
+        }
+        guard let owner = owner(), !owner.isShutdown else { return false }
+        do {
+            guard let frame = try read.get() else {
+                owner.enqueueFrame(masterIdx: masterIdx, connection: connection, frame: nil, error: nil)
+                return false
             }
+            return try owner.take(frame, masterIdx: masterIdx, connection: connection)
+        } catch {
+            owner.enqueueFrame(masterIdx: masterIdx, connection: connection, frame: nil, error: error)
+            return false
+        }
+    }
+
+    /// Take in one frame a host sent. Returns false once the switch is shut down.
+    private func take(_ frame: Frame, masterIdx: Int, connection: UInt64) throws -> Bool {
+        // Intercept RelayNotify before sending to queue
+        if frame.frameType == .relayNotify {
+            // Read whole first. One that cannot be read leaves the host
+            // its connection, the limits it had and the calls it
+            // serves, and makes it not ready until it announces
+            // something that can.
+            let announced = Result { try Announcement.read(frame) }
+            lock.lock()
+            if !isShutdown { announcedLocked(masterIdx, announced) }
+            lock.unlock()
+            // Taken in; and handed on, for whoever shows what is
+            // installed.
+            enqueueFrame(masterIdx: masterIdx, connection: connection, frame: frame, error: nil)
+            return true
+        }
+
+        // Pass through reorder buffer
+        guard let buffer = reorderBuffer(masterIdx: masterIdx) else { return false }
+        for readyFrame in try buffer.accept(frame, nowNanos: relayNowNanos()) {
+            if readyFrame.frameType.isTerminal {
+                buffer.cleanupFlow(FlowKey.fromFrame(readyFrame))
+            }
+
+            // An answer to a question of the switch's own is the
+            // switch's, and never the engine's.
+            lock.lock()
+            let ours = answeredLocked(readyFrame)
+            lock.unlock()
+            if ours { continue }
+
+            enqueueFrame(masterIdx: masterIdx, connection: connection, frame: readyFrame, error: nil)
+        }
+        return true
+    }
+
+    /// The slot is detached: the connection is gone whether or not the pump has
+    /// processed its end yet, so a reattach for this id is legitimate from this
+    /// moment.
+    private func connectionEnded(masterIdx: Int, connection: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        if masters[masterIdx].connection == connection {
+            masters[masterIdx].detached = true
         }
     }
 
@@ -897,6 +945,9 @@ public final class RelaySwitch: @unchecked Sendable {
     /// same, so what it says of its cartridges is known, and calls go to it
     /// once it answers.
     ///
+    /// The switch has the socket to itself from here on, and ends it when it is
+    /// shut down or let go, or when the host does not join.
+    ///
     /// Returns the slot index (stable across reattach).
     public func addMaster(_ socket: SocketPair) throws -> Int {
         addMasterLock.lock()
@@ -918,6 +969,13 @@ public final class RelaySwitch: @unchecked Sendable {
         // Decided once: `addMasterLock` keeps every other appender out.
         let masterIdx = existingIdx ?? masters.count
         lock.unlock()
+
+        let held = MasterSocket(socket)
+        var joined = false
+        defer { if !joined { refuse(held, for: masterIdx) } }
+        guard take(held, for: masterIdx) else {
+            throw RelaySwitchError.protocolError("addMaster: the switch is shut down")
+        }
 
         // Read initial RelayNotify (blocking)
         guard let notifyFrame = try socketReader.read() else {
@@ -957,9 +1015,8 @@ public final class RelaySwitch: @unchecked Sendable {
         }
         announcedLocked(masterIdx, announced)
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.readerLoop(masterIdx: masterIdx, connection: connection, reader: socketReader)
-        }
+        joined = true
+        startReader(masterIdx: masterIdx, connection: connection, reader: socketReader)
         return masterIdx
     }
 
@@ -1417,11 +1474,13 @@ public final class RelaySwitch: @unchecked Sendable {
 
     /// Read the next frame from any master (cartridge → engine direction).
     ///
-    /// Blocks until a frame is available from any master. Returns nil when all masters have closed.
+    /// Blocks until a frame is available from any master. Returns nil when all masters have
+    /// closed, and once the switch is shut down.
     /// Peer requests (cartridge → cartridge) are handled internally and not returned.
     public func readFromMasters() throws -> Frame? {
         while true {
             frameSemaphore.wait()
+            if endedForReaders() { return nil }
 
             switch try handleNextInbound() {
             case .none: continue
@@ -1429,6 +1488,13 @@ public final class RelaySwitch: @unchecked Sendable {
             case .forEngine(let frame): return frame
             }
         }
+    }
+
+    /// Whether the switch is shut down; whoever else waits for a frame is woken too.
+    private func endedForReaders() -> Bool {
+        guard isShutdown else { return false }
+        frameSemaphore.signal()
+        return true
     }
 
     /// What handling one item of the inbound stream came to.
@@ -1491,7 +1557,7 @@ public final class RelaySwitch: @unchecked Sendable {
             if remaining <= 0 { return nil }
 
             let result = frameSemaphore.wait(timeout: DispatchTime.now() + remaining)
-            if result == .timedOut { return nil }
+            if result == .timedOut || endedForReaders() { return nil }
 
             switch try handleNextInbound() {
             case .none: continue
@@ -1573,7 +1639,9 @@ public final class RelaySwitch: @unchecked Sendable {
         let capUrn = frame.cap!
         let provider = providing.provider
         let deadline = providing.holds.bound.deadline
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        // A cap URN does not change once it is parsed.
+        nonisolated(unsafe) let request = request
+        onThreadOfItsOwn("RelaySwitch.provider") { [weak self] in
             guard let self = self else { return }
             let settlement = self.bringProvider(provider, capUrn: capUrn, request: request, deadline: deadline)
             self.enqueue(.settled(rid: rid, settlement: settlement))
@@ -1628,7 +1696,7 @@ public final class RelaySwitch: @unchecked Sendable {
 
         let found = DispatchSemaphore(value: 0)
         let provisionBox = PeerHandoff<Result<PeerProvision, PeerRefusal>>()
-        DispatchQueue.global(qos: .userInitiated).async {
+        onThreadOfItsOwn("RelaySwitch.provision") {
             provisionBox.value = provider.provision(capUrn: capUrn)
             found.signal()
         }
@@ -1647,7 +1715,7 @@ public final class RelaySwitch: @unchecked Sendable {
 
         let readied = DispatchSemaphore(value: 0)
         let readyBox = PeerHandoff<PeerRefusal?>()
-        DispatchQueue.global(qos: .userInitiated).async {
+        onThreadOfItsOwn("RelaySwitch.ready") {
             readyBox.value = .some(provision.ready())
             readied.signal()
         }

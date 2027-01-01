@@ -848,7 +848,7 @@ final class ProtocolSwitchTests: XCTestCase {
         // until shutdown so the Cancel write lands instead of failing.
         let pair1 = FileHandle.socketPair() // switch reads, master writes
         let pair2 = FileHandle.socketPair() // master reads, switch writes
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [], limits: Limits())
@@ -927,7 +927,7 @@ final class ProtocolSwitchTests: XCTestCase {
         // their attached cartridge, so they stay healthy and their limits
         // count.
         // Master A proposes the DEFAULT limits.
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pairA2.read, limits: Limits())
             let writer = FrameWriter(handle: pairA1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [], limits: Limits())
@@ -937,7 +937,7 @@ final class ProtocolSwitchTests: XCTestCase {
         // Master B first proposes the default too, then — once released —
         // RENEGOTIATES down to initialCredit=8 via a RelayNotify update
         // (the same wire path a live host uses to republish its limits).
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pairB2.read, limits: Limits())
             let writer = FrameWriter(handle: pairB1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [], limits: Limits())
@@ -1011,7 +1011,7 @@ final class ProtocolSwitchTests: XCTestCase {
 
         // Mock cartridge master: RelayNotify + identity echo, then wait for
         // the Cancel the dead-consumer path must send us.
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1375,7 +1375,7 @@ final class ProtocolSwitchTests: XCTestCase {
 
         // Mock slave: RelayNotify + identity echo, then collect the Cancel
         // frames the cascade sends us.
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1463,7 +1463,7 @@ final class ProtocolSwitchTests: XCTestCase {
             }
         }
         let cancels = CancelCollector()
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1533,7 +1533,7 @@ final class ProtocolSwitchTests: XCTestCase {
         let pair2 = FileHandle.socketPair()
         let notified = DispatchSemaphore(value: 0)
         let received = BlockingQueue<Frame>()
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1581,7 +1581,7 @@ final class ProtocolSwitchTests: XCTestCase {
         let notified = DispatchSemaphore(value: 0)
         // Mock slave: RelayNotify + identity echo, then keep the connection
         // alive until the test finishes.
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())

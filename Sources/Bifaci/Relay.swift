@@ -47,6 +47,24 @@ func awaitFrameOrOverdueGap(_ reader: FrameReader, _ reorderBuffer: ReorderBuffe
     fatalError("BUG: a flow is overdue once its deadline has come (Flow.overdue_iff_due), yet none is at \(now) with \(due) due")
 }
 
+/// Run `body`, which waits for as long as a connection lasts or for somebody
+/// else's work, on a thread of its own. The shared queues have a fixed number of
+/// threads: once as many wait there, nothing that is put on one is ever run.
+func onThreadOfItsOwn(_ name: String, _ body: @escaping @Sendable () -> Void) {
+    let thread = Thread(block: body)
+    thread.name = name
+    thread.qualityOfService = .userInitiated
+    thread.start()
+}
+
+/// The first error either direction of a relay ended with.
+private final class FirstError: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first: Error?
+    func note(_ error: Error) { lock.withLock { first = first ?? error } }
+    var error: Error? { lock.withLock { first } }
+}
+
 /// Slave relay endpoint. Manages bidirectional frame forwarding between
 /// a socket (master/engine side) and local streams (CartridgeHostRuntime side).
 @available(macOS 10.15.4, iOS 13.4, *)
@@ -125,8 +143,7 @@ public final class RelaySlave: @unchecked Sendable {
         }
 
         let group = DispatchGroup()
-        let errorLock = NSLock()
-        var firstError: Error?
+        let ended = FirstError()
 
         // Thread 1: Socket -> Local (master -> slave direction)
         // Uses ReorderBuffer to validate and reorder incoming frames from master.
@@ -134,15 +151,15 @@ public final class RelaySlave: @unchecked Sendable {
         // The per-iteration `autoreleasepool` is essential. Both
         // socketReader.read() and localWriter.write() funnel into
         // NSConcreteFileHandle, which returns autoreleased
-        // NSConcreteData on every read. Dispatch worker threads do
-        // NOT have an automatic outer autorelease pool, so without
+        // NSConcreteData on every read. A thread has no autorelease
+        // pool that is drained while it runs, so without
         // the inner pool every chunk-sized payload would accumulate
         // for the lifetime of the relay session — the root cause of
         // the multi-GB NSConcreteData heap growth confirmed by
         // mfmon's diag counters (15 KB total Frame.payload routed,
         // yet ~10 GB NSConcreteData on heap).
         group.enter()
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        onThreadOfItsOwn("RelaySlave.toLocal") { [self] in
             // Create reorder buffer for socket -> local direction
             // Use negotiated limit from initialNotify, or default
             let maxReorderBuffer = initialNotify?.limits.maxReorderBuffer ?? DEFAULT_MAX_REORDER_BUFFER
@@ -161,9 +178,7 @@ public final class RelaySlave: @unchecked Sendable {
                 localWriter.close()
             }
             // Pump-loop step result — the autoreleasepool closure
-            // returns this so we can move the mutation of `firstError`
-            // outside the pool closure (Sendable-checking flags an
-            // inherited capture inside the closure-in-closure).
+            // returns this, and the loop acts on it.
             enum PumpStep {
                 case keepGoing
                 case stop
@@ -218,9 +233,7 @@ public final class RelaySlave: @unchecked Sendable {
                 case .stop:
                     return
                 case .stopWithError(let error):
-                    errorLock.lock()
-                    if firstError == nil { firstError = error }
-                    errorLock.unlock()
+                    ended.note(error)
                     return
                 }
             }
@@ -229,7 +242,7 @@ public final class RelaySlave: @unchecked Sendable {
         // Thread 2: Local -> Socket (slave -> master direction).
         // Same autoreleasepool reasoning as Thread 1 above.
         group.enter()
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        onThreadOfItsOwn("RelaySlave.toSocket") { [self] in
             // Create reorder buffer for local -> socket direction
             let maxReorderBuffer = initialNotify?.limits.maxReorderBuffer ?? DEFAULT_MAX_REORDER_BUFFER
             let reorderBuffer = ReorderBuffer(maxBufferPerFlow: maxReorderBuffer, originNanos: relayNowNanos())
@@ -293,9 +306,7 @@ public final class RelaySlave: @unchecked Sendable {
                 case .stop:
                     return
                 case .stopWithError(let error):
-                    errorLock.lock()
-                    if firstError == nil { firstError = error }
-                    errorLock.unlock()
+                    ended.note(error)
                     return
                 }
             }
@@ -303,13 +314,7 @@ public final class RelaySlave: @unchecked Sendable {
 
         group.wait()
 
-        errorLock.lock()
-        let err = firstError
-        errorLock.unlock()
-
-        if let err = err {
-            throw err
-        }
+        if let error = ended.error { throw error }
     }
 
 

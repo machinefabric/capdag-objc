@@ -50,6 +50,7 @@ final class PlayedHost: @unchecked Sendable {
     private var heardFrames: [Frame] = []
     private var openQuestions: [String: (rid: MessageId, xid: MessageId, nonce: Data)] = [:]
     private var answers: [String: Answer]
+    private var readEnd = false
 
     /// `answers`: by cartridge id; one not named is silent.
     init(id: String = "host", answers: [String: Answer]) {
@@ -64,6 +65,9 @@ final class PlayedHost: @unchecked Sendable {
 
     /// Every frame the switch has written to this host, in order.
     var heard: [Frame] { lock.lock(); defer { lock.unlock() }; return heardFrames }
+
+    /// Whether the switch has ended the connection.
+    var sawEnd: Bool { lock.lock(); defer { lock.unlock() }; return readEnd }
 
     /// The cartridges asked, in order.
     var asked: [String] { lock.lock(); defer { lock.unlock() }; return askedIds }
@@ -98,6 +102,9 @@ final class PlayedHost: @unchecked Sendable {
     func announce(raw: Data) throws {
         try writer.write(Frame.relayNotify(manifest: raw, limits: Limits()))
     }
+
+    /// End the connection, as a host that is gone does.
+    func end() { writer.close() }
 
     /// Answer the open question put to `id` now.
     func answer(_ id: String, _ answer: Answer) {
@@ -161,6 +168,9 @@ final class PlayedHost: @unchecked Sendable {
                 break
             }
         }
+        lock.lock()
+        readEnd = true
+        lock.unlock()
     }
 }
 

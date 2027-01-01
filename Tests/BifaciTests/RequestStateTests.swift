@@ -346,7 +346,7 @@ final class RequestStateTests: XCTestCase {
         isCancelled: (() -> Bool)? = nil,
         into box: AdmissionOutcomeBox
     ) {
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 box.set(permit: try controller.acquire(chain, isCancelled: isCancelled))
             } catch {

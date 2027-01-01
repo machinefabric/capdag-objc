@@ -1601,7 +1601,7 @@ final class CborRuntimeTests: XCTestCase, @unchecked Sendable {
         let cartridgeToHost = Pipe()
 
         // Cartridge that sends invalid HELLO (no manifest)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: hostToCartridge.fileHandleForReading)
             let writer = FrameWriter(handle: cartridgeToHost.fileHandleForWriting)
 

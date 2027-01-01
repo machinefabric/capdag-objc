@@ -2152,7 +2152,7 @@ final class CborFrameTests: XCTestCase {
             // never block on a full pipe. Exits when read returns
             // EOF (i.e. after the writer closes the write end).
             let readerDone = DispatchSemaphore(value: 0)
-            DispatchQueue.global(qos: .userInitiated).async {
+            Thread.detachNewThread {
                 while true {
                     let chunk = pipe.fileHandleForReading.availableData
                     if chunk.isEmpty { break }
@@ -2164,7 +2164,7 @@ final class CborFrameTests: XCTestCase {
             let frame = Frame.heartbeat(id: .newUUID())
 
             group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
+            Thread.detachNewThread {
                 defer { group.leave() }
                 for _ in 0..<25 {
                     do {
@@ -2180,7 +2180,7 @@ final class CborFrameTests: XCTestCase {
             }
 
             group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
+            Thread.detachNewThread {
                 defer { group.leave() }
                 writer.close()
             }

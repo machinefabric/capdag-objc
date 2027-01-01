@@ -137,7 +137,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let done = DispatchSemaphore(value: 0)
 
         // Spawn mock slave that sends RelayNotify, handles identity verification, then echoes frames
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read, limits: Limits())  // slave reads from pair2
             let writer = FrameWriter(handle: pair1.write, limits: Limits())  // slave writes to pair1
 
@@ -197,7 +197,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let sendPeer = DispatchSemaphore(value: 0)
         let notified = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: server2.read, limits: Limits())
             let writer = FrameWriter(handle: server1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity, served], limits: Limits(), allCapacity: 1)
@@ -211,7 +211,7 @@ final class CborRelaySwitchTests: XCTestCase {
                 if reqs == 2 { peerSeen.signal() }
             }
         }
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: caller2.read, limits: Limits())
             let writer = FrameWriter(handle: caller1.write, limits: Limits())
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -233,7 +233,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pumping = DispatchSemaphore(value: 0)
         var stop = false
         let stopLock = NSLock()
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             while true {
                 stopLock.lock(); let done = stop; stopLock.unlock()
                 if done { break }
@@ -249,7 +249,7 @@ final class CborRelaySwitchTests: XCTestCase {
         try switch_.sendToMaster(Frame.req(id: MessageId.newUUID(), capUrn: served, payload: Data(), contentType: "application/cbor"))
         XCTAssertEqual(engineSeen.wait(timeout: .now() + 5), .success, "the first engine call reaches the serving master")
         let secondDone = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             try? switch_.sendToMaster(Frame.req(id: MessageId.newUUID(), capUrn: served, payload: Data(), contentType: "application/cbor"))
             secondDone.signal()
         }
@@ -313,7 +313,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let roster = try JSONSerialization.data(withJSONObject: [
             "discovered": true, "installed_cartridges": [cartridge("stamper-a", firstSha, all: 1), cartridge("stamper-b", secondSha, all: 8)]
         ])
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: toMaster.read, limits: Limits())
             let writer = FrameWriter(handle: toEngine.write, limits: Limits())
             try! writer.write(Frame.relayNotify(manifest: roster, limits: Limits()))
@@ -341,7 +341,7 @@ final class CborRelaySwitchTests: XCTestCase {
         )
 
         let secondDone = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             try? switch_.sendToMaster(Frame.req(id: MessageId.newUUID(), capUrn: served, payload: Data(), contentType: "application/cbor"))
             secondDone.signal()
         }
@@ -513,12 +513,73 @@ final class CborRelaySwitchTests: XCTestCase {
         numbered(first, flows: 2)
         numbered(other, flows: 2)
 
-        try first.socket.read.close()
+        first.end()
         eventually("its connection is known to have ended") { switch_.slotAcceptsAttach("host") }
         let again = PlayedHost(answers: ["one": .echo])
         try again.announce([PlayedHost.attached("one")])
         _ = try switch_.addReadyMaster(again.socket)
         numbered(again, flows: 1)
+    }
+
+    // TEST25328: more hosts than a shared queue has threads are each read from: every one becomes ready, and a call to each is heard
+    func test25328_everyHostIsReadFromHoweverManyThereAre() throws {
+        let hosts = (0..<80).map { PlayedHost(id: "host-\($0)", answers: ["cart\($0)": .echo]) }
+        for (number, host) in hosts.enumerated() { try host.announce([PlayedHost.attached("cart\(number)")]) }
+        let switch_ = try RelaySwitch(sockets: hosts.map(\.socket), policy: HostPolicy(network: .full))
+        defer { switch_.shutdown() }
+        eventually("all are ready, of \(hosts.count)") { switch_.healthyMasterCount() == hosts.count }
+        for number in hosts.indices {
+            XCTAssertEqual(try switch_.routableMaster(forCap: PlayedHost.cap("cart\(number)")), number)
+        }
+    }
+
+    // TEST25329: a switch that is let go, and one that is shut down while it is held, ends its connections: each host reads the end, no thread is left that reads from one, and whoever waits for a frame is told that there is none
+    func test25329_aSwitchThatEndsLeavesNoReaderBehind() throws {
+        for shutDown in [false, true] {
+            weak var handle: FileHandle?
+            weak var gone: RelaySwitch?
+            var held: RelaySwitch?
+            let sawEnd = DispatchSemaphore(value: 0)
+            let waited = DispatchSemaphore(value: 0)
+            try autoreleasepool {
+                let toSwitch = FileHandle.socketPair()
+                let fromSwitch = FileHandle.socketPair()
+                handle = toSwitch.read
+                let writer = FrameWriter(handle: toSwitch.write)
+                try sendNotify(writer: writer, capabilities: [], limits: Limits())
+                Thread.detachNewThread {
+                    let reader = FrameReader(handle: fromSwitch.read)
+                    while (try? reader.read()) != nil {}
+                    sawEnd.signal()
+                    // It keeps its own end, as a host does that has not noticed.
+                    withExtendedLifetime(writer) { _ = waited.wait(timeout: .now() + 20) }
+                }
+                let switch_ = try RelaySwitch(
+                    sockets: [SocketPair(id: "host", read: toSwitch.read, write: fromSwitch.write)], policy: HostPolicy(network: .full))
+                gone = switch_
+                if shutDown { held = switch_ }
+            }
+            XCTAssertEqual(sawEnd.wait(timeout: .now() + 0.3), shutDown ? .timedOut : .success, "only a switch that ends ends its connection")
+            if let held {
+                let told = DispatchSemaphore(value: 0)
+                for _ in 0..<2 {
+                    Thread.detachNewThread {
+                        while (try? held.readFromMasters()) != nil {}
+                        told.signal()
+                    }
+                }
+                XCTAssertEqual(told.wait(timeout: .now() + 0.2), .timedOut)
+                held.shutdown()
+                for _ in 0..<2 { XCTAssertEqual(told.wait(timeout: .now() + 5), .success, "whoever waits for a frame is told") }
+                XCTAssertEqual(sawEnd.wait(timeout: .now() + 5), .success)
+                XCTAssertThrowsError(try held.addMaster(PlayedHost(answers: [:]).socket), "nobody joins one that is shut down")
+            } else {
+                eventually("the switch is gone") { gone == nil }
+            }
+            eventually("its reader has let go of the socket") { handle == nil }
+            waited.signal()
+            held = nil
+        }
     }
 
     // TEST25218: of two announcements a host sends before the switch has joined it, the second stands, also when the two come together
@@ -580,7 +641,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let resp2Done = DispatchSemaphore(value: 0)
 
         // Spawn slave 1 (echo cap) - handles exactly 1 request
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair1_2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1_1.write, limits: Limits())
 
@@ -600,7 +661,7 @@ final class CborRelaySwitchTests: XCTestCase {
         }
 
         // Spawn slave 2 (double cap) - handles exactly 1 request
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2_2.read, limits: Limits())
             let writer = FrameWriter(handle: pair2_1.write, limits: Limits())
 
@@ -666,7 +727,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         let done = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)  // slave reads from pair2
             let writer = FrameWriter(handle: pair1.write)  // slave writes to pair1
 
@@ -711,7 +772,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let done1 = DispatchSemaphore(value: 0)
         let done2 = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair1_2.read)  // slave1 reads from pair1_2
             let writer = FrameWriter(handle: pair1_1.write)  // slave1 writes to pair1_1
             let caps: [String] = [CSCapIdentity]
@@ -720,7 +781,7 @@ final class CborRelaySwitchTests: XCTestCase {
             try! self.handleIdentityVerification(reader: reader, writer: writer)
         }
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2_2.read)  // slave2 reads from pair2_2
             let writer = FrameWriter(handle: pair2_1.write)  // slave2 writes to pair2_1
             let caps: [String] = [CSCapIdentity, "cap:in=\"media:void\";double;out=\"media:void\""]
@@ -761,7 +822,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let sameCap = CSCapIdentity
 
         // Spawn slave 1 - handles 2 requests (both go to master 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair1_2.read)
             let writer = FrameWriter(handle: pair1_1.write)
             let caps: [String] = [sameCap]
@@ -782,7 +843,7 @@ final class CborRelaySwitchTests: XCTestCase {
         }
 
         // Spawn slave 2 - handles 0 requests (routing goes to master 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2_2.read)
             let writer = FrameWriter(handle: pair2_1.write)
             let caps: [String] = [sameCap]
@@ -833,7 +894,7 @@ final class CborRelaySwitchTests: XCTestCase {
 
         let done = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
 
@@ -919,7 +980,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let done1 = DispatchSemaphore(value: 0)
         let done2 = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair1_2.read)  // slave1 reads from pair1_2
             let writer = FrameWriter(handle: pair1_1.write)
             let caps: [String] = [
@@ -931,7 +992,7 @@ final class CborRelaySwitchTests: XCTestCase {
             try! self.handleIdentityVerification(reader: reader, writer: writer)
         }
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2_2.read)  // slave2 reads from pair2_2
             let writer = FrameWriter(handle: pair2_1.write)
             let caps: [String] = [
@@ -973,7 +1034,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let done1 = DispatchSemaphore(value: 0)
         let done2 = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair1_2.read)  // slave1 reads from pair1_2
             let writer = FrameWriter(handle: pair1_1.write)
             let caps: [String] = [CSCapIdentity]
@@ -983,7 +1044,7 @@ final class CborRelaySwitchTests: XCTestCase {
             try! self.handleIdentityVerification(reader: reader, writer: writer)
         }
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2_2.read)  // slave2 reads from pair2_2
             let writer = FrameWriter(handle: pair2_1.write)
             let caps: [String] = [CSCapIdentity]
@@ -1024,7 +1085,7 @@ final class CborRelaySwitchTests: XCTestCase {
         // Master advertises a specific cap
         let registeredCap = "cap:in=\"media:text;utf8\";process;out=\"media:text;utf8\""
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             let caps: [String] = [CSCapIdentity, registeredCap]
@@ -1096,7 +1157,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let slaveDone = DispatchSemaphore(value: 0)
 
         // Master advertises the exact cap being requested
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             let caps: [String] = [CSCapIdentity]
@@ -1135,7 +1196,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let ready = DispatchSemaphore(value: 0)
         let malformedNow = DispatchSemaphore(value: 0)
         for (index, pairs) in [pairsA, pairsB].enumerated() {
-            DispatchQueue.global().async {
+            Thread.detachNewThread {
                 var reader = FrameReader(handle: pairs.1.read)
                 let writer = FrameWriter(handle: pairs.0.write)
                 try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity, shared], limits: Limits())
@@ -1193,7 +1254,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let slaveDone = DispatchSemaphore(value: 0)
 
         // Master advertises specific cap (with identity required)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             let caps: [String] = [CSCapIdentity, "cap:in=media:text;out=media:text"]  // Identity + specific
@@ -1232,7 +1293,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let done = DispatchSemaphore(value: 0)
 
         // Master advertises a different specific cap (with identity required)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             // Advertise identity + a specific cap that doesn't match the request
@@ -1270,7 +1331,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let done = DispatchSemaphore(value: 0)
 
         // Master that passes identity verification
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             let caps: [String] = [CSCapIdentity]
@@ -1318,7 +1379,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let done = DispatchSemaphore(value: 0)
         let responseSent = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             let caps: [String] = [CSCapIdentity]
@@ -1369,7 +1430,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair1a = FileHandle.socketPair()
         let pair2a = FileHandle.socketPair()
         let done1 = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2a.read)
             let writer = FrameWriter(handle: pair1a.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1395,7 +1456,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair1b = FileHandle.socketPair()
         let pair2b = FileHandle.socketPair()
         let done2 = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2b.read)
             let writer = FrameWriter(handle: pair1b.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1420,7 +1481,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair1 = FileHandle.socketPair()
         let pair2 = FileHandle.socketPair()
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1466,7 +1527,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair2 = FileHandle.socketPair()
         let done = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1517,7 +1578,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair1b = FileHandle.socketPair()
         let pair2b = FileHandle.socketPair()
         let done2 = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2b.read)
             let writer = FrameWriter(handle: pair1b.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1588,7 +1649,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let first1 = FileHandle.socketPair()
         let first2 = FileHandle.socketPair()
         let brokenFirst = try notifyWith { $0["max_chunk"] = .unsignedInt(0) }
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let writer = FrameWriter(handle: first1.write, limits: Limits())
             try? writer.write(brokenFirst)
         }
@@ -1601,7 +1662,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let brokenUpdate = try notifyWith { $0.removeValue(forKey: "initial_credit") }
         let mend = DispatchSemaphore(value: 0)
         let sent = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try? self.sendNotifyEmpty(writer: writer, limits: Limits())
@@ -1635,7 +1696,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair1 = FileHandle.socketPair()  // engine reads, master writes
         let pair2 = FileHandle.socketPair()  // master reads, engine writes
         let sendGap = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
             try? self.sendNotifyEmpty(writer: writer, limits: Limits())
@@ -1779,7 +1840,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair1 = FileHandle.socketPair()
         let pair2 = FileHandle.socketPair()
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             self.slaveDeferredIdentity(
                 readHandle: pair2.read,
                 writeHandle: pair1.write,
@@ -1820,7 +1881,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair2 = FileHandle.socketPair()
         let starting: TimeInterval = 12
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             self.slaveDeferredIdentity(
                 readHandle: pair2.read,
                 writeHandle: pair1.write,
@@ -1859,7 +1920,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair1 = FileHandle.socketPair()
         let pair2 = FileHandle.socketPair()
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             self.slaveDeferredIdentity(
                 readHandle: pair2.read,
                 writeHandle: pair1.write,
@@ -1911,7 +1972,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let serving1 = FileHandle.socketPair()
         let serving2 = FileHandle.socketPair()
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let writer = FrameWriter(handle: refusing1.write)
             let manifest = try! JSONSerialization.data(withJSONObject: [
                 "discovered": true, "installed_cartridges": [[
@@ -1929,7 +1990,7 @@ final class CborRelaySwitchTests: XCTestCase {
             ])
             try! writer.write(Frame.relayNotify(manifest: manifest, limits: Limits()))
         }
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: serving2.read)
             let writer = FrameWriter(handle: serving1.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -1960,7 +2021,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let pair2 = FileHandle.socketPair()
 
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             try! self.sendNotify(
@@ -2017,7 +2078,7 @@ final class CborRelaySwitchTests: XCTestCase {
         var receivedCode: String? = nil
         var receivedHadXid = false
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             var reader = FrameReader(handle: pair2.read)
             let writer = FrameWriter(handle: pair1.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity], limits: Limits())
@@ -2052,7 +2113,7 @@ final class CborRelaySwitchTests: XCTestCase {
         // NOT throw — try? would swallow a throw, so we assert the ERR
         // actually arrives at the caller, which only happens on the
         // non-throwing path).
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             _ = try? switch_.readFromMasters(timeout: 3.0)
         }
 
@@ -2088,7 +2149,7 @@ final class CborRelaySwitchTests: XCTestCase {
         let notifySent = DispatchSemaphore(value: 0)
         let emptyChecked = DispatchSemaphore(value: 0)
 
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: pair2.read, limits: Limits())
             let writer = FrameWriter(handle: pair1.write, limits: Limits())
 
@@ -2360,7 +2421,7 @@ extension CborRelaySwitchTests {
         let toSwitch = FileHandle.socketPair()
         let fromSwitch = FileHandle.socketPair()
         let sent = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: fromSwitch.read)
             let writer = FrameWriter(handle: toSwitch.write)
             try! self.sendNotify(writer: writer, capabilities: [CSCapIdentity, urn], limits: Limits())
@@ -2406,7 +2467,7 @@ extension CborRelaySwitchTests {
         let fromSwitch = FileHandle.socketPair()
         let caller = PeerCaller(writer: FrameWriter(handle: toSwitch.write))
         let sent = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             let reader = FrameReader(handle: fromSwitch.read)
             try! self.sendNotify(writer: caller.writer, capabilities: [CSCapIdentity, peerCallerCap], limits: Limits())
             sent.signal()
@@ -2424,7 +2485,7 @@ extension CborRelaySwitchTests {
             try switch_.setPeerProvider(provider, bound: bound)
         }
         let stopped = PeerCounter()
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             while stopped.value == 0 {
                 _ = try? switch_.readFromMasters(timeout: 0.1)
             }

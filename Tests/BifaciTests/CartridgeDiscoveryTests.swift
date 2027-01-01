@@ -567,6 +567,12 @@ final class CartridgeDiscoveryTests: XCTestCase {
         return "exec '\(bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("capdag-lifecycle-cartridge").path)'"
     }
 
+    /// What a cartridge's script waits with, until the test says to go on. It ends with
+    /// the test's process, so that a test that fails or is cut off leaves none behind.
+    private func waits(for root: String) -> String {
+        "while ! [ -e '\(root)-go' ]; do kill -0 $PPID 2>/dev/null || exit; sleep 0.02; done"
+    }
+
     // TEST25229: a cartridge that is a copy of the app's own, quarantined, disabled, not listed, or held back for want of an answer is never started, and says its policy's words under its own kind, while one nobody refuses is greeted and attached with its caps and its hash
     func test25229_whatIsRefusedBeforeAGreetingIsNeverStarted() throws {
         let root = try makeTempRoot()
@@ -910,7 +916,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         let owner = Owner(root, nightlyDevIdentity())
         try owner.look()
         eventually("it is attached") { owner.attached == ["runs 1.0.0"] }
-        try update(to: "2.0.0", "while ! [ -e '\(root)-go' ]; do sleep 0.02; done\n" + greeter)
+        try update(to: "2.0.0", "\(waits(for: root))\n" + greeter)
         try owner.look()
         XCTAssertEqual(owner.picture.toGreet.map(\.versionDir), [version("runs", "2.0.0", in: root)])
         XCTAssertEqual(owner.attached, ["runs 1.0.0"])
@@ -978,7 +984,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
     func test25271_anInstallDuringAGreetingIsNotKnownByTheFormersWord() throws {
         let root = try makeTempRoot()
         defer { for path in [root, "\(root)-starts", "\(root)-go"] { try? FileManager.default.removeItem(atPath: path) } }
-        try place("one", in: root, "while ! [ -e '\(root)-go' ]; do sleep 0.02; done\n" + greeter)
+        try place("one", in: root, "\(waits(for: root))\n" + greeter)
         let owner = Owner(root, nightlyDevIdentity())
         try owner.look()
         eventually("it is being greeted") { self.starts(root) == ["one"] }
@@ -995,7 +1001,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
     func test25272_oneDisabledWhileItWaitsForItsTurnIsNotStarted() throws {
         let root = try makeTempRoot()
         defer { for path in [root, "\(root)-starts", "\(root)-go"] { try? FileManager.default.removeItem(atPath: path) } }
-        for number in 0..<8 { try place("held\(number)", in: root, "while ! [ -e '\(root)-go' ]; do sleep 0.02; done") }
+        for number in 0..<8 { try place("held\(number)", in: root, waits(for: root)) }
         try place("waits", in: root, greeter)
         try place("waits-too", in: root, greeter)
         let owner = Owner(root, nightlyDevIdentity())
@@ -1015,7 +1021,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
     func test25273_aGreetingIsDecidedByWhatIsSaidThen() throws {
         let root = try makeTempRoot()
         defer { for path in [root, "\(root)-starts", "\(root)-go"] { try? FileManager.default.removeItem(atPath: path) } }
-        try place("one", in: root, "while ! [ -e '\(root)-go' ]; do sleep 0.02; done\n" + greeter)
+        try place("one", in: root, "\(waits(for: root))\n" + greeter)
         let owner = Owner(root, nightlyDevIdentity())
         try owner.look()
         eventually("it is being greeted") { self.starts(root) == ["one"] }
@@ -1028,7 +1034,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
         // So it is for a look that found it disabled, and read the folder before its
         // greeting ended.
         try FileManager.default.removeItem(atPath: "\(root)-go")
-        try place("two", in: root, "while ! [ -e '\(root)-go' ]; do sleep 0.02; done\n" + greeter)
+        try place("two", in: root, "\(waits(for: root))\n" + greeter)
         try owner.look()
         eventually("the other is being greeted") { self.starts(root) == ["one", "two"] }
         owner.policy.disabledIds["two"] = "disabled"
@@ -1048,7 +1054,7 @@ final class CartridgeDiscoveryTests: XCTestCase {
             let dir = version("writes", "1.0.0", in: root)
             try place("writes", in: root, """
             date > '\(dir)/first'
-            while ! [ -e '\(root)-go' ]; do sleep 0.02; done
+            \(waits(for: root))
             date > '\(dir)/second'
             \(greets ? greeter : "exit 3")
             """)

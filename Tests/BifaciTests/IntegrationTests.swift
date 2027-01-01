@@ -54,7 +54,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -93,7 +93,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -143,7 +143,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -209,7 +209,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -258,7 +258,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -294,7 +294,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -352,7 +352,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -404,7 +404,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -456,7 +456,7 @@ final class CborIntegrationTests: XCTestCase {
         var cartridgeLimits: Limits?
 
         // Cartridge thread with smaller limits
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -502,7 +502,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge that echoes identity requests
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -589,7 +589,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge that returns ERR for identity requests
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -642,7 +642,7 @@ final class CborIntegrationTests: XCTestCase {
         var responsePayload: Data?
 
         // Cartridge that processes REQ and sends response
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -708,7 +708,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge that returns ERR
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -757,7 +757,7 @@ final class CborIntegrationTests: XCTestCase {
         testData.append(255)
 
         // Cartridge that echoes binary data
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -808,7 +808,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge that sends multiple chunks
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -868,7 +868,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge that handles requests
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
@@ -932,7 +932,7 @@ final class CborIntegrationTests: XCTestCase {
         let cartridgeSemaphore = DispatchSemaphore(value: 0)
 
         // Cartridge that closes connection after handshake
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)

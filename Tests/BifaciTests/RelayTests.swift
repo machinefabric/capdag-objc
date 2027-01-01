@@ -373,7 +373,7 @@ class CborRelayTests: XCTestCase {
 
         // run() blocks (spawns its own forwarding threads), so drive it on a
         // background queue and observe the socket side from the test thread.
-        DispatchQueue.global(qos: .userInitiated).async {
+        Thread.detachNewThread {
             try? slave.run(
                 socketRead: masterToSlave.read,
                 socketWrite: slaveToMaster.write,
@@ -462,7 +462,7 @@ class CborRelayTests: XCTestCase {
         let hostSawEnd = DispatchSemaphore(value: 0)
         let slaveStarted = DispatchTime.now().uptimeNanoseconds
         try FrameWriter(handle: masterToSlave.write).write(gapped(42))
-        DispatchQueue.global(qos: .userInitiated).async {
+        Thread.detachNewThread {
             do {
                 try slave.run(socketRead: masterToSlave.read, socketWrite: slaveToMaster.write)
             } catch {
@@ -470,7 +470,7 @@ class CborRelayTests: XCTestCase {
             }
             slaveEnded.signal()
         }
-        DispatchQueue.global(qos: .userInitiated).async {
+        Thread.detachNewThread {
             let hostReader = FrameReader(handle: slaveToRuntime.read)
             while (try? hostReader.read()) != nil {}
             slaveOutcome.waited = DispatchTime.now().uptimeNanoseconds - slaveStarted
@@ -488,7 +488,7 @@ class CborRelayTests: XCTestCase {
         let masterEnded = DispatchSemaphore(value: 0)
         let masterStarted = DispatchTime.now().uptimeNanoseconds
         try slaveWriter.write(gapped(41))
-        DispatchQueue.global(qos: .userInitiated).async {
+        Thread.detachNewThread {
             do {
                 let frame = try master.readFrame(socketReader: socketReader)
                 masterOutcome.error = FrameError.invalidFrame("the master read \(String(describing: frame)) where its gap should have ended it")

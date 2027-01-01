@@ -88,7 +88,7 @@ final class ProtocolTests: XCTestCase {
         let semaphore = DispatchSemaphore(value: 0)
 
         // Cartridge thread
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite, limits: cartridgeLimits)
@@ -154,7 +154,7 @@ final class ProtocolTests: XCTestCase {
 
         // A cartridge of the previous protocol: replies to the host HELLO with
         // a version=4 HELLO.
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 let reader = FrameReader(handle: cartridgeRead)
                 let writer = FrameWriter(handle: cartridgeWrite)
