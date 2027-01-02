@@ -40,6 +40,7 @@ int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_dfateOf(const uint8_t *input, 
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHold_dwhenUnrouted(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHosted_dHosted_dhostedOn(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dHosted_dHosted_dhostedTaken(const uint8_t *input, size_t len, lungo_buffer *out);
+int32_t capdagFormal__call_l_CapDAG_dBifaci_dHosted_dHosted_dinUse(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dState_dadmit(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dState_dadmitNext(const uint8_t *input, size_t len, lungo_buffer *out);
 int32_t capdagFormal__call_l_CapDAG_dBifaci_dPools_dState_darrive(const uint8_t *input, size_t len, lungo_buffer *out);

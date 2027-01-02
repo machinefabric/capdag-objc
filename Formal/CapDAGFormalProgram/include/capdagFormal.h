@@ -264,20 +264,22 @@ lungo_value *capdagFormal_unrouted_hold(void);
 lungo_value *capdagFormal_unrouted_refuse(void);
 
 /* CapDAG.Bifaci.Hosted.Hosted */
-#define CAPDAGFORMAL_HOSTED_FINGERPRINT "d477fea29784e09279af5309fdcc4ecf05a8f12ea90c897c3d982249f010d371"
+#define CAPDAGFORMAL_HOSTED_FINGERPRINT "51ef84d83a06a2e96b2184f82ec7a9b7aa4349564065a5d1c82b9b784dd4df9c"
 lungo_type *capdagFormal_hosted_type(void);
 #define CAPDAGFORMAL_HOSTED_MK 0
 /* CapDAG.Bifaci.Hosted.Hosted.mk; takes ownership of the fields. */
-lungo_value *capdagFormal_hosted_mk(lungo_value *place, lungo_value *process, lungo_value *serving);
+lungo_value *capdagFormal_hosted_mk(lungo_value *place, lungo_value *failed, lungo_value *process, lungo_value *serving);
 /* Field place of CapDAG.Bifaci.Hosted.Hosted.mk (borrowed). */
 const lungo_value *capdagFormal_hosted_place(const lungo_value *v);
+/* Field failed of CapDAG.Bifaci.Hosted.Hosted.mk (borrowed). */
+const lungo_value *capdagFormal_hosted_failed(const lungo_value *v);
 /* Field process of CapDAG.Bifaci.Hosted.Hosted.mk (borrowed). */
 const lungo_value *capdagFormal_hosted_process(const lungo_value *v);
 /* Field serving of CapDAG.Bifaci.Hosted.Hosted.mk (borrowed). */
 const lungo_value *capdagFormal_hosted_serving(const lungo_value *v);
 
 /* CapDAG.Bifaci.Hosted.HostedEvent */
-#define CAPDAGFORMAL_HOSTED_EVENT_FINGERPRINT "30a60eaae2974e76e14c55711d00e00960b092204ee8b81e7890827c9b70957a"
+#define CAPDAGFORMAL_HOSTED_EVENT_FINGERPRINT "b17d8b568031acad7686fc9b194b09a143fb067cc3c514fa2ff99b86120b95b8"
 lungo_type *capdagFormal_hosted_event_type(void);
 #define CAPDAGFORMAL_HOSTED_EVENT_CALL 0
 /* CapDAG.Bifaci.Hosted.HostedEvent.call; takes ownership of the fields. */
@@ -302,20 +304,23 @@ lungo_value *capdagFormal_hosted_event_died(void);
 #define CAPDAGFORMAL_HOSTED_EVENT_ATTACH 6
 /* CapDAG.Bifaci.Hosted.HostedEvent.attach; takes ownership of the fields. */
 lungo_value *capdagFormal_hosted_event_attach(void);
-#define CAPDAGFORMAL_HOSTED_EVENT_REFUSE 7
+#define CAPDAGFORMAL_HOSTED_EVENT_AGAIN 7
+/* CapDAG.Bifaci.Hosted.HostedEvent.again; takes ownership of the fields. */
+lungo_value *capdagFormal_hosted_event_again(void);
+#define CAPDAGFORMAL_HOSTED_EVENT_REFUSE 8
 /* CapDAG.Bifaci.Hosted.HostedEvent.refuse; takes ownership of the fields. */
 lungo_value *capdagFormal_hosted_event_refuse(lungo_value *at_once);
 /* Field atOnce of CapDAG.Bifaci.Hosted.HostedEvent.refuse (borrowed). */
 const lungo_value *capdagFormal_hosted_event_refuse_at_once(const lungo_value *v);
-#define CAPDAGFORMAL_HOSTED_EVENT_RETIRE 8
+#define CAPDAGFORMAL_HOSTED_EVENT_RETIRE 9
 /* CapDAG.Bifaci.Hosted.HostedEvent.retire; takes ownership of the fields. */
 lungo_value *capdagFormal_hosted_event_retire(void);
-#define CAPDAGFORMAL_HOSTED_EVENT_EXPIRED 9
+#define CAPDAGFORMAL_HOSTED_EVENT_EXPIRED 10
 /* CapDAG.Bifaci.Hosted.HostedEvent.expired; takes ownership of the fields. */
 lungo_value *capdagFormal_hosted_event_expired(void);
 
 /* CapDAG.Bifaci.Hosted.HostedTurn */
-#define CAPDAGFORMAL_HOSTED_TURN_FINGERPRINT "b445321e33c63f262f4dcaf0d328e16797947c9c36ac1f196c54473848c9f185"
+#define CAPDAGFORMAL_HOSTED_TURN_FINGERPRINT "2ee8e1b4cb39663dfe284ea0e5ed3143ec7646721279b646d1a2dd8eae1fe10c"
 lungo_type *capdagFormal_hosted_turn_type(void);
 #define CAPDAGFORMAL_HOSTED_TURN_MK 0
 /* CapDAG.Bifaci.Hosted.HostedTurn.mk; takes ownership of the fields. */
@@ -1482,6 +1487,10 @@ int32_t capdagFormal_hosted_on(const lungo_value *h, const lungo_value *a, lungo
 /* CapDAG.Bifaci.Hosted.Hosted.hostedTaken : Bool → CapDAG.Bifaci.Hosted.Hosted */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
 int32_t capdagFormal_hosted_taken(const lungo_value *attached, lungo_value **result, lungo_error **error);
+
+/* CapDAG.Bifaci.Hosted.Hosted.inUse : CapDAG.Bifaci.Hosted.Hosted → Bool */
+/* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
+int32_t capdagFormal_in_use(const lungo_value *h, lungo_value **result, lungo_error **error);
 
 /* CapDAG.Bifaci.Pools.State.admit : CapDAG.Bifaci.Pools.State → Nat → Option CapDAG.Bifaci.Pools.State */
 /* Returns LUNGO_OK with the result, or LUNGO_MALFORMED if the arguments do not match. */
