@@ -1104,6 +1104,7 @@ final class ProtocolConformanceTests: XCTestCase {
                         host.handleRelayFrameForTest(cancel)
                     }
                 case "attach": host.syncRoster(record(nil))
+                case "again": host.tryAgain(only: nil)
                 case "refuse": host.syncRoster(record(flag(op["at_once"]) ? .disabled : .misplaced))
                 case "retire": host.syncRoster(Roster(attached: [], refused: []))
                 case "expired": host.endDrainForTest(0)
@@ -1118,6 +1119,7 @@ final class ProtocolConformanceTests: XCTestCase {
                 let want = steps[place]
                 let at = "script \(number), step \(place): \(row["ops"]!)"
                 XCTAssertEqual(after.isAttached ? "attached" : after.isRetired ? "retired" : "refused", text(want["place"]), at)
+                XCTAssertEqual(after.isInUse, flag(want["in_use"]), at)
                 XCTAssertEqual(after.isRunning ? "running" : after.isStarting ? "starting" : "stopped", text(want["process"]), at)
                 XCTAssertEqual(after.serving, count(want["serving"]), at)
                 XCTAssertEqual(UInt64(kept), count(want["kept"]), at)

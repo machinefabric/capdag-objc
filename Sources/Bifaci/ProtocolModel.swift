@@ -669,8 +669,8 @@ enum StandingModel {
     }
 }
 
-/// One cartridge at its host — where it stands, its process and the calls it
-/// serves — by the model's `CapDAG.Bifaci.Hosted`.
+/// One cartridge at its host — where it stands, whether its last start failed,
+/// its process and the calls it serves — by the model's `CapDAG.Bifaci.Hosted`.
 struct HostedCartridge {
     private(set) var state: CapDAGFormal.Hosted
 
@@ -682,7 +682,7 @@ struct HostedCartridge {
     /// One that came connected: attached, and its process runs.
     static func connected() -> HostedCartridge {
         var hosted = HostedCartridge(attached: true)
-        hosted.state = CapDAGFormal.Hosted(place: .attached, process: .running, serving: LungoNat(0))
+        hosted.state = CapDAGFormal.Hosted(place: .attached, failed: false, process: .running, serving: LungoNat(0))
         return hosted
     }
 
@@ -698,6 +698,9 @@ struct HostedCartridge {
 
     var isRunning: Bool { if case .running = state.process { return true } else { return false } }
     var isStarting: Bool { if case .starting = state.process { return true } else { return false } }
+    /// Whether it is announced as one that may be called: attached, and its last
+    /// start did not fail.
+    var isInUse: Bool { decided { try CapDAGFormal.inUse(state) } }
     var isAttached: Bool { if case .attached = state.place { return true } else { return false } }
     var isRetired: Bool { if case .retired = state.place { return true } else { return false } }
     /// The calls its running process serves.

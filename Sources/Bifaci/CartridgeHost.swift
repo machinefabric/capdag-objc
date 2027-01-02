@@ -736,6 +736,9 @@ private enum CartridgeEvent {
     case startEnded(cartridgeIdx: Int, outcome: Result<StartedCartridge, StartFailure>)
     /// The host's owner looked at what is installed: this is all of it.
     case roster(Roster)
+    /// A person asks that what could not be started is tried again: the one of
+    /// this identity, or nil for every one.
+    case tryAgain(CartridgeAddress?)
 }
 
 /// A cartridge's process that greeted its host and passed its identity check.
@@ -986,8 +989,20 @@ private class ManagedCartridge {
         generation += 1
     }
 
-    /// Why the cartridge is refused, for as long as it is.
+    /// Why the cartridge is refused, for as long as it is: what the roster
+    /// says, or that it is a twin of another.
     var attachmentError: CartridgeAttachmentError?
+
+    /// What its last start said when it failed, until one succeeds. It stands
+    /// beside a refusal, and is said once that has gone.
+    var startError: CartridgeAttachmentError?
+
+    /// Why the cartridge is not in use; nil while it is. While it is refused
+    /// that says why, and else its failed start.
+    var whyNotInUse: CartridgeAttachmentError? {
+        if hosted.isInUse { return nil }
+        return hosted.isAttached ? startError : attachmentError
+    }
 
     /// Whether the host left this cartridge unattached as a twin of another
     /// artifact of its identity.
@@ -1008,21 +1023,21 @@ private class ManagedCartridge {
         }
     }
 
-    /// The record the host announces of it, with `stats`: attached with its
-    /// caps, or refused with why and the caps it is known to have.
+    /// The record the host announces of it, with `stats`: in use with its caps,
+    /// or not with why and the caps it is known to have.
     func record(_ stats: CartridgeRuntimeStats) -> InstalledCartridgeRecord? {
         guard let identity, !hosted.isRetired, !refusedByRoster else { return nil }
-        guard !hosted.isAttached else {
+        guard !hosted.isInUse else {
             return InstalledCartridgeRecord(
                 registryURL: identity.registryURL, id: identity.id, channel: identity.channel, version: identity.version,
                 sha256: identity.sha256, capGroups: capGroups, runtimeStats: stats)
         }
-        guard let attachmentError else {
-            preconditionFailure("BUG: cartridge \(addressText ?? path) is refused and does not say why")
+        guard let whyNotInUse else {
+            preconditionFailure("BUG: cartridge \(addressText ?? path) is not in use and does not say why")
         }
         return InstalledCartridgeRecord(
             registryURL: identity.registryURL, id: identity.id, channel: identity.channel, version: identity.version,
-            sha256: identity.sha256, attachmentError: attachmentError, declaredCaps: capUrns, runtimeStats: stats)
+            sha256: identity.sha256, attachmentError: whyNotInUse, declaredCaps: capUrns, runtimeStats: stats)
     }
 
     static func attached(
@@ -1687,6 +1702,8 @@ public final class CartridgeHost: @unchecked Sendable {
     /// - one attached again keeps the process it has, and one that was refused
     ///   may be started again. Its next start is by the entry and interpreter
     ///   its record names now;
+    /// - one whose last start failed stays not in use, with what that start said:
+    ///   only `tryAgain` starts it;
     /// - one whose folder no longer holds its bytes (`RegisteredDirSpec.replaced`)
     ///   keeps its process, and is not started again;
     /// - one refused takes no new call and finishes those it serves, for at
@@ -1704,6 +1721,39 @@ public final class CartridgeHost: @unchecked Sendable {
         } else {
             apply(roster)
         }
+    }
+
+    /// Try again what could not be started, because a person asks for it: the
+    /// cartridge of the full identity `only`, or every one. Given after the
+    /// roster that answers them, and taken in order with it.
+    ///
+    /// Each is started at once, without a call. Until that start has ended it is
+    /// not in use, with what the last one said, and the calls to it are kept.
+    /// Then it is in use, or refused anew. One that works, is refused, or whose
+    /// folder holds other bytes is left alone.
+    ///
+    /// (matches Rust `CartridgeProcessHandle::try_again`)
+    public func tryAgain(only: CartridgeAddress?) {
+        stateLock.lock()
+        let onLoop = loopRuns
+        stateLock.unlock()
+        if onLoop {
+            pushEvent(.tryAgain(only))
+        } else {
+            startAgain(only)
+        }
+    }
+
+    private func startAgain(_ only: CartridgeAddress?) {
+        stateLock.lock()
+        let toStart = cartridges.indices.filter { idx in
+            let cartridge = cartridges[idx]
+            guard !cartridge.replaced, only.map({ one in cartridge.identity.map { one.names($0) } == true }) ?? true else { return false }
+            if case .start = onLocked(idx, .again) { return true }
+            return false
+        }
+        stateLock.unlock()
+        for idx in toStart { start(idx) }
     }
 
     private func apply(_ roster: Roster) {
@@ -2091,6 +2141,9 @@ public final class CartridgeHost: @unchecked Sendable {
                 case .roster(let roster):
                     apply(roster)
                     return false
+                case .tryAgain(let only):
+                    startAgain(only)
+                    return false
                 }
             }
             if shouldExit { return }
@@ -2240,7 +2293,7 @@ public final class CartridgeHost: @unchecked Sendable {
             // holds another, so the call ends here and the cartridge stands as it
             // did.
             let cartridge = cartridges[idx]
-            if cartridge.replaced, cartridge.hosted.isAttached, !cartridge.hosted.isRunning, !cartridge.hosted.isStarting {
+            if cartridge.replaced, cartridge.hosted.isInUse, !cartridge.hosted.isRunning, !cartridge.hosted.isStarting {
                 noteReleasedRidLocked(frame.id)
                 stateLock.unlock()
                 refuse(key, (
@@ -2629,15 +2682,15 @@ public final class CartridgeHost: @unchecked Sendable {
         }
     }
 
-    /// What a call to the cartridge at `idx`, which is not attached, is told.
+    /// What a call to the cartridge at `idx`, which is not in use, is told.
     /// Caller holds `stateLock`.
     private func refusalLocked(_ idx: Int) -> (code: String, message: String) {
         let cartridge = cartridges[idx]
         if cartridge.hosted.isRetired {
             return (code: "CARTRIDGE_RETIRED", message: "Cartridge '\(cartridge.addressText ?? cartridge.path)' is no longer among what its host holds")
         }
-        guard let error = cartridge.attachmentError else {
-            preconditionFailure("BUG: cartridge \(cartridge.addressText ?? cartridge.path) is refused and does not say why")
+        guard let error = cartridge.whyNotInUse else {
+            preconditionFailure("BUG: cartridge \(cartridge.addressText ?? cartridge.path) is not in use and does not say why")
         }
         return Self.refusal(error)
     }
@@ -3653,18 +3706,17 @@ public final class CartridgeHost: @unchecked Sendable {
             capGroups: capGroups))
     }
 
-    /// The start of the cartridge at `idx` ended. It takes its calls when it is
-    /// still attached; one refused or retired meanwhile is stopped, and stays
-    /// so.
+    /// The start of the cartridge at `idx` ended. It is in use and takes its calls
+    /// when it is still attached; one refused or retired meanwhile is stopped, and
+    /// stays so.
     private func handleStartEnded(_ idx: Int, _ outcome: Result<StartedCartridge, StartFailure>) {
         stateLock.lock()
         let cartridge = cartridges[idx]
         cartridge.startingPid = nil
         switch outcome {
         case .failure(let failure):
-            if cartridge.hosted.isAttached {
-                cartridge.attachmentError = .now(kind: failure.kind, message: failure.message)
-            }
+            // Kept also for one refused meanwhile: it is said once that is over.
+            cartridge.startError = .now(kind: failure.kind, message: failure.message)
             guard case .refuseKept = onLocked(idx, .startFailed) else {
                 preconditionFailure("BUG: cartridge \(idx)'s start ended, and it was not starting")
             }
@@ -3692,6 +3744,7 @@ public final class CartridgeHost: @unchecked Sendable {
                 for key in kept.calls { refuse(key, refusal) }
                 return
             }
+            cartridge.startError = nil
             cartridge.pid = started.pid
             cartridge.stdoutHandle = started.stdout
             cartridge.stderrHandle = started.stderr

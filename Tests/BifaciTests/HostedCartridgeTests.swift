@@ -16,7 +16,7 @@ final class HostedCartridgeTests: XCTestCase {
 
     /// A cartridge on disk whose start the test paces by files beside its
     /// entry: while `wait` is there it starts only once `go` is, and with
-    /// `broken` it ends at once. Each start is noted in `started`.
+    /// `broken` or `worse` it ends at once, saying which. Each start is noted in `started`.
     private final class Paced {
         let id: String
         let dir: URL
@@ -34,6 +34,7 @@ final class HostedCartridgeTests: XCTestCase {
             #!/bin/sh
             at='\(dir.path)'
             echo $$ >> "$at/started"
+            [ -e "$at/worse" ] && { echo "it is worse" >&2; exit 3; }
             [ -e "$at/broken" ] && { echo "it is broken" >&2; exit 3; }
             while [ -e "$at/wait" ] && ! [ -e "$at/go" ]; do sleep 0.02; done
             exec '\(program.path)'
@@ -231,30 +232,155 @@ final class HostedCartridgeTests: XCTestCase {
         XCTAssertEqual(running.host.protocolStats().drops.total, 0)
     }
 
-    // TEST25225: a cartridge that could not be started is refused with what it said, is not started again by another call, and starts once its host has looked again
-    func test25225_aRefusalLastsUntilTheHostLooksAgain() throws {
+    /// Call `cartridge`, which could not be started: the call is told what its
+    /// start said, and the host announces the same.
+    private func isToldItIsBroken(_ running: Running, _ address: CartridgeAddress, _ at: String, line: UInt = #line) throws {
+        let call = try running.call(address)
+        eventually("the call is told why (\(at))") { running.end(of: call.rid) != nil }
+        let err = running.end(of: call.rid)?.err
+        XCTAssertEqual(err?.errorCode, "CARTRIDGE_UNAVAILABLE", at, line: line)
+        XCTAssertTrue(err?.errorMessage?.contains("it is broken") == true, "\(at): \(err?.errorMessage ?? "it was answered")", line: line)
+        let said = running.announced.last?.installedCartridges.first { address.names($0) }
+        XCTAssertEqual(said?.attachmentError?.kind, .handshakeFailed, at, line: line)
+        XCTAssertEqual(said?.attachmentError?.message, err?.errorMessage, at, line: line)
+    }
+
+    // TEST25225: a cartridge that could not be started is refused with what it said, and stays so through every later roster that brings the same install, also once it would work: no call and no roster starts it again, and no announcement calls it in use
+    func test25225_aFailedStartStaysSaidThroughEveryRoster() throws {
         let cartridge = try paced("one")
+        let other = try paced("two")
         try cartridge.mark("broken")
         let running = Running()
         running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
-        for _ in 0..<2 {
-            let call = try running.call(cartridge.address())
-            eventually("the call is told why") { running.end(of: call.rid) != nil }
-            let err = running.end(of: call.rid)?.err
-            XCTAssertEqual(err?.errorCode, "CARTRIDGE_UNAVAILABLE")
-            XCTAssertTrue(err?.errorMessage?.contains("it is broken") == true, err?.errorMessage ?? "")
-        }
-        XCTAssertEqual(cartridge.started.count, 1)
+        for _ in 0..<2 { try isToldItIsBroken(running, cartridge.address(), "at first") }
         let refused = try XCTUnwrap(running.announced.last?.installedCartridges.first)
-        XCTAssertEqual(refused.attachmentError?.kind, .handshakeFailed)
         XCTAssertEqual(refused.declaredCaps, [CSCapIdentity as String], "what it would have served is known")
+        let before = running.announced.count
 
         try cartridge.unmark("broken")
-        running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
-        let again = try running.call(cartridge.address())
-        eventually("it answers") { running.end(of: again.rid) != nil }
-        XCTAssertNil(running.end(of: again.rid)?.err)
-        XCTAssertEqual(running.announced.last?.installedCartridges.first?.attachmentError, nil)
+        for attached in [[cartridge.found()], [cartridge.found(), other.found()], [cartridge.found()]] {
+            running.host.syncRoster(Roster(attached: attached, refused: []))
+            try isToldItIsBroken(running, cartridge.address(), "a roster of \(attached.count)")
+        }
+        XCTAssertEqual(cartridge.started.count, 1)
+        for announcement in running.announced.dropFirst(before) {
+            XCTAssertEqual(
+                announcement.installedCartridges.first { $0.id == "one" }?.attachmentError, refused.attachmentError,
+                "it is never said to be in use, and the failure keeps its words and its time")
+        }
+    }
+
+    // TEST25341: a cartridge that could not be started and is then refused for another reason (a twin of it, or what its roster says) is told by that reason while it lasts, and by its failed start again once it has gone: it is not started
+    func test25341_aFailedStartOutlastsARefusal() throws {
+        let refusals: [(CartridgeAttachmentErrorKind, (Paced) -> Roster)] = [
+            (.duplicate, { cartridge in
+                let (it, address) = (cartridge.found(), cartridge.address())
+                return Roster(attached: [it, RegisteredDirSpec(
+                    entryPoint: "/elsewhere/one/1.0.0/bin", versionDir: "/elsewhere/one/1.0.0", address: address, capGroups: it.capGroups,
+                    bundled: false)], refused: [])
+            }),
+            (.notListed, { Roster(attached: [], refused: [$0.refused(.notListed, "one is not listed")]) }),
+            (.disabled, { Roster(attached: [], refused: [$0.refused(.disabled, "one is disabled")]) }),
+        ]
+        for (kind, roster) in refusals {
+            let cartridge = try paced("one")
+            try cartridge.mark("broken")
+            let running = Running()
+            running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+            try isToldItIsBroken(running, cartridge.address(), "before it is \(kind.rawValue)")
+            try cartridge.unmark("broken")
+
+            running.host.syncRoster(roster(cartridge))
+            eventually("it is \(kind.rawValue)") {
+                running.announced.last?.installedCartridges.first?.attachmentError?.kind == kind
+            }
+            let meanwhile = try running.call(cartridge.address())
+            eventually("a call meanwhile is told") { running.end(of: meanwhile.rid) != nil }
+            XCTAssertEqual(
+                running.end(of: meanwhile.rid)?.err?.errorMessage,
+                running.announced.last?.installedCartridges.first?.attachmentError?.message, kind.rawValue)
+
+            running.host.syncRoster(Roster(attached: [cartridge.found()], refused: []))
+            try isToldItIsBroken(running, cartridge.address(), "after it was \(kind.rawValue)")
+            XCTAssertEqual(cartridge.started.count, 1, kind.rawValue)
+        }
+    }
+
+    // TEST25343: asked to try again, a host starts what could not be started at once and without a call: until that start has ended the cartridge is not in use, with what the last one said, and the calls to it are kept; then it is in use and they are answered. One that fails again is refused with what it says now. Only the one that is meant is started, one that works keeps its process, and none is started from a folder that holds other bytes
+    func test25343_triedAgainItIsStartedAtOnce() throws {
+        let cartridge = try paced("one")
+        let (other, sound) = (try paced("two"), try paced("three"))
+        for broken in [cartridge, other] { try broken.mark("broken") }
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [cartridge.found(), other.found(), sound.found()], refused: []))
+        for broken in [cartridge, other] { try isToldItIsBroken(running, broken.address(), "at first") }
+        let served = try running.call(sound.address())
+        eventually("the sound one answers") { running.end(of: served.rid) != nil }
+        func said(_ id: String) -> CartridgeAttachmentError? {
+            running.announced.last?.installedCartridges.first { $0.id == id }?.attachmentError
+        }
+        let first = try XCTUnwrap(said("one"))
+
+        // It fails again: in the words of this start.
+        try cartridge.mark("worse")
+        running.host.tryAgain(only: cartridge.address())
+        eventually("it is refused anew") { said("one")?.message.contains("it is worse") == true }
+        XCTAssertEqual(cartridge.started.count, 2)
+
+        try cartridge.unmark("worse")
+        try cartridge.unmark("broken")
+        try cartridge.mark("wait")
+        running.host.tryAgain(only: cartridge.address())
+        eventually("it is started without a call") { cartridge.started.count == 3 }
+        running.host.syncRoster(Roster(attached: [cartridge.found(), other.found(), sound.found()], refused: []))
+        let waiting = try running.call(cartridge.address())
+        // Answered after the host has taken the call before it.
+        let beside = try running.call(sound.address())
+        eventually("the host has taken the calls") { running.end(of: beside.rid) != nil }
+        XCTAssertNil(running.end(of: waiting.rid), "the call is kept")
+        XCTAssertTrue(said("one")?.message.contains("it is worse") == true, "not in use until it has started")
+        XCTAssertNotEqual(said("one")?.message, first.message)
+        try cartridge.mark("go")
+        eventually("the call is answered") { running.end(of: waiting.rid) != nil }
+        XCTAssertNil(running.end(of: waiting.rid)?.err)
+        XCTAssertNil(said("one"))
+        XCTAssertEqual(cartridge.started.count, 3)
+        XCTAssertEqual(other.started.count, 1, "the other was not meant")
+
+        // While its folder holds other bytes nothing is started from it.
+        try other.unmark("broken")
+        let (it, last) = (other.found(), said("two"))
+        running.host.syncRoster(Roster(attached: [cartridge.found(), sound.found(), RegisteredDirSpec(
+            entryPoint: it.entryPoint, versionDir: it.versionDir, address: it.address, capGroups: it.capGroups, bundled: false, replaced: true)], refused: []))
+        running.host.tryAgain(only: nil)
+        try isToldItIsBroken(running, other.address(), "while its folder holds other bytes")
+        XCTAssertEqual(said("two"), last)
+        XCTAssertEqual(other.started.count, 1)
+
+        running.host.syncRoster(Roster(attached: [cartridge.found(), other.found(), sound.found()], refused: []))
+        running.host.tryAgain(only: nil)
+        eventually("everyone is tried") { said("two") == nil }
+        XCTAssertEqual([cartridge, other, sound].map(\.started.count), [3, 2, 1])
+    }
+
+    // TEST25342: a failed start is said of the bytes that failed: the same version with other bytes is started by its first call, and the bytes that failed are still not in use when they come back
+    func test25342_aFailedStartIsOfItsBytes() throws {
+        let cartridge = try paced("one")
+        try cartridge.mark("broken")
+        let running = Running()
+        running.host.syncRoster(Roster(attached: [cartridge.found("old bytes")], refused: []))
+        try isToldItIsBroken(running, cartridge.address("old bytes"), "the old bytes")
+        try cartridge.unmark("broken")
+
+        running.host.syncRoster(Roster(attached: [cartridge.found("new bytes")], refused: []))
+        let call = try running.call(cartridge.address("new bytes"))
+        eventually("the new bytes answer") { running.end(of: call.rid) != nil }
+        XCTAssertNil(running.end(of: call.rid)?.err)
+        XCTAssertEqual(running.announced.last?.installedCartridges.map(\.attachmentError), [nil])
+
+        running.host.syncRoster(Roster(attached: [cartridge.found("old bytes")], refused: []))
+        try isToldItIsBroken(running, cartridge.address("old bytes"), "the old bytes again")
+        XCTAssertEqual(cartridge.started.count, 2, "once with the old bytes, once with the new")
     }
 
     // TEST25226: a host that has not looked yet announces that, with nothing installed, and each later announcement is everything at once: a roster applied while a cartridge runs never leaves one out, and leaves the running one the capabilities it stated itself
